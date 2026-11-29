@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.9.6
+
+- Enabling Auto Summon turns Chat on before posting the summons-available announcement.
+
+## 3.9.5
+
+- Added separate **Already here** distances outside and inside instances. The two settings apply to summon targets and default to 30 yards.
+
+## 3.9.4
+
+- Auto Summon cycles through eleven **[LockPort Trivia]** reminders in order. Set the interval in minutes or turn trivia off under **Options → Whispers & announcements**. The default is one minute.
+- Turning off Auto Summon in a party or raid announces **[LockPort] Summons are no longer available.**
+- Classic window borders and header art follow ShaguTweaks' Golden UI and Darkened UI palettes.
+
 ## 3.9.3
 
 Fixed invalid chat escape errors from coordination messages when joining a group.

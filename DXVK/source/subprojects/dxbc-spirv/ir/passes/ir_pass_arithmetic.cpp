@@ -78,6 +78,9 @@ bool ArithmeticPass::runPass() {
     }
   }
 
+  if (progress)
+    RemoveUnusedPass::runPass(m_builder);
+
   return progress;
 }
 
@@ -3451,6 +3454,36 @@ std::pair<bool, Builder::iterator> ArithmeticPass::resolveIdentitySelect(Builder
     return std::make_pair(true, op);
   }
 
+  /* select(cond, x || y, y) -> select(cond, x, false) || y
+   * select(cond, y, x || y) -> select(cond, false, x) || y
+   * select(cond, x && y, y) -> select(cond, x, true) && y
+   * select(cond, y, x && y) -> select(cond, true, x) && y */
+  if (op->getType().getBaseType(0u).isBoolType()) {
+    for (uint32_t i = 0u; i < 2u; i++) {
+      const auto& x = m_builder.getOpForOperand(*op, 1u + (i ^ 0u));
+      const auto& y = m_builder.getOpForOperand(*op, 1u + (i ^ 1u));
+
+      if (x.getOpCode() == OpCode::eBOr || x.getOpCode() == OpCode::eBAnd) {
+        const auto& x0 = m_builder.getOpForOperand(x, 0u);
+        const auto& x1 = m_builder.getOpForOperand(x, 1u);
+
+        if (x0.getDef() != y.getDef() && x1.getDef() != y.getDef())
+          continue;
+
+        const auto& xUnique = x0.getDef() == y.getDef() ? x1 : x0;
+
+        auto newSelect = m_builder.addBefore(op->getDef(), Op(*op)
+          .setOperand(1u + (i ^ 0u), xUnique.getDef())
+          .setOperand(1u + (i ^ 1u), m_builder.makeConstant(x.getOpCode() == OpCode::eBAnd)));
+
+        m_builder.rewriteOp(op->getDef(), Op(x.getOpCode(), ScalarType::eBool)
+          .addOperand(newSelect)
+          .addOperand(y.getDef()));
+        return std::make_pair(true, m_builder.iter(newSelect));
+      }
+    }
+  }
+
   /* boolean select(cond, a, b) -> (cond && a) || (!cond && b) */
   if (op->getType().getBaseType(0u).isBoolType()) {
     auto tDef = m_builder.addBefore(op->getDef(), Op::BAnd(op->getType(), cond.getDef(), a.getDef()));
@@ -3544,6 +3577,31 @@ std::pair<bool, Builder::iterator> ArithmeticPass::resolveIdentitySelect(Builder
     }
   }
 
+  /* select(x != 0, ufindmsb(x), -1) -> ufindmsb(x)
+   * select(x == 0, -1, ufindmsb(x)) -> ufindmsb(x) */
+  if (isConstantValue(a, -1) || isConstantValue(b, -1)) {
+    const auto& msbOp = isConstantValue(a, -1) ? b : a;
+    auto compareOp = isConstantValue(a, -1) ? OpCode::eIEq : OpCode::eINe;
+
+    SsaDef msbOperand = { };
+
+    if (msbOp.getOpCode() == OpCode::eUFindMsb) {
+      msbOperand = m_builder.getOpForOperand(msbOp, 0u).getDef();
+    } else if (msbOp.getOpCode() == OpCode::eCast) {
+      const auto& castOperand = m_builder.getOpForOperand(msbOp, 0u);
+
+      if (castOperand.getOpCode() == OpCode::eUFindMsb)
+        msbOperand = m_builder.getOpForOperand(castOperand, 0u).getDef();
+    }
+
+    if (msbOperand && cond.getOpCode() == compareOp &&
+        m_builder.getOpForOperand(cond, 0u).getDef() == msbOperand &&
+        isConstantValue(m_builder.getOpForOperand(cond, 1u), 0)) {
+      auto next = m_builder.rewriteDef(op->getDef(), msbOp.getDef());
+      return std::make_pair(true, m_builder.iter(next));
+    }
+  }
+
   /* select(a != b, x, y) -> select(a == b, y, x), provided that all uses
    * of the comparison are selects or negations that can be optimized out
    * anyway. Allows conditions to be optimized more easily. */
@@ -3563,27 +3621,6 @@ std::pair<bool, Builder::iterator> ArithmeticPass::resolveIdentitySelect(Builder
       m_builder.rewriteOp(op->getDef(), Op::Select(op->getType(),
         inverse, b.getDef(), a.getDef()).setFlags(op->getFlags()));
       return std::make_pair(true, op);
-    }
-  }
-
-  /* select(x != 0, ufindmsb(x), -1) -> ufindmsb(x) */
-  if (isConstantValue(b, -1)) {
-    SsaDef msbOperand = { };
-
-    if (a.getOpCode() == OpCode::eUFindMsb) {
-      msbOperand = m_builder.getOpForOperand(a, 0u).getDef();
-    } else if (a.getOpCode() == OpCode::eCast) {
-      const auto& castOperand = m_builder.getOpForOperand(a, 0u);
-
-      if (castOperand.getOpCode() == OpCode::eUFindMsb)
-        msbOperand = m_builder.getOpForOperand(castOperand, 0u).getDef();
-    }
-
-    if (msbOperand && cond.getOpCode() == OpCode::eINe &&
-        m_builder.getOpForOperand(cond, 0u).getDef() == msbOperand &&
-        isConstantValue(m_builder.getOpForOperand(cond, 1u), 0)) {
-      auto next = m_builder.rewriteDef(op->getDef(), a.getDef());
-      return std::make_pair(true, m_builder.iter(next));
     }
   }
 
@@ -5085,6 +5122,7 @@ Operand ArithmeticPass::makeScalarOperand(const Type& type, T value) {
   dxbc_spv_assert(type.isBasicType());
 
   switch (type.getBaseType(0u).getBaseType()) {
+    case ScalarType::eBool: return Operand(bool(value));
     case ScalarType::eI8:   return Operand(int8_t(value));
     case ScalarType::eU8:   return Operand(uint8_t(value));
     case ScalarType::eI16:  return Operand(int16_t(value));

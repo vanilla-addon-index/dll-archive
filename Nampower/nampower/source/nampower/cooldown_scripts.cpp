@@ -1,4 +1,4 @@
-#include "cooldown_scripts.hpp"
+#include "main.hpp"
 
 #include "helper.hpp"
 #include "game.hpp"
@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "cooldown.hpp"
+#include "registration.hpp"
 
 namespace Nampower {
     // Reusable table reference to reduce memory allocations
@@ -266,9 +267,7 @@ namespace Nampower {
         return activeCooldownDetail;
     }
 
-    uint32_t Script_GetSpellIdCooldown(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr(); // pcall leads to corrupted lua state pointer on added scripts, not sure why
-
+    uint32_t __fastcall Script_GetSpellIdCooldown(uintptr_t *luaState) {
         if (!lua_isnumber(luaState, 1)) {
             lua_error(luaState, "Usage: GetSpellCooldown(spellId)");
             return 0;
@@ -282,9 +281,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_GetItemIdCooldown(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr(); // pcall leads to corrupted lua state pointer on added scripts, not sure why
-
+    uint32_t __fastcall Script_GetItemIdCooldown(uintptr_t *luaState) {
         auto param1IsString = lua_isstring(luaState, 1);
         auto param1IsNumber = lua_isnumber(luaState, 1);
 
@@ -324,9 +321,7 @@ namespace Nampower {
         return false;
     }
 
-    uint32_t Script_GetTrinketCooldown(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr(); // pcall leads to corrupted lua state pointer on added scripts, not sure why
-
+    uint32_t __fastcall Script_GetTrinketCooldown(uintptr_t *luaState) {
         if (!lua_isnumber(luaState, 1) && !lua_isstring(luaState, 1)) {
             lua_error(luaState, "Usage: GetTrinketCooldown(slot|itemIdOrName)");
             return 0;
@@ -389,4 +384,9 @@ namespace Nampower {
         return 1;
     }
 
+    const LuaFunctionRegistration kLuaFunctions[] = {
+        {"GetSpellIdCooldown", &Script_GetSpellIdCooldown},
+        {"GetItemIdCooldown", &Script_GetItemIdCooldown},
+        {"GetTrinketCooldown", &Script_GetTrinketCooldown},
+    };
 }

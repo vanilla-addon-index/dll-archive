@@ -37,6 +37,9 @@ enum class Offsets : std::uint32_t {
     ClntObjMgrObjectPtr = 0x00468460,
     GetObjectPtr = 0x464870,
     GetActivePlayer = 0x468550,
+    // +0 of the character record SetSelectedCharacterRecord (0x5ABD90) copies at Enter World, before the
+    // interface loads: the GUID the client logs in with
+    SelectedCharacterGuid = 0x00C27D80,
     CGlueMgr_DefaultServerLogin = 0x0046AFB0,
     GetUnitFromName = 0x00515940,
     GetNamesFromGUID = 0x00000000, // TODO: set correct offset
@@ -163,6 +166,7 @@ enum class Offsets : std::uint32_t {
     FrameScript_Object_RegisterScriptEvent = 0x00702140,
     FrameScript_CreateEvents = 0X00703D90,
     Framescript_SetEventCount = 0X007053B0,
+    Framescript_EventObject_Count = 0x00CEEF64,
     Framescript_EventObject_Data = 0x00CEEF68,
 
     FrameScript_Execute = 0x00704CF0,
@@ -174,7 +178,6 @@ enum class Offsets : std::uint32_t {
     Script_CastSpellByName = 0x004B4AB0,
     Script_SetRaidTarget = 0x004BBEC0,
     Script_SpellTargetUnit = 0x006E6D90,
-    Script_SetCVar = 0x00488C10,
     Script_RunScript = 0x0048B980,
     Script_SpellStopCasting = 0x006E6E80,
     Script_IsAltKeyDown = 0x0041F8F0,
@@ -182,8 +185,6 @@ enum class Offsets : std::uint32_t {
     Script_UseContainerItem = 0x004fa0e0,
 
     SStrDupA = 0X0064A620,
-
-    lua_state_ptr = 0x7040D0,
 
     lua_type = 0X006F3400,
     lua_isstring = 0x006F3510,

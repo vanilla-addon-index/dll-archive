@@ -36,6 +36,7 @@ def env():
 LP=LockPort; LP.mods={}
 LP.Print=function(self,text) lastPrint=text end
 LP.RefreshOptions=function() end; LP.UpdateUI=function() end
+realOpenAnnounce=LP.OpenAnnounce
 LP.OpenAnnounce=function() openCalls=(openCalls or 0)+1 end
 LP.ReadyState=function() return true end
 LP.NextCandidate=function() if LP.autoRetryAfter and LP.autoRetryAfter.Bob and now<LP.autoRetryAfter.Bob then return nil end;return {name="Bob"} end
@@ -47,6 +48,24 @@ def check(name,script):
 check("off without native DLL",r'''GetLockPortVersion=nil; LP:SetRaidAutoSummon(true); assert(not LP.raidAutoSummon)''')
 check("requires group",r'''raidSize=0; LP:SetRaidAutoSummon(true); assert(not LP.raidAutoSummon)''')
 check("enables open announcements",r'''LP:SetRaidAutoSummon(true); assert(LP.raidAutoSummon and LockPortOptions.announceOpen and openCalls==1)''')
+check("enabling Auto unmutes before posting availability", r'''
+LP.OpenAnnounce=realOpenAnnounce
+local sent={}
+SendChatMessage=function(msg,channel)
+    assert(not LockPortOptions.chatMuted and channel=="RAID")
+    table.insert(sent,msg)
+end
+LP:SetChatMuted(true)
+GetLockPortVersion=nil
+LP:SetRaidAutoSummon(true)
+assert(LockPortOptions.chatMuted and table.getn(sent)==0)
+GetLockPortVersion=function() return "1.2.1" end
+LP:SetRaidAutoSummon(true)
+assert(table.getn(sent)==1 and sent[1]=="[LockPort] Summons are available - type 123 to get summoned.")
+LP:SetRaidAutoSummon(false)
+assert(table.getn(sent)==2 and sent[2]=="[LockPort] Summons are no longer available.")
+assert(not LockPortOptions.chatMuted)
+''')
 check("auto starts without input after settling",r'''LP:SetRaidAutoSummon(true); LP:CheckRaidAutoSummon(100); LP:CheckRaidAutoSummon(101); assert(not casts); LP:CheckRaidAutoSummon(102); assert(casts==1 and wasAutomatic)''')
 check("no duplicate or immediate uncertain retry",r'''LP:SetRaidAutoSummon(true); LP:CheckRaidAutoSummon(100); now=102;LP:CheckRaidAutoSummon(now); now=103;LP:CheckRaidAutoSummon(now);now=106;LP:CheckRaidAutoSummon(now); assert(casts==1)''')
 check("movement pauses auto casting",r'''LP:SetRaidAutoSummon(true);moving=7; LP:CheckRaidAutoSummon(100);LP:CheckRaidAutoSummon(110);assert(not casts)''')
@@ -100,9 +119,12 @@ frames={}
 local methods={}
 function methods:GetName() return self.name end
 function methods:SetText(v) self.text=v end
+function methods:GetText() return self.text end
 function methods:SetWidth(v) self.width=v end
 function methods:SetHeight(v) self.height=v end
 function methods:SetPoint(...) self.point={...} end
+function methods:SetBackdropBorderColor(...) self.edge={...} end
+function methods:SetVertexColor(...) self.tint={...} end
 function methods:ClearAllPoints() self.point=nil end
 function methods:SetScript(name,fn) self.scripts[name]=fn end
 function methods:Hide() self.visible=false end
@@ -111,7 +133,7 @@ function methods:IsVisible() return self.visible end
 function methods:Enable() self.enabled=true end
 function methods:Disable() self.enabled=false end
 function methods:SetChecked(v) self.checked=v end
-function methods:GetChecked() return self.checked end
+function methods:GetChecked() return rawget(self, "checked") end
 local function frame(name)
  local f={name=name,scripts={},visible=true,enabled=true}
  setmetatable(f,{__index=function(t,k) return methods[k] or function() end end})
@@ -162,8 +184,57 @@ raidSize=5;LP:RefreshList();assert(LockPortFrame.raidAuto.enabled and LockPortFr
 this=LockPortFrame.raidAuto;this.checked=true
 this.scripts.OnClick()
 assert(LP.raidAutoSummon and LockPortOptions.announceOpen)
+LockPortTriviaEveryBox.focused=false
+LockPortAnnounceEveryBox.focused=false
+LockPortOutdoorDistanceBox.focused=false
+LockPortInstanceDistanceBox.focused=false
+LockPortOptions.announceTrivia=true;LP:RefreshOptionsUI()
+this=LockPortCheck_announceTrivia;assert(this:GetChecked())
+this:SetChecked(nil);this.scripts.OnClick()
+assert(LockPortOptions.announceTrivia==false and LP.raidAutoSummon)
+this=LockPortTriviaEveryBox
+assert(this:GetText()=="1" and this.point[2]==LockPortCheck_announceTrivia.label)
+this:SetText("4");this.scripts.OnTextChanged()
+assert(LockPortOptions.announceTriviaEvery=="4" and LockPortAnnounceEveryBox:GetText()=="3")
+assert(LockPortOutdoorDistanceBox:GetText()=="30" and LockPortInstanceDistanceBox:GetText()=="30")
+this=LockPortOutdoorDistanceBox;this:SetText("35");this.scripts.OnTextChanged()
+this=LockPortInstanceDistanceBox;this:SetText("8");this.scripts.OnTextChanged()
+assert(LockPortOptions.outdoorDistance=="35" and LockPortOptions.instanceDistance=="8")
+
+local dialogs={LockPortFrame,LockPortGroupsFrame,LockPortOptionsFrame}
+for _,f in ipairs(dialogs) do
+    assert(f.edge[1]==1 and f.classicHeader.tint[1]==1)
+end
+ShaguTweaks={
+    GoldMode=true,
+    UIBorder={r=.8,g=.62,b=.32,a=1},
+    UITint={r=1,g=.78,b=.4,a=1},
+}
+for _,f in ipairs(dialogs) do
+    this=f;f.scripts.OnShow()
+    assert(f.edge[1]==.8 and f.edge[2]==.62 and f.classicHeader.tint[2]==.78)
+end
+ShaguTweaks.DarkMode=true
+ShaguTweaks.UIBorder={r=.3,g=.3,b=.3,a=.9}
+ShaguTweaks.UITint=ShaguTweaks.UIBorder
+LP.SendVersion=function() end
+LP:OnEvent("PLAYER_ENTERING_WORLD")
+for _,f in ipairs(dialogs) do
+    assert(f.edge[1]==.3 and f.edge[4]==.9 and f.classicHeader.tint[1]==.3)
+end
+ShaguTweaks=nil
+LP:RefreshClassicPalette()
+for _,f in ipairs(dialogs) do
+    assert(f.edge[1]==1 and f.classicHeader.tint[2]==1)
+end
+LockPortFrame=nil
+LockPortOptions.theme="pfui"
+LP:CreateUI()
+ShaguTweaks={GoldMode=true,UIBorder={r=.8,g=.62,b=.32},UITint={r=1,g=.78,b=.4}}
+LP:RefreshClassicPalette()
+assert(LockPortFrame.edge[1]==.2 and LockPortGroupsFrame.edge[1]==.2 and LockPortOptionsFrame.edge[1]==.2)
 ''')
-print("PASS UI native-only visibility, expanded layout, raid gating, and button toggle")
+print("PASS UI controls and Classic/ShaguTweaks palettes with pfUI fallback")
 
 check("party enables automatic casting",r'''raidSize=0;partySize=3;LP:SetRaidAutoSummon(true);assert(LP.raidAutoSummon and LockPortOptions.announceOpen);LP:CheckRaidAutoSummon(100);LP:CheckRaidAutoSummon(102);assert(casts==1 and wasAutomatic)''')
 check("raid to party conversion stays enabled",r'''LP:SetRaidAutoSummon(true);raidSize=0;partySize=3;LP:CheckRaidAutoSummon(100);assert(LP.raidAutoSummon);LP:CheckRaidAutoSummon(102);assert(casts==1)''')
@@ -271,3 +342,134 @@ LP.pending=nil;LP:SetSummonGroups({});assert(not LP:NextCandidate())
 ''');print("PASS Summon and direct row casts respect raid group selection")
 
 check("saved raid group selection survives initialization",r'''LockPortOptions.summonGroups={[2]=true,[7]=true};LP.DetectMods=function(self) self.mods={} end;LP.CreateUI=function() end;GetAddOnMetadata=function() return "3.9.0" end;LP:Initialize();assert(LockPortOptions.summonGroups[2] and LockPortOptions.summonGroups[7] and not LockPortOptions.summonGroups[1])''')
+
+check("summon distance defaults, saved settings and instance fallback", r'''
+GetAddOnMetadata=function() return "3.9.5" end
+LP:Initialize()
+assert(LockPortOptions.outdoorDistance=="30" and LockPortOptions.instanceDistance=="30")
+LockPortOptions.outdoorDistance,LockPortOptions.instanceDistance="35","8"
+LP:Initialize()
+function GetRealZoneText() return zone end
+zone="Blackrock Mountain";assert(LP:SummonDistance()==35)
+zone="Blackrock Depths";assert(LP:SummonDistance()==8)
+zone="Unlisted instance";IsInInstance=function() return 1 end
+assert(LP:SummonDistance()==8)
+zone="Blackrock Depths";IsInInstance=function() return 0 end
+assert(LP:SummonDistance()==35)
+LockPortOptions.outdoorDistance="bad";assert(LP:SummonDistance()==30)
+LockPortOptions.outdoorDistance="0";assert(LP:SummonDistance()==1)
+''')
+
+check("location cutoff follows requests, queue pruning and eligibility while helper range stays fixed", r'''
+local info={unit="raid2",online=true,subgroup=1}
+LP.ScanRoster=function(self) self.roster={Bob=info}; return self.roster end
+LP.mods.unitxp=true
+LockPortOptions.outdoorDistance,LockPortOptions.instanceDistance="30","8"
+local inside=false
+local distance=14
+IsInInstance=function() return inside end
+UnitXP=function(kind,player,unit) return distance end
+UnitIsVisible=function(unit) return true end
+UnitDebuff=function() return nil end
+UnitName=function(unit) return ({player="Tester",raid1="Tester",raid2="Bob",raid3="Helper"})[unit] end
+
+assert(LP:TargetProblem(info)=="here" and LP:RequestStatus({name="Bob",info=info})=="Here")
+LP:OnTrigger("Bob",info,"CHAT_MSG_RAID")
+assert(not LP:FindRequest("Bob") and LP:QueueSelectedGroups()==0)
+
+inside=true
+assert(not LP:TargetProblem(info) and LP:RequestStatus({name="Bob",info=info})=="14 yd")
+LP:OnTrigger("Bob",info,"CHAT_MSG_RAID")
+assert(LP:FindRequest("Bob") and LP:CountHelpers("Bob")==1)
+now=106;LP:PruneRequests();assert(LP:FindRequest("Bob"))
+LP:RemoveRequest("Bob",false);assert(LP:QueueSelectedGroups()==1)
+distance=8
+assert(LP:TargetProblem(info)=="here")
+now=112;LP:PruneRequests();assert(not LP:FindRequest("Bob"))
+
+LP.mods.unitxp=false
+CheckInteractDistance=function(unit,index) return index==4 and 1 end
+assert(LP:IsNearby("raid2") and LP:RequestStatus({name="Bob",info=info})=="Here")
+assert(LP:CountHelpers("Bob")==1)
+''')
+
+check("trivia defaults, saved opt-out and saved interval survive reload", r'''
+GetAddOnMetadata=function() return "3.9.4" end
+LP:Initialize()
+assert(LockPortOptions.announceTrivia==true and LockPortOptions.announceTriviaEvery=="1" and not LP.raidAutoSummon)
+LockPortOptions.announceTrivia=false
+LockPortOptions.announceTriviaEvery="4"
+LP:Initialize()
+assert(LockPortOptions.announceTrivia==false and LockPortOptions.announceTriviaEvery=="4")
+''')
+
+check("trivia interval, sequential rotation, raid gating and configured request word", r'''
+local trivia={}
+SendChatMessage=function(msg, channel)
+    assert(channel=="RAID" and string.find(msg, "^%[LockPort Trivia%] "))
+    table.insert(trivia,msg)
+end
+LockPortOptions.announceTrivia=true
+LockPortOptions.triggers=" port, 123"
+LP:SetRaidAutoSummon(true)
+LP:TriviaAnnounce(100)
+LP:TriviaAnnounce(159)
+assert(table.getn(trivia)==0)
+LP:TriviaAnnounce(160)
+assert(table.getn(trivia)==1)
+assert(trivia[1]=="[LockPort Trivia] Fell behind raid? Type port in raid to get summoned!")
+LP:TriviaAnnounce(160)
+assert(table.getn(trivia)==1)
+LockPortOptions.announceTriviaEvery="2"
+LP:TriviaAnnounce(220)
+assert(table.getn(trivia)==1)
+UnitAffectingCombat=function() return true end
+LP:TriviaAnnounce(280)
+assert(table.getn(trivia)==1)
+UnitAffectingCombat=function() return false end
+LP:TriviaAnnounce(281)
+assert(table.getn(trivia)==2)
+assert(trivia[2]=="[LockPort Trivia] As master looter type port after looting to get summoned to raid.")
+LockPortOptions.announceTriviaEvery=""
+for i=1,10 do LP:TriviaAnnounce(281+i*60) end
+assert(table.getn(trivia)==12 and trivia[12]==trivia[1])
+local seen={}
+for i=1,11 do
+    assert(not seen[trivia[i]])
+    seen[trivia[i]]=true
+end
+assert(trivia[10]=="[LockPort Trivia] Summon prompt up? Don't press Esc and click Accept before your warlock starts taking it personally.")
+LP:SetChatMuted(true)
+LP:TriviaAnnounce(941)
+LP:SetChatMuted(false)
+LockPortOptions.announceTrivia=false
+LP:TriviaAnnounce(1001)
+LockPortOptions.announceTrivia=true
+raidSize,partySize=0,3
+LP:TriviaAnnounce(1061)
+assert(table.getn(trivia)==12 and not LP.triviaSince)
+''')
+
+check("auto-off message uses the current group channel once and respects mute", r'''
+local sent={}
+SendChatMessage=function(msg,channel)
+    assert(msg=="[LockPort] Summons are no longer available.")
+    table.insert(sent,channel)
+end
+LP:SetRaidAutoSummon(true)
+LP:SetRaidAutoSummon(false)
+LP:SetRaidAutoSummon(false)
+assert(table.getn(sent)==1 and sent[1]=="RAID")
+raidSize,partySize=0,3
+LP:SetRaidAutoSummon(true)
+LP:SetRaidAutoSummon(false)
+assert(table.getn(sent)==2 and sent[2]=="PARTY")
+LP:SetRaidAutoSummon(true)
+LP:SetChatMuted(true)
+LP:SetRaidAutoSummon(false)
+LP:SetChatMuted(false)
+LP:SetRaidAutoSummon(true)
+partySize=0
+LP:CheckRaidAutoSummon(100)
+assert(table.getn(sent)==2 and not LP.raidAutoSummon and not LP.triviaSince)
+''')

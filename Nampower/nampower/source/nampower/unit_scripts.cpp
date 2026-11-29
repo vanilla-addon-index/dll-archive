@@ -2,12 +2,13 @@
 // Created by pmacc on 4/7/2026.
 //
 
-#include "unit_scripts.hpp"
+#include "main.hpp"
 #include "helper.hpp"
 #include "lua_refs.hpp"
 #include "offsets.hpp"
 #include "party_member_fields.hpp"
 #include "unit_fields.hpp"
+#include "registration.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -16,6 +17,10 @@
 #include <unordered_map>
 
 namespace Nampower {
+    GetGUIDFromNameT GetGUIDFromNameOriginal = nullptr;
+    LuaScriptT Script_SetRaidTargetOriginal = nullptr;
+    LuaScriptT CSimpleFrame_GetNameOriginal = nullptr;
+
     // Reusable table references to reduce memory allocations
     static int unitDataTableRef = LUA_REFNIL;
 
@@ -25,9 +30,7 @@ namespace Nampower {
     // Maps to store separate references for nested array fields (for main table functions)
     static std::unordered_map<std::string, int> unitFieldsNestedArrayRefs;
 
-    uint32_t Script_GetRaidTargets(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_GetRaidTargets(uintptr_t *luaState) {
         auto raidTargets =
             reinterpret_cast<uint64_t *>(static_cast<uint32_t>(Offsets::CGRaidInfo_m_raidtargets));
 
@@ -42,9 +45,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_GetUnitData(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr(); // pcall leads to corrupted lua state pointer on added scripts, not sure why
-
+    uint32_t __fastcall Script_GetUnitData(uintptr_t *luaState) {
         if (!lua_isstring(luaState, 1)) {
             lua_error(luaState, "Usage: GetUnitData(unitToken, [copy]) - unitToken can be 'player', 'target', 'pet', etc., or a GUID string");
             return 0;
@@ -117,9 +118,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_GetUnitField(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr(); // pcall leads to corrupted lua state pointer on added scripts, not sure why
-
+    uint32_t __fastcall Script_GetUnitField(uintptr_t *luaState) {
         if (!lua_isstring(luaState, 1) || !lua_isstring(luaState, 2)) {
             lua_error(luaState, "Usage: GetUnitField(unitToken, fieldName, [copy]) - unitToken can be 'player', 'target', 'pet', etc., or a GUID string");
             return 0;
@@ -228,9 +227,7 @@ namespace Nampower {
         return 0;
     }
 
-    uint32_t Script_SetMouseoverUnit(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_SetMouseoverUnit(uintptr_t *luaState) {
         uint64_t guid = 0;
         if (lua_isstring(luaState, 1)) {
             const char *unitToken = lua_tostring(luaState, 1);
@@ -254,9 +251,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_SetLocalRaidTargetIndex(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_SetLocalRaidTargetIndex(uintptr_t *luaState) {
         if (!lua_isstring(luaState, 1) || !lua_isnumber(luaState, 2)) {
             lua_error(luaState, "Usage: SetLocalRaidTargetIndex(unitStr, raidTargetIndex)");
             return 0;
@@ -340,7 +335,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_SetRaidTargetHook(hadesmem::PatchDetourBase *detour, uintptr_t *luaState) {
+    uint32_t __fastcall Script_SetRaidTargetHook(uintptr_t *luaState) {
         auto activePlayerGuid = game::ClntObjMgrGetActivePlayerGuid();
         auto const numRaidMembers =
             *reinterpret_cast<uint32_t *>(static_cast<uint32_t>(Offsets::CGRaidInfo_m_numRaidMembers));
@@ -356,26 +351,17 @@ namespace Nampower {
             return Script_SetLocalRaidTargetIndex(luaState);
         }
 
-        auto const original = detour->GetTrampolineT<LuaScriptT>();
+        auto const original = Script_SetRaidTargetOriginal;
         return original(luaState);
     }
 
-    uint32_t Script_GetUnitGUID(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_GetUnitGUID(uintptr_t *luaState) {
         if (!lua_isstring(luaState, 1)) {
             lua_error(luaState, "Usage: GetUnitGUID(unitToken)");
             return 0;
         }
 
-        const char *unitToken = lua_tostring(luaState, 1);
-        if (!unitToken || unitToken[0] == '\0') {
-            lua_pushnil(luaState);
-            return 1;
-        }
-
-        auto const getGUIDFromName = reinterpret_cast<GetGUIDFromNameT>(Offsets::GetGUIDFromName);
-        const uint64_t guid = getGUIDFromName(unitToken);
+        const uint64_t guid = GetUnitGuidFromString(lua_tostring(luaState, 1));
         if (guid == 0) {
             lua_pushnil(luaState);
         } else {
@@ -385,8 +371,8 @@ namespace Nampower {
         return 1;
     }
 
-    uint64_t GetGUIDFromNameHook(hadesmem::PatchDetourBase *detour, const char *nameStr) {
-        auto const original = detour->GetTrampolineT<GetGUIDFromNameT>();
+    uint64_t __fastcall GetGUIDFromNameHook(const char *nameStr) {
+        auto const original = GetGUIDFromNameOriginal;
 
         if (!nameStr || nameStr[0] == '\0') {
             return 0;
@@ -473,9 +459,7 @@ namespace Nampower {
         return 0;
     }
 
-    uint32_t CSimpleFrame_GetNameHook(hadesmem::PatchDetourBase *detour, uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall CSimpleFrame_GetNameHook(uintptr_t *luaState) {
         static auto typeIdCounter = reinterpret_cast<uint32_t *>(0x00CEEF6C);
         static auto nameplateTypeId = reinterpret_cast<uint32_t *>(0x00CF0C3C);
 
@@ -539,4 +523,19 @@ namespace Nampower {
 
         return 1;
     }
+
+    const HookRegistration kHooks[] = {
+        {Offsets::GetGUIDFromName, &GetGUIDFromNameHook, &GetGUIDFromNameOriginal},
+        {Offsets::Script_SetRaidTarget, &Script_SetRaidTargetHook, &Script_SetRaidTargetOriginal},
+        {Offsets::CSimpleFrame_GetName, &CSimpleFrame_GetNameHook, &CSimpleFrame_GetNameOriginal},
+    };
+
+    const LuaFunctionRegistration kLuaFunctions[] = {
+        {"GetRaidTargets", &Script_GetRaidTargets},
+        {"GetUnitData", &Script_GetUnitData},
+        {"GetUnitField", &Script_GetUnitField},
+        {"SetMouseoverUnit", &Script_SetMouseoverUnit},
+        {"SetLocalRaidTargetIndex", &Script_SetLocalRaidTargetIndex},
+        {"GetUnitGUID", &Script_GetUnitGUID},
+    };
 }

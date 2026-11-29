@@ -14,6 +14,12 @@ set(SOURCE_FILES
         game.cpp
         main.hpp
         main.cpp
+        custom_events.hpp
+        custom_events.cpp
+        settings.hpp
+        settings.cpp
+        registration.hpp
+        registration.cpp
         chat.hpp
         chat.cpp
         offsets.hpp
@@ -21,19 +27,14 @@ set(SOURCE_FILES
         helper.hpp
         spellcast.hpp
         spellcast.cpp
-        spellchannel.hpp
         spellchannel.cpp
         spellevents.hpp
         spellevents.cpp
         misc_scripts.hpp
         misc_scripts.cpp
-        file_scripts.hpp
         file_scripts.cpp
-        spell_scripts.hpp
         spell_scripts.cpp
-        cooldown_scripts.hpp
         cooldown_scripts.cpp
-        item_scripts.hpp
         item_scripts.cpp
         items.hpp
         items.cpp
@@ -51,7 +52,6 @@ set(SOURCE_FILES
         autoattack.cpp
         player_scripts.hpp
         player_scripts.cpp
-        unit_scripts.hpp
         unit_scripts.cpp
         pet.hpp
         pet.cpp
@@ -59,12 +59,36 @@ set(SOURCE_FILES
         unit.cpp
         tooltip.hpp
         tooltip.cpp
-        quest.hpp
         quest.cpp
 )
 
 add_library(${DLL_NAME} SHARED ${SOURCE_FILES})
-target_link_libraries(${DLL_NAME} shlwapi.lib asmjit.lib udis86.lib)
+
+# The version comes from the release tag CI builds (-DNAMPOWER_TAG=vX.Y.Z). Any other build reports 9999.99.99,
+# newer than every release, so addons that check GetNampowerVersion() for a feature accept it.
+set(NAMPOWER_TAG "" CACHE STRING "Release tag to build as (vX.Y.Z); empty for a development build")
+if (NAMPOWER_TAG MATCHES "^v([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
+    set(NAMPOWER_VERSION ${CMAKE_MATCH_1} ${CMAKE_MATCH_2} ${CMAKE_MATCH_3} 0)
+elseif (NAMPOWER_TAG STREQUAL "")
+    set(NAMPOWER_VERSION 9999 99 99 1)
+else ()
+    message(FATAL_ERROR "NAMPOWER_TAG '${NAMPOWER_TAG}' is not vMAJOR.MINOR.PATCH")
+endif ()
+list(GET NAMPOWER_VERSION 0 NAMPOWER_VERSION_MAJOR)
+list(GET NAMPOWER_VERSION 1 NAMPOWER_VERSION_MINOR)
+list(GET NAMPOWER_VERSION 2 NAMPOWER_VERSION_PATCH)
+list(GET NAMPOWER_VERSION 3 NAMPOWER_DEVELOPMENT_BUILD)
+message(STATUS "nampower version ${NAMPOWER_VERSION_MAJOR}.${NAMPOWER_VERSION_MINOR}.${NAMPOWER_VERSION_PATCH}")
+target_compile_definitions(${DLL_NAME} PRIVATE
+        NAMPOWER_VERSION_MAJOR=${NAMPOWER_VERSION_MAJOR}
+        NAMPOWER_VERSION_MINOR=${NAMPOWER_VERSION_MINOR}
+        NAMPOWER_VERSION_PATCH=${NAMPOWER_VERSION_PATCH}
+        NAMPOWER_DEVELOPMENT_BUILD=${NAMPOWER_DEVELOPMENT_BUILD})
+target_link_libraries(${DLL_NAME} shlwapi.lib minhook)
+
+# Compile every source file as its own parallel job (MSBuild's MultiToolTask); without it MSBuild
+# compiles a project's files one after another.
+set_target_properties(${DLL_NAME} PROPERTIES VS_GLOBAL_UseMultiToolTask true)
 
 # Generate MAP file for debugging crashes
 target_link_options(${DLL_NAME} PRIVATE /MAP)

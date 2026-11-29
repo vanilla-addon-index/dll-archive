@@ -4,9 +4,10 @@
 
 #pragma once
 
-#include <hadesmem/patcher.hpp>
+#include <windows.h>
 
 #include <fstream>
+#include <mutex>
 #include <string>
 
 #include "game.hpp"
@@ -25,9 +26,11 @@ namespace Nampower {
     constexpr uint32_t DISENCHANT_QUALITY_BLUE = 0x02;    // Rare
     constexpr uint32_t DISENCHANT_QUALITY_PURPLE = 0x04;  // Epic
 
-    constexpr uint32_t MAJOR_VERSION = 4;
-    constexpr uint32_t MINOR_VERSION = 6;
-    constexpr uint32_t PATCH_VERSION = 1;
+    // set by the build from NAMPOWER_TAG (nampower/CMakeLists.txt)
+    constexpr uint32_t MAJOR_VERSION = NAMPOWER_VERSION_MAJOR;
+    constexpr uint32_t MINOR_VERSION = NAMPOWER_VERSION_MINOR;
+    constexpr uint32_t PATCH_VERSION = NAMPOWER_VERSION_PATCH;
+    constexpr bool DEVELOPMENT_BUILD = NAMPOWER_DEVELOPMENT_BUILD;
 
     constexpr int32_t LUA_REGISTRYINDEX = -10000;
     constexpr int32_t LUA_GLOBALSINDEX = -10001;
@@ -50,8 +53,6 @@ namespace Nampower {
 
     extern uint32_t gRunningAverageLatencyMs;
     extern uint32_t gLastServerSpellDelayMs;
-
-    extern hadesmem::PatchDetourBase *castSpellDetour;
 
     /* Configurable settings set by user */
     extern UserSettings gUserSettings;
@@ -187,10 +188,12 @@ namespace Nampower {
     using TargetUnitT = void (__fastcall *)(uint64_t *guid);
 
     using CVarLookupT = game::CVar *(__fastcall *)(const char *);
-    using SetCVarT = int (__fastcall *)(uintptr_t *luaPtr);
-    using CVarRegisterT = int *(__fastcall *)(char *name, char *help, int unk1, const char *defaultValuePtr,
-                                              void *callbackPtr,
-                                              int category, char unk2, int unk3);
+    // CVar::Register (0x63DB90). The callback runs as fastcall(cvar, oldValue, newValue, callbackArg) and returns
+    // nonzero to accept the value.
+    using CVarCallbackT = int (__fastcall *)(void *cvar, const char *oldValue, const char *newValue, void *callbackArg);
+    using CVarRegisterT = void *(__fastcall *)(const char *name, const char *help, uint32_t flags,
+                                               const char *defaultValue, CVarCallbackT callback, int category,
+                                               uint8_t scriptHidden, void *callbackArg);
 
     using InvalidFunctionPtrCheckT = void (__fastcall *)(uint32_t param_1);
 
@@ -198,11 +201,7 @@ namespace Nampower {
 
     using XMLNode_GetAttributeByNameT = uint32_t (__thiscall *)(void *thisptr, const char *name);
 
-    void RegisterLuaFunction(char *, uintptr_t *func);
-
     void LuaCall(const char *code);
-
-    uintptr_t *GetLuaStatePtr();
 
     uint64_t GetWowTimeMs();
 
@@ -235,7 +234,4 @@ namespace Nampower {
     void SetAttackTarget(uint64_t target);
 
     const char *GetStringCvar(const char *cvar);
-
-    void loadUserVar(const char *cvar);
-
 }

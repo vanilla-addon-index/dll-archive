@@ -9,7 +9,7 @@
     "url": "https://github.com/brues-code/nampower",
     "api": "https://api.github.com/repos/brues-code/nampower"
   },
-  "commit": "2c7f51cd436e9b0ce88271e84ce5a77c19f2c23b",
+  "commit": "56535f9434cae6e368affe1365fbdbe2443c3e95",
   "sourceFiles": {
     ".github/ISSUE_TEMPLATE/bug_report.md": {
       "sha256": "6f6690b24f339588e589bdb0bb98d91a59871090b6c6a209a813c717507526bc",
@@ -24,16 +24,24 @@
       "bytes": 595
     },
     ".github/workflows/msvc_cmake.yml": {
-      "sha256": "8d3c7a27c35bceecb9baad452e0221d706270b94fe84d0fc95a46cdb669fdfb2",
-      "bytes": 6860
+      "sha256": "5a99c55b8cd1ef6e9f7ba4b252191184cbe1395d389e1996213e7f5b9989a193",
+      "bytes": 2091
     },
     ".gitignore.upstream": {
-      "sha256": "29ce2aea677fdbd50aea42e5f58e23c573f19ed65dc2971bca5517e57fbbc783",
-      "bytes": 151
+      "sha256": "40111867d5eeac111d9090da09b436cc251c188567a136dadcce7c09ca79db22",
+      "bytes": 162
+    },
+    ".gitmodules": {
+      "sha256": "18b748df4e54c615fad2c9a28e908d3f95aa8df9b9214f0fb65dd333f4ba97e8",
+      "bytes": 106
     },
     "CMakeLists.txt": {
-      "sha256": "f81d1e7ec15fbc4acd1b9dfd39bc8ebe5760ffcdd04080fbdc432ac2791d180e",
-      "bytes": 3920
+      "sha256": "2c6b6fa57cbc9d0d3f795b5cb4215184404b108443678465347d3553c95feb06",
+      "bytes": 1514
+    },
+    "CMakePresets.json": {
+      "sha256": "b048a8443f8e356de4887c7170da3718bc7f6672e456744c5f47078a6a65900e",
+      "bytes": 445
     },
     "DBC_FIELDS.md": {
       "sha256": "5bbcc64630afad1a9abe235c84ddfa645b8a7da48a7f416646c7b12844da527a",
@@ -43,45 +51,269 @@
       "sha256": "255199d497bce95af2e128d2c31225de789508378a808f09ea331349a9f9757b",
       "bytes": 37800
     },
+    "external/minhook/.editorconfig": {
+      "sha256": "476d7121856a09da8428a459abf64a546fe3ec46313555c8534c538fb5be3ba8",
+      "bytes": 491
+    },
+    "external/minhook/.github/workflows/msbuild.yml": {
+      "sha256": "5ab6103afa6b4c902f1911a7daa85231a6746431095dc4a212abfa2182490ec7",
+      "bytes": 2130
+    },
+    "external/minhook/.gitignore.upstream": {
+      "sha256": "6cdc5e29485b58abff4bd0bfe10a851108802a4ad72c8e52a732ac7e4ce4e35c",
+      "bytes": 360
+    },
+    "external/minhook/AUTHORS.txt": {
+      "sha256": "073b4e8b0a5a0cd9f4dfa838369f4fc7a4f47151d930b4e1fd891644060a897f",
+      "bytes": 214
+    },
+    "external/minhook/build/MinGW/make.bat": {
+      "sha256": "a8142cab33967b5155d72f77332d32aa6442b57938e5ba43ebebfa25dd0c412b",
+      "bytes": 319
+    },
+    "external/minhook/build/MinGW/make.sh": {
+      "sha256": "226b9a3b70ccc9beda2fc99e6c0b9c2f0b459a6a40ca00f6d260b88bedebee2b",
+      "bytes": 321
+    },
+    "external/minhook/build/MinGW/Makefile": {
+      "sha256": "bdf1a9926be61c924b4a050ca9f78b8476d6971b55689df2ac2c1fd8e3d73d9f",
+      "bytes": 935
+    },
+    "external/minhook/build/VC10/libMinHook.vcxproj": {
+      "sha256": "6fa2adc484e2d3d7c5241d08f314f16ed7784500f8834d2bbe0bee4266cf529e",
+      "bytes": 9511
+    },
+    "external/minhook/build/VC10/libMinHook.vcxproj.filters": {
+      "sha256": "9143831078658f033d3a67efae1f4e02b5fce44df350fc35d8574933241253e0",
+      "bytes": 1813
+    },
+    "external/minhook/build/VC10/MinHook.vcxproj": {
+      "sha256": "783e9a7a4f2e287e980e8e094dc3c9159a6c12fd73e7ae017717ed3649d63779",
+      "bytes": 10395
+    },
+    "external/minhook/build/VC10/MinHookVC10.sln": {
+      "sha256": "e89c1f49f72393fc76aa940d3418402bc7b48d59a102781b3eff88f4a5107650",
+      "bytes": 2108
+    },
+    "external/minhook/build/VC11/libMinHook.vcxproj": {
+      "sha256": "15a0050df1ea8121135c2beed8cbcd88e8556e80d3bd4b80b85801e52539988e",
+      "bytes": 9717
+    },
+    "external/minhook/build/VC11/libMinHook.vcxproj.filters": {
+      "sha256": "9143831078658f033d3a67efae1f4e02b5fce44df350fc35d8574933241253e0",
+      "bytes": 1813
+    },
+    "external/minhook/build/VC11/MinHook.vcxproj": {
+      "sha256": "66fb65d2daf65e831b5abade682ede1aad49974cd38d27865720a49f7b777f8d",
+      "bytes": 10571
+    },
+    "external/minhook/build/VC11/MinHookVC11.sln": {
+      "sha256": "3de79f02046663d8d8b8b084c10f58b3c18e5161c7b1fda0b75fd577497dec84",
+      "bytes": 2108
+    },
+    "external/minhook/build/VC12/libMinHook.vcxproj": {
+      "sha256": "e074aef38d7b91699afce79c14f6e24b0d6f48df4a8a04e59346e27f49dab802",
+      "bytes": 9792
+    },
+    "external/minhook/build/VC12/libMinHook.vcxproj.filters": {
+      "sha256": "9143831078658f033d3a67efae1f4e02b5fce44df350fc35d8574933241253e0",
+      "bytes": 1813
+    },
+    "external/minhook/build/VC12/MinHook.vcxproj": {
+      "sha256": "6eeba3dfe9a9c8c7c1a4152b912b9d8e968355464ab28241b937f9e4f4f368ea",
+      "bytes": 10572
+    },
+    "external/minhook/build/VC12/MinHookVC12.sln": {
+      "sha256": "df27ab4868cf9222d19a3c853c456268f25275722a0a26e177dde5a001771b36",
+      "bytes": 2185
+    },
+    "external/minhook/build/VC14/libMinHook.vcxproj": {
+      "sha256": "777f6e98173302ea62c25b9fb0ecf923d16b03a73aaf8a1aea25338f8cc443c4",
+      "bytes": 9792
+    },
+    "external/minhook/build/VC14/libMinHook.vcxproj.filters": {
+      "sha256": "9143831078658f033d3a67efae1f4e02b5fce44df350fc35d8574933241253e0",
+      "bytes": 1813
+    },
+    "external/minhook/build/VC14/MinHook.vcxproj": {
+      "sha256": "fdd62c3749606270ffd408b9e67b20d90cda53d2fa4cae235d6fba85fc5d7e07",
+      "bytes": 10572
+    },
+    "external/minhook/build/VC14/MinHookVC14.sln": {
+      "sha256": "8543b9233f0e1bb65e97ea5dfe822e7533b2a4ce56c03ede8ec9b764f4b1aede",
+      "bytes": 2183
+    },
+    "external/minhook/build/VC15/libMinHook.vcxproj": {
+      "sha256": "b07c512fe0aa9a552ef24e859c94933a34987b4f20d0729a5d9b1cfdaaf0f5fb",
+      "bytes": 9793
+    },
+    "external/minhook/build/VC15/libMinHook.vcxproj.filters": {
+      "sha256": "9143831078658f033d3a67efae1f4e02b5fce44df350fc35d8574933241253e0",
+      "bytes": 1813
+    },
+    "external/minhook/build/VC15/MinHook.vcxproj": {
+      "sha256": "e29d222709933fb253f85098b8e77d604dceca7dba2f66ae393b08554bc73ee5",
+      "bytes": 10573
+    },
+    "external/minhook/build/VC15/MinHookVC15.sln": {
+      "sha256": "f79618d6546313495499c0cde7745d96e17c9da64a510b7cb19131ddca3a4ca2",
+      "bytes": 2183
+    },
+    "external/minhook/build/VC16/libMinHook.vcxproj": {
+      "sha256": "7653e3880227aec61406e5ed4feb03a3ff2ff633d8ccf80d662808828aebdf71",
+      "bytes": 9780
+    },
+    "external/minhook/build/VC16/libMinHook.vcxproj.filters": {
+      "sha256": "9143831078658f033d3a67efae1f4e02b5fce44df350fc35d8574933241253e0",
+      "bytes": 1813
+    },
+    "external/minhook/build/VC16/MinHook.vcxproj": {
+      "sha256": "e2211db8442a6f1f4b0c43b2a126ee0ffa647134854d2041656fb7c8badd42ec",
+      "bytes": 10561
+    },
+    "external/minhook/build/VC16/MinHookVC16.sln": {
+      "sha256": "3ebd2ffda372a7b46c96580e0f4347b5d6a944617954acc48fc644b6ae467f53",
+      "bytes": 2193
+    },
+    "external/minhook/build/VC17/libMinHook.vcxproj": {
+      "sha256": "6595510365b0a1dff19ae693bfe778339fbc8bd1395f3b77e990d4753a6d7c7d",
+      "bytes": 9850
+    },
+    "external/minhook/build/VC17/libMinHook.vcxproj.filters": {
+      "sha256": "9143831078658f033d3a67efae1f4e02b5fce44df350fc35d8574933241253e0",
+      "bytes": 1813
+    },
+    "external/minhook/build/VC17/MinHook.vcxproj": {
+      "sha256": "e54f9cfd316f8695adeac39562deca7275cb24cd2e7a454950223d4087a31fe6",
+      "bytes": 10630
+    },
+    "external/minhook/build/VC17/MinHookVC17.sln": {
+      "sha256": "85422ce2d93d447f53a7781d5a04e98e0fc607864bbea801edd4726e7ccbdf85",
+      "bytes": 2193
+    },
+    "external/minhook/build/VC18/libMinHook.vcxproj": {
+      "sha256": "9a9b9baaaec033764ae6ca99e4b371111fa863cae7a13a01fc0677f6973b9889",
+      "bytes": 9850
+    },
+    "external/minhook/build/VC18/libMinHook.vcxproj.filters": {
+      "sha256": "9143831078658f033d3a67efae1f4e02b5fce44df350fc35d8574933241253e0",
+      "bytes": 1813
+    },
+    "external/minhook/build/VC18/MinHook.vcxproj": {
+      "sha256": "5b4951dfaccf0d77fe593dc4005fd755d2a697189dda53ca3c959991d098a67b",
+      "bytes": 10799
+    },
+    "external/minhook/build/VC18/MinHookVC18.slnx": {
+      "sha256": "433f60517fc146ff654f9ac451392fdc141bbf667367fc9fa9e49d1c29a4a427",
+      "bytes": 281
+    },
+    "external/minhook/build/VC9/libMinHook.vcproj": {
+      "sha256": "dddf5e792d1b548cf41d4c1876c60ea27630e7174d7983e7f6ce87f6c55ab841",
+      "bytes": 8052
+    },
+    "external/minhook/build/VC9/MinHook.vcproj": {
+      "sha256": "6396883d0420f249e5e7c45e08f44b3f28b8f6d3609451bfda3739ccaca05d3d",
+      "bytes": 7006
+    },
+    "external/minhook/build/VC9/MinHookVC9.sln": {
+      "sha256": "252447eac0f7e8e4405b6989a4120501a6fe128449aea7eccdde872b714b1487",
+      "bytes": 2106
+    },
+    "external/minhook/cmake/minhook-config.cmake.in": {
+      "sha256": "38b043bc0a0fcb674ce92f48dda16316e9f9c32f1c5d285043ad358901954f36",
+      "bytes": 1885
+    },
+    "external/minhook/CMakeLists.txt": {
+      "sha256": "c6b531bb7d3b62149fef9c3d9032e985df287b6d02e3c2887dfa04ab39a09a07",
+      "bytes": 4210
+    },
+    "external/minhook/dll_resources/MinHook.def": {
+      "sha256": "6f7c105459a8739899a78371a9e962a5b8979170e2a51c06534417e6a04198f6",
+      "bytes": 252
+    },
+    "external/minhook/dll_resources/MinHook.rc": {
+      "sha256": "7bf72847f2c3559d9f4dd45ece24454e9352295d3f5be457bac364cbf1bd7012",
+      "bytes": 879
+    },
+    "external/minhook/include/MinHook.h": {
+      "sha256": "e34bbf7b855c842694f6e3dd78e2d280e99ed9732501e3dc1532a8626a8db8e5",
+      "bytes": 7529
+    },
+    "external/minhook/LICENSE.txt": {
+      "sha256": "d5c2224982b0b95a16b098a561335fa93f3eaf4d0aa964b7843edb986df78dc8",
+      "bytes": 4365
+    },
+    "external/minhook/README.md": {
+      "sha256": "bcc1f6345da0c3efba0c92f46e969ab7e253dd2095b60211ec472bf3d1223dce",
+      "bytes": 4518
+    },
+    "external/minhook/src/buffer.c": {
+      "sha256": "6b63b0006b746294b54e5a381b9a311f0a20301e09bcf379a14730f178bce384",
+      "bytes": 9821
+    },
+    "external/minhook/src/buffer.h": {
+      "sha256": "9769702bd625249e59a19ede05c84365fcc7707e1fa0e5df08df42227cee13e3",
+      "bytes": 1820
+    },
+    "external/minhook/src/hde/hde32.c": {
+      "sha256": "5da4941e9044f7b325c7f952b5840089e365f374740b7fe7318805d08c0d6c32",
+      "bytes": 9318
+    },
+    "external/minhook/src/hde/hde32.h": {
+      "sha256": "5132de5be8ac7a9d054420f5caef0fb01437faa892f03b3cdc77f795973bf15a",
+      "bytes": 2450
+    },
+    "external/minhook/src/hde/hde64.c": {
+      "sha256": "824eafa315322e6da105a7ce4ec1fc0e0adeee0106d32152fbb0b59e709bd15c",
+      "bytes": 9507
+    },
+    "external/minhook/src/hde/hde64.h": {
+      "sha256": "e99aa4997bda14b534c614c3d8cb78a72c4aca91a1212c8b03ec605d1d75e36e",
+      "bytes": 2602
+    },
+    "external/minhook/src/hde/pstdint.h": {
+      "sha256": "604d1cdf45c5a95bc9cf1bbf39ca05ef83013541101d34971c5cd7577e3d5247",
+      "bytes": 1662
+    },
+    "external/minhook/src/hde/table32.h": {
+      "sha256": "43bf687a9fff071b5f46070db4d36c846f8e069cdc57485ee897c499aacdde23",
+      "bytes": 3508
+    },
+    "external/minhook/src/hde/table64.h": {
+      "sha256": "b774446d2f110ce954fb0a710f4693c5562ddbd8d56fe84106f2ee80db8b50a2",
+      "bytes": 3577
+    },
+    "external/minhook/src/hook.c": {
+      "sha256": "3060d3c42f03a2f11324cbee95d853071757ed0fe4b1bc9eb5f0d8fc9e346a37",
+      "bytes": 26645
+    },
+    "external/minhook/src/trampoline.c": {
+      "sha256": "d837f8555681c3762468d712c43f2064ed31dee610e0b02965fd8aa54b88172f",
+      "bytes": 10714
+    },
+    "external/minhook/src/trampoline.h": {
+      "sha256": "27426751dde36cdd8346469e61cdcca47950b1056a69f21cc63f4b41743faf6a",
+      "bytes": 3795
+    },
     "LICENSE.txt": {
       "sha256": "50c972da72d5b1202b6e00d284933d3d6b10407cb811d2f38b40096c764f795a",
       "bytes": 1523
     },
-    "loader/CMakeLists.txt": {
-      "sha256": "fc5c1266f0dcb50db139fbb5f47e7bc9474ecffada3dcbcb6bc092ba259b8441",
-      "bytes": 364
-    },
-    "loader/Icons8-Windows-8-Sports-Stopwatch.ico": {
-      "sha256": "5bc0df5e77af065a1611eeb99553a5f26f3e2f7389554b914754b09c304a5212",
-      "bytes": 165184
-    },
-    "loader/loader.rc": {
-      "sha256": "992d49cb8786d4877dc98760b0ec94ee2a06d334d6887fec097c0b76b5a1ba81",
-      "bytes": 3318
-    },
-    "loader/main.cpp": {
-      "sha256": "3c3ab76492c12154be81ad4abc1468026e6f5e75d42b8df906961967c1f9d64c",
-      "bytes": 4176
-    },
-    "loader/resource.h": {
-      "sha256": "47fe5ed2acb69f7e98bedb8acb4782623c2f5faf712ff73f908b00dab002e7cb",
-      "bytes": 900
-    },
     "nampower/auras.cpp": {
-      "sha256": "8038779cb078652a6a6049a1efad1745c69a69a1cf652f298717a43a17b91c28",
-      "bytes": 9609
+      "sha256": "bf17a6916b81e49935a4dd65939489b88c4dd363ae03b730383a6af33ff2e2ac",
+      "bytes": 10223
     },
     "nampower/auras.hpp": {
-      "sha256": "fb85bb5d649b10fb97fc303fa51b23d7bb8f5f8365ee2b2547d27a3777da236a",
-      "bytes": 1414
+      "sha256": "468b2b1aeef572210619eb5c74695ede302573ce0119f50118162be2742526e1",
+      "bytes": 801
     },
     "nampower/autoattack.cpp": {
-      "sha256": "4fc0d6d75a40861683c10293790f41d57129c84adf3e7e193eff5b16e3e66aa4",
-      "bytes": 4262
+      "sha256": "592a9b8c7fd13d7a2fbadec21c65f0b24e3ed052869d7a0d923e18e8264707b9",
+      "bytes": 3815
     },
     "nampower/autoattack.hpp": {
-      "sha256": "df90ccb64f8bbd541438e86c858134e70271228888929c64c1ee221a3dcd73a4",
-      "bytes": 777
+      "sha256": "ecbf0ffa7c73c28264bc5c3ed19535ceb11d9c919114db3b6101e2f59a33a98f",
+      "bytes": 647
     },
     "nampower/castqueue.h": {
       "sha256": "c1d6b8c75f73a810a981497556aedc8e5638e2ef6c63c1ded4136f625da506bc",
@@ -96,28 +328,32 @@
       "bytes": 6720
     },
     "nampower/chat.cpp": {
-      "sha256": "b52d1b2a6ca8971d2ede6cb4f1509bbe5edd96c314f9a54b4474b31081956c1d",
-      "bytes": 6818
+      "sha256": "21a917caaeb47aa27d55be52e7330b091c5c64c12834f6538e099559e7fbd75b",
+      "bytes": 6936
     },
     "nampower/chat.hpp": {
-      "sha256": "87edbb3c090a1f0cfd6ab3474804f93b9b5d262db16f3de0d9f233250f78bd4d",
-      "bytes": 392
+      "sha256": "a63767fb4b5becae1cf757b9329423218d15d0a1408ced6f7d19e2b5bf11f40a",
+      "bytes": 95
     },
     "nampower/CMakeLists.txt": {
-      "sha256": "d6f60f3a6c7536ca60b9f6154741e94a2f6392c26e5dbec715b519d0f096d010",
-      "bytes": 2257
+      "sha256": "d59f4f8dbe162055865760859a742367867846e389ce13d960d70032f021b58d",
+      "bytes": 3671
     },
     "nampower/cooldown_scripts.cpp": {
-      "sha256": "ffe3cd42c69c95bb87cdb8d59a5ae2c6876edf00c62e94a673016842a33d93b9",
-      "bytes": 16409
-    },
-    "nampower/cooldown_scripts.hpp": {
-      "sha256": "f361d64bbe63fe99e1df0c74b610393d2fda506232c4f3748f7ca0b0e44afad2",
-      "bytes": 287
+      "sha256": "b0bdf3a0be05bae859e8175d450d78a5718bca551ffdb560c4a9328a5c564e69",
+      "bytes": 16352
     },
     "nampower/cooldown.hpp": {
       "sha256": "39985dc8657b09351265852f6fc86c940f883ad395244d57f7b099eed423927c",
       "bytes": 1053
+    },
+    "nampower/custom_events.cpp": {
+      "sha256": "50094c7fb79b5330af0e42016685baa47f9853d9c1f0ec65cb4de52bef4b909b",
+      "bytes": 3368
+    },
+    "nampower/custom_events.hpp": {
+      "sha256": "8e73f7ada5dc5ce4b0d36f3f1bd5b694bab52510758be84c1f6fac322d7e1145",
+      "bytes": 3957
     },
     "nampower/dbc_fields.cpp": {
       "sha256": "32d62db52c1569eee4682e4fac49359a78f503f4daf5ebb86bb31628677756ca",
@@ -128,36 +364,28 @@
       "bytes": 8679
     },
     "nampower/file_scripts.cpp": {
-      "sha256": "e8fd70eda23b734ba31d59a00bc12609dd1a589a90840afbdb959977422a1738",
-      "bytes": 20956
-    },
-    "nampower/file_scripts.hpp": {
-      "sha256": "34d420757ad6bcc62b6478392bf36436a6a8a1713e225f512feafc782e04c2ed",
-      "bytes": 568
+      "sha256": "e19f5b8a14b2b7b0ed8c0fcd1c4465592497777b38d47676ab3518ef3d699060",
+      "bytes": 21428
     },
     "nampower/game.cpp": {
-      "sha256": "17097fe08c856b7a6524b58c02d814d7a78a6baa28306b8b39f167aaae67e5db",
-      "bytes": 13732
+      "sha256": "6f4668d5a54514af240616a5edc3cb4a22245c231b2f54e5b5992894f35eb83b",
+      "bytes": 15203
     },
     "nampower/game.hpp": {
-      "sha256": "fdbae41f25954cdfad935e5bb2a571325216d3e59c68c1b9b26853982027ca85",
-      "bytes": 84089
+      "sha256": "b89f0d6ab3cf799105a4b039b0ccf677d77e22e1bfb81f309d9b3284af20dcb2",
+      "bytes": 82542
     },
     "nampower/helper.cpp": {
-      "sha256": "7d04b51a37d894ac69623740ba0403fe27c855e79433616b705ab6a188ff1fd5",
-      "bytes": 18753
+      "sha256": "1ada94b6c24a8eefb377e550d4030d837e3b3cc2588a9dbc337ddaae95e5fc55",
+      "bytes": 19077
     },
     "nampower/helper.hpp": {
       "sha256": "54e13563c3013368218559803366eb5980a3547c1480e38523dacf63faaa3fca",
       "bytes": 4220
     },
     "nampower/item_scripts.cpp": {
-      "sha256": "e2a9665b7eeeb3f0bcd1593864d74ae01946d9cb17d301700a9267b672dd9394",
-      "bytes": 56032
-    },
-    "nampower/item_scripts.hpp": {
-      "sha256": "284fa9bb9154cc5b8ff54d5243d2f4b54cdac17b77f383d11d84c7d632d68ac4",
-      "bytes": 890
+      "sha256": "cc7ef2dca4770c9bf90722d123d84935616e1657861abb466ea54894230df9c6",
+      "bytes": 56174
     },
     "nampower/items.cpp": {
       "sha256": "96ffc4b8b009681b7a5b54a9e8a110395f1dbcaf94955949e8c2925cc12b4e08",
@@ -168,12 +396,12 @@
       "bytes": 4780
     },
     "nampower/logging.cpp": {
-      "sha256": "e771c0c7f1235674fa7f0b13b85c9c4c0bbfa908bcea8b1772da025294a3569f",
-      "bytes": 104
+      "sha256": "22cc455d098f51d3fad5fa829adbd884288ccc90fd1eb4ec0437b34e2ba450f3",
+      "bytes": 553
     },
     "nampower/logging.hpp": {
-      "sha256": "67a2d5c579913b0eac3dfaf991b1baf5841ae705001a4a8e3a5a82f03d51afb1",
-      "bytes": 765
+      "sha256": "8f1cd3b40113b4af16b30e389569de636f8d22b75506f83181bc72c90c1897a2",
+      "bytes": 634
     },
     "nampower/lua_refs.cpp": {
       "sha256": "eb5202180aeafac9d508589bb134b11e25b18384b8cd57e1733507300697dbc4",
@@ -184,24 +412,24 @@
       "bytes": 422
     },
     "nampower/main.cpp": {
-      "sha256": "47556dc645d572cacb8a529b7dad86d22ebc6980db383c5705342a89a10d829d",
-      "bytes": 107760
+      "sha256": "175aafcb440fd3358b5d40b9c4a997fb24a0885659bf4144cb36d0d6c0cd0f40",
+      "bytes": 30891
     },
     "nampower/main.hpp": {
-      "sha256": "5e3231160b2324f8f00a9784207b5e37833509dfa02cb026d287eda93d7fe4a3",
-      "bytes": 12485
+      "sha256": "f86beeb64f8bf155a58149e1d9414bb06c9cabbc239e1edd48f8d44e627fdb45",
+      "bytes": 12756
     },
     "nampower/misc_scripts.cpp": {
-      "sha256": "ecd01f952e29ae1e25d5f9b8574cbb8b51c60f00789b58a4b3d99abce9d962a3",
-      "bytes": 5455
+      "sha256": "863315ce8ef18d318dd5fdde2b5fe0132c5a1900dfdf8ab486083162fe5f35f1",
+      "bytes": 5711
     },
     "nampower/misc_scripts.hpp": {
-      "sha256": "6b48ce2289fe07c68d297433c129ade0d6d70bf6b7ece14611a4c8dd853bfd97",
-      "bytes": 389
+      "sha256": "c9df3053a82e90fb2f2138a5920981ba50ca938c45f173251143f6512b8be141",
+      "bytes": 159
     },
     "nampower/offsets.hpp": {
-      "sha256": "164e563c669f022477aa417369bccf64bd658756fd96ab9af04b4fdf74e08727",
-      "bytes": 10672
+      "sha256": "a6b6953240474cdf03c6748227a5390e26e4c0be12cc6ebf7cf1dcccf2260077",
+      "bytes": 10859
     },
     "nampower/party_member_fields.cpp": {
       "sha256": "cb15448b418241e4f8cf9042a816c4769b5703df8dfdf1ab335f8cc5b9ffb9ee",
@@ -212,72 +440,76 @@
       "bytes": 1610
     },
     "nampower/pet.cpp": {
-      "sha256": "44981cb9aec8ef683eacb155e91362fa7f40f61eca5fb81a0158a90c0214f357",
-      "bytes": 11469
+      "sha256": "1ad57a98b5769f281de544818e8ff84e2719ee74c95c077540f03b2f3e083756",
+      "bytes": 12069
     },
     "nampower/pet.hpp": {
-      "sha256": "398fc00297cf9f350ff0fc84333dfbcc46e82d2fc1379c71525915cd6dc32b68",
-      "bytes": 1010
+      "sha256": "3ca920a31cde33c869f24f61d6939b2cbcf9e9fddb4f6184d436582d23465612",
+      "bytes": 589
     },
     "nampower/player_scripts.cpp": {
-      "sha256": "9cbd6df530eca5bddaab7b37a379f1249005b1b33e8568b955f6507ce5ba559a",
-      "bytes": 16105
+      "sha256": "1824b5504b36b5f94b67aca59361210d97535bae11caca3e5c88d0a3f860a1fd",
+      "bytes": 16443
     },
     "nampower/player_scripts.hpp": {
-      "sha256": "f088edb8da83d65cfee1cb3b8292a61a5e29aa6559b75ff195b04578d1c8c8cf",
-      "bytes": 626
+      "sha256": "caf2284c1566dc17849b2b7d24a060a5216448c0169533fddb3f96424c5ee1aa",
+      "bytes": 146
     },
     "nampower/quest.cpp": {
-      "sha256": "5ab1d8d2d6a28f60e2a671e0add392796307c0e8c479e74799f3e1b5f7424f5a",
-      "bytes": 3739
+      "sha256": "3a6b15bcfb7c16db10171448d9a94748f416dbef0cc04ab128f1c0ec83928bf3",
+      "bytes": 3902
     },
-    "nampower/quest.hpp": {
-      "sha256": "b97c1f41f4cc612ab79fea91141bae98f9f8b3af0757c4c2029d69a441cecbaa",
-      "bytes": 253
+    "nampower/registration.cpp": {
+      "sha256": "b80d1a1894dc9005878a5f2a6def9e12584fcfc1e79ab2f24e1b8ad9c49f082c",
+      "bytes": 1581
+    },
+    "nampower/registration.hpp": {
+      "sha256": "010219031e92d755aa0702f3425c292a6d19157ef61ab412d755c4697bfdaef4",
+      "bytes": 3028
+    },
+    "nampower/settings.cpp": {
+      "sha256": "8761c9d4366441ecd42a9d15d9460cf80538b6179bdd2bb6f4d1125d011ea24f",
+      "bytes": 6859
+    },
+    "nampower/settings.hpp": {
+      "sha256": "7e83500b5abfb6663d08f6c238764eb820bc192be145323783c715cdad214635",
+      "bytes": 388
     },
     "nampower/spell_scripts.cpp": {
-      "sha256": "31e5e6ef433412002e77da49307045674fb1646e447f7c20fbd7d0e72a5b75cf",
-      "bytes": 37824
-    },
-    "nampower/spell_scripts.hpp": {
-      "sha256": "ebdc3165470ed28d39d77c521a2c18e1d8c7398d33ee7c23ed47a6bc4d538a08",
-      "bytes": 1549
+      "sha256": "864273086625a5e9ea643e5f53fcb20f27337f340965c34b8095d03e45580992",
+      "bytes": 39509
     },
     "nampower/spellcast.cpp": {
-      "sha256": "b93b148b5e1a7183386ac64e482cc2a2e8a23566dbab40089112ca87734ef86c",
-      "bytes": 43009
+      "sha256": "7bd4095621cd2795d9bceca9e70270c8e6b2c736a2a05621491253de15be89bf",
+      "bytes": 44470
     },
     "nampower/spellcast.hpp": {
-      "sha256": "587f0168f80ab5fe636ae8cf8b6fc2b9a86c73774bd4b95a13595fea36befbf0",
-      "bytes": 1844
+      "sha256": "dd572f6607e5a5253a03b81aacb36a7e80bdfb03e216cae10696b7c0d7408b15",
+      "bytes": 403
     },
     "nampower/spellchannel.cpp": {
-      "sha256": "d6d3db0a02445b259db40b8b3fdb63bd1112a1591fe251818b173748bc52f0d9",
-      "bytes": 7352
-    },
-    "nampower/spellchannel.hpp": {
-      "sha256": "431da29cb2d7e23e038eff9fe673aa1dc48971ea8db42e9e1d909c33d6ab6e7e",
-      "bytes": 322
+      "sha256": "721f8ff7c1b533e5cc96205bc972a638a683a428bd58dfc38b28543c217d30fa",
+      "bytes": 7290
     },
     "nampower/spellevents.cpp": {
-      "sha256": "501385acf98678df0430aaf62524c77c5a28a9e2ed6dfbf5fa48e77be2a93d5e",
-      "bytes": 63233
+      "sha256": "2c963c45d97871be29e6336b67f97144614b42d2f96075058eb5cfccd726b47d",
+      "bytes": 58707
     },
     "nampower/spellevents.hpp": {
-      "sha256": "567306453ac8d765af81a387bbed9559ed351d07a12ce7c53f7f3b4cba4a2605",
-      "bytes": 2527
+      "sha256": "e89725145fe2e49192b2f2d598f2ee8f6cee9390a88d5d2704c13c374e05ce08",
+      "bytes": 217
     },
     "nampower/tooltip.cpp": {
-      "sha256": "5fd52ca887ef4a8cfc5d06002f84487244e6fdb93bd4d27644e12e4bfb0b7cd0",
-      "bytes": 7446
+      "sha256": "ac4dcdb6b7f1561880eca38fcc202a0570582c348b8bd0492667225ae1cb4e85",
+      "bytes": 7688
     },
     "nampower/tooltip.hpp": {
-      "sha256": "310ddd11d144ba653ea5aea0a6303fb6a0b0a09a8d48dc889d2925177f8363fa",
-      "bytes": 2420
+      "sha256": "f6a092223c3f6a3345989a374dbe89ce1fc7f8fdb01ee49dbf986c6d86022e79",
+      "bytes": 1383
     },
     "nampower/types.h": {
-      "sha256": "7018d1e7305e408287fd8b3598fc4d0c03df454e06df223fff04baa3ebb92920",
-      "bytes": 4562
+      "sha256": "3dc5465965a860c65e7205e927b85f9d09b0d10769aa5f30fc6a669f18b505b0",
+      "bytes": 4795
     },
     "nampower/unit_fields.cpp": {
       "sha256": "ae5082034c56b2faf83739a563d1880a403d288912c37f8a2219d23f0d57c2fe",
@@ -288,32 +520,28 @@
       "bytes": 738
     },
     "nampower/unit_scripts.cpp": {
-      "sha256": "a15bf0b4398f713d8ebba2503ce4840befc944ae7d1043be1068fea42e59ab6f",
-      "bytes": 20141
-    },
-    "nampower/unit_scripts.hpp": {
-      "sha256": "7139bcda2ede5fd265a521f6f9753b3d87f72b3faf84d23f8d208a4b03468c72",
-      "bytes": 745
+      "sha256": "ae7f803a7890742f20c828f0c55502dfdc05c6123551a92d947b1fdcb47ccedc",
+      "bytes": 20331
     },
     "nampower/unit.cpp": {
-      "sha256": "daf21c926c141d3f83db568825bc20f1d652c3d5d316f0f6741251a75b0fe98c",
-      "bytes": 14613
+      "sha256": "2108224d2a5ca70e71752b322d8f1cc3bc0f5071e3ce030e7ec5b6e3ac632188",
+      "bytes": 15312
     },
     "nampower/unit.hpp": {
-      "sha256": "df5a13a661968511c2128022a3430402fc5b0038b1516c9cc570e96d0a6aed58",
-      "bytes": 4482
+      "sha256": "2f31058d0e4776b1c986f4d56502d8b7560bbd27a4dce81a68a298e5706e2572",
+      "bytes": 3513
     },
     "nampower.map": {
       "sha256": "b426f361b36daf34f87a28fdb0579b8a0a3f854f3c2b68e4a0cc3c0403c2a59e",
       "bytes": 2140004
     },
     "README.md": {
-      "sha256": "4fa5e23cbbc01e629b86ac9cf1d27e733b5e28b380c6a405cbd67a0f3d8f3230",
-      "bytes": 32742
+      "sha256": "fedb85cd60a94d2a4e6280207fca2dfda0b7f7bf8a00717c3c10569b57159261",
+      "bytes": 32766
     },
     "SCRIPTS.md": {
-      "sha256": "73a4f01b7c4a45611a2703eb9d416756a4383c72573e6d864cb48cd7a7c955a1",
-      "bytes": 66933
+      "sha256": "d99713fe67fa735905e5f0577443d242f2f565a2b70d78ca33840c7baaca1a33",
+      "bytes": 67343
     },
     "UNIT_FIELDS.md": {
       "sha256": "2787ade3ec295485d0de2ccf757868a352e9d9aeffbf84f13d8be4267846ac65",

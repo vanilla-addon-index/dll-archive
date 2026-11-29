@@ -2,13 +2,18 @@
 // Created by pmacc on 9/21/2024.
 //
 
-#include "spellchannel.hpp"
+#include "custom_events.hpp"
+#include "main.hpp"
 #include "spellcast.hpp"
 #include "logging.hpp"
 #include "offsets.hpp"
 #include "helper.hpp"
+#include "registration.hpp"
 
 namespace Nampower {
+    PacketHandlerT SpellChannelStartHandlerOriginal = nullptr;
+    PacketHandlerT SpellChannelUpdateHandlerOriginal = nullptr;
+
     void TriggerSpellChannelStartEvent(uint32_t spellId, uint32_t duration) {
         static char format[] = "%d%s%d";
 
@@ -18,12 +23,8 @@ namespace Nampower {
 
         char *targetGuidStr = ConvertGuidToString(unitTargetGuid);
 
-        ((int (__cdecl *)(int eventCode,
-                          char *fmt,
-                          uint32_t spellIdParam,
-                          char *targetGuidParam,
-                          uint32_t durationParam)) Offsets::SignalEventParam)(
-            game::SPELL_CHANNEL_START,
+        FireCustomEvent(
+            CustomEvent::SPELL_CHANNEL_START,
             format,
             spellId,
             targetGuidStr,
@@ -38,12 +39,8 @@ namespace Nampower {
         auto channelTargetGuid = *reinterpret_cast<uint64_t *>(Offsets::ChannelTargetGuid);
         char *targetGuidStr = ConvertGuidToString(channelTargetGuid);
 
-        ((int (__cdecl *)(int eventCode,
-                          char *fmt,
-                          uint32_t spellIdParam,
-                          char *targetGuidParam,
-                          uint32_t remainingParam)) Offsets::SignalEventParam)(
-            game::SPELL_CHANNEL_UPDATE,
+        FireCustomEvent(
+            CustomEvent::SPELL_CHANNEL_UPDATE,
             format,
             spellId,
             targetGuidStr,
@@ -52,7 +49,7 @@ namespace Nampower {
         FreeGuidString(targetGuidStr);
     }
 
-    int SpellChannelStartHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
+    int __stdcall SpellChannelStartHandlerHook(uint32_t *opCode, CDataStore *packet) {
         auto const rpos = packet->m_read;
 
         uint32_t spellId;
@@ -139,7 +136,7 @@ namespace Nampower {
             ResetChannelingFlags();
         }
 
-        auto const spellChannelStartHandler = detour->GetTrampolineT<PacketHandlerT>();
+        auto const spellChannelStartHandler = SpellChannelStartHandlerOriginal;
         auto ret = spellChannelStartHandler(opCode, packet);
 
         TriggerSpellChannelStartEvent(spellId, duration);
@@ -148,7 +145,7 @@ namespace Nampower {
     }
 
     // this gets called on damage and when channel ends with the end time of the channel
-    int SpellChannelUpdateHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
+    int __stdcall SpellChannelUpdateHandlerHook(uint32_t *opCode, CDataStore *packet) {
         auto const rpos = packet->m_read;
 
         uint32_t channelRemainingTime;
@@ -169,7 +166,12 @@ namespace Nampower {
             gCastData.channelEndMs = GetTime() + channelRemainingTime;
         }
 
-        auto const spellChannelUpdateHandler = detour->GetTrampolineT<PacketHandlerT>();
+        auto const spellChannelUpdateHandler = SpellChannelUpdateHandlerOriginal;
         return spellChannelUpdateHandler(opCode, packet);
     }
+
+    const HookRegistration kHooks[] = {
+        {Offsets::SpellChannelStartHandler, &SpellChannelStartHandlerHook, &SpellChannelStartHandlerOriginal},
+        {Offsets::SpellChannelUpdateHandler, &SpellChannelUpdateHandlerHook, &SpellChannelUpdateHandlerOriginal},
+    };
 }

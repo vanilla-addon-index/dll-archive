@@ -7,6 +7,7 @@
 #include "helper.hpp"
 #include "items.hpp"
 #include "offsets.hpp"
+#include "registration.hpp"
 #include <string>
 
 namespace Nampower {
@@ -21,9 +22,7 @@ namespace Nampower {
         return *(unit + 0x27A);
     }
 
-    uint32_t Script_PlayerIsMoving(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_PlayerIsMoving(uintptr_t *luaState) {
         auto movementFlags = GetPlayerMovementFlags();
         constexpr uint32_t MOVEFLAG_MASK_MOVING =
             game::MOVEFLAG_FORWARD | game::MOVEFLAG_BACKWARD |
@@ -40,9 +39,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_PlayerIsRooted(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_PlayerIsRooted(uintptr_t *luaState) {
         auto movementFlags = GetPlayerMovementFlags();
         if (movementFlags & game::MOVEFLAG_ROOT) {
             lua_pushnumber(luaState, 1);
@@ -52,9 +49,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_PlayerIsSwimming(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_PlayerIsSwimming(uintptr_t *luaState) {
         auto movementFlags = GetPlayerMovementFlags();
         if (movementFlags & game::MOVEFLAG_SWIMMING) {
             lua_pushnumber(luaState, 1);
@@ -64,9 +59,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_LearnTalentRank(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_LearnTalentRank(uintptr_t *luaState) {
         if (!lua_isnumber(luaState, 1) || !lua_isnumber(luaState, 2) || !lua_isnumber(luaState, 3)) {
             lua_error(luaState, "Usage: LearnTalentRank(talentPage, talentIndex, rank)");
             return 0;
@@ -179,9 +172,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_DisenchantAll(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_DisenchantAll(uintptr_t *luaState) {
         if (!lua_isnumber(luaState, 1) && !lua_isstring(luaState, 1)) {
             lua_error(luaState, "Usage: DisenchantAll(itemIdOrName, [includeSoulbound]) or DisenchantAll(quality, [includeSoulbound])\n"
                 "quality: \"greens\", \"blues\", \"purples\", or combinations like \"greens|blues\" or \"greens|blues|purples\"\n"
@@ -327,9 +318,7 @@ namespace Nampower {
         return true;
     }
 
-    uint32_t Script_GetPlayerAuraDuration(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_GetPlayerAuraDuration(uintptr_t *luaState) {
         if (!lua_isnumber(luaState, 1)) {
             lua_error(luaState, "Usage: GetPlayerAuraDuration(auraSlot)");
             return 0;
@@ -358,10 +347,8 @@ namespace Nampower {
         return 3;
     }
 
-    uint32_t Script_CancelPlayerAuraSlot(uintptr_t *luaState) {
+    uint32_t __fastcall Script_CancelPlayerAuraSlot(uintptr_t *luaState) {
         constexpr uint32_t kMaxCancelAuraSlots = 32;
-        luaState = GetLuaStatePtr();
-
         if (!lua_isnumber(luaState, 1)) {
             lua_error(luaState, "Usage: CancelPlayerAuraSlot(auraSlot)");
             return 0;
@@ -392,10 +379,8 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_CancelPlayerAuraSpellId(uintptr_t *luaState) {
+    uint32_t __fastcall Script_CancelPlayerAuraSpellId(uintptr_t *luaState) {
         constexpr uint32_t kMaxCancelAuraSlots = 32;
-        luaState = GetLuaStatePtr();
-
         if (!lua_isnumber(luaState, 1)) {
             lua_error(luaState, "Usage: CancelPlayerAuraSpellId(spellId, [ignoreMissing])");
             return 0;
@@ -439,4 +424,15 @@ namespace Nampower {
         lua_pushnumber(luaState, 1);
         return 1;
     }
+
+    const LuaFunctionRegistration kLuaFunctions[] = {
+        {"DisenchantAll", &Script_DisenchantAll},
+        {"GetPlayerAuraDuration", &Script_GetPlayerAuraDuration},
+        {"CancelPlayerAuraSlot", &Script_CancelPlayerAuraSlot},
+        {"CancelPlayerAuraSpellId", &Script_CancelPlayerAuraSpellId},
+        {"LearnTalentRank", &Script_LearnTalentRank},
+        {"PlayerIsMoving", &Script_PlayerIsMoving},
+        {"PlayerIsRooted", &Script_PlayerIsRooted},
+        {"PlayerIsSwimming", &Script_PlayerIsSwimming},
+    };
 }

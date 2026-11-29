@@ -2,6 +2,7 @@
 // Created by pmacc on 1/8/2025.
 //
 
+#include "custom_events.hpp"
 #include "misc_scripts.hpp"
 #include "logging.hpp"
 #include "offsets.hpp"
@@ -12,19 +13,21 @@
 #include "helper.hpp"
 #include "lua_refs.hpp"
 #include "auras.hpp"
+#include "registration.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
 
 namespace Nampower {
+    CSimpleTop_OnKeyDownT CSimpleTop_OnKeyDownOriginal = nullptr;
+    CSimpleTop_OnKeyUpT CSimpleTop_OnKeyUpOriginal = nullptr;
+
     bool gScriptQueued;
     int gScriptPriority = 1;
     char *queuedScript;
 
-    uint32_t Script_GetNampowerVersion(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr(); // pcall leads to corrupted lua state pointer on added scripts, not sure why
-
+    uint32_t __fastcall Script_GetNampowerVersion(uintptr_t *luaState) {
         lua_pushnumber(luaState, MAJOR_VERSION);
         lua_pushnumber(luaState, MINOR_VERSION);
         lua_pushnumber(luaState, PATCH_VERSION);
@@ -32,9 +35,7 @@ namespace Nampower {
         return 3;
     }
 
-    uint32_t Script_QueueScript(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr(); // pcall leads to corrupted lua state pointer on added scripts, not sure why
-
+    uint32_t __fastcall Script_QueueScript(uintptr_t *luaState) {
         DEBUG_LOG("Trying to queue script");
 
         auto const currentTime = GetTime();
@@ -95,9 +96,7 @@ namespace Nampower {
         return false;
     }
 
-    uint32_t Script_IsAuraHidden(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_IsAuraHidden(uintptr_t *luaState) {
         if (!lua_isnumber(luaState, 1)) {
             lua_error(luaState, "Usage: IsAuraHidden(spellId)");
             return 0;
@@ -112,9 +111,7 @@ namespace Nampower {
         return 1;
     }
 
-    uint32_t Script_CombatLogFlush(uintptr_t *luaState) {
-        luaState = GetLuaStatePtr();
-
+    uint32_t __fastcall Script_CombatLogFlush(uintptr_t *luaState) {
         auto const slogFlush = reinterpret_cast<void(__stdcall *)(uint32_t)>(Offsets::SLogFlush);
         auto const combatLogFileHandle = *reinterpret_cast<uint32_t *>(Offsets::CombatLogFileHandle);
         slogFlush(combatLogFileHandle);
@@ -122,15 +119,15 @@ namespace Nampower {
         return 0;
     }
 
-    void EmitKeyEvent(uint32_t eventCode, EVENT_DATA_KEY *keyData) {
+    void EmitKeyEvent(CustomEvent event, EVENT_DATA_KEY *keyData) {
         // don't trigger events until player exists as event won't be registered
         if (!gUserSettings.enableKeyPressEvents || keyData == nullptr || game::ClntObjMgrGetActivePlayerGuid() == 0) {
             return;
         }
 
         static char format[] = "%d%d%d%d";
-        reinterpret_cast<int (__cdecl *)(int, char *, uint32_t, uint32_t, uint32_t, uint32_t)>(Offsets::SignalEventParam)(
-            eventCode,
+        FireCustomEvent(
+            event,
             format,
             keyData->key,
             keyData->metaKeyState,
@@ -138,22 +135,33 @@ namespace Nampower {
             keyData->time);
     }
 
-    bool CSimpleTop_OnKeyDownHook(hadesmem::PatchDetourBase *detour, EVENT_DATA_KEY *keyData, int param_2) {
-        auto const onKeyDown = detour->GetTrampolineT<CSimpleTop_OnKeyDownT>();
+    bool __fastcall CSimpleTop_OnKeyDownHook(EVENT_DATA_KEY *keyData, int param_2) {
+        auto const onKeyDown = CSimpleTop_OnKeyDownOriginal;
         auto result = onKeyDown(keyData, param_2);
 
-        EmitKeyEvent(game::KEY_DOWN, keyData);
+        EmitKeyEvent(CustomEvent::KEY_DOWN, keyData);
 
         return result;
     }
 
-    bool CSimpleTop_OnKeyUpHook(hadesmem::PatchDetourBase *detour, EVENT_DATA_KEY *keyData, int param_2) {
-        auto const onKeyUp = detour->GetTrampolineT<CSimpleTop_OnKeyUpT>();
+    bool __fastcall CSimpleTop_OnKeyUpHook(EVENT_DATA_KEY *keyData, int param_2) {
+        auto const onKeyUp = CSimpleTop_OnKeyUpOriginal;
         auto result = onKeyUp(keyData, param_2);
 
-        EmitKeyEvent(game::KEY_UP, keyData);
+        EmitKeyEvent(CustomEvent::KEY_UP, keyData);
 
         return result;
     }
 
+    const HookRegistration kHooks[] = {
+        {Offsets::CSimpleTop_OnKeyDown, &CSimpleTop_OnKeyDownHook, &CSimpleTop_OnKeyDownOriginal},
+        {Offsets::CSimpleTop_OnKeyUp, &CSimpleTop_OnKeyUpHook, &CSimpleTop_OnKeyUpOriginal},
+    };
+
+    const LuaFunctionRegistration kLuaFunctions[] = {
+        {"QueueScript", &Script_QueueScript},
+        {"GetNampowerVersion", &Script_GetNampowerVersion},
+        {"IsAuraHidden", &Script_IsAuraHidden},
+        {"CombatLogFlush", &Script_CombatLogFlush},
+    };
 }

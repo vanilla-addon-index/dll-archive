@@ -388,3 +388,32 @@ def raid_group_suite():
     print('PASS current raid subgroup moves are honored before casting')
 
 if __name__=='__main__':raid_group_suite()
+
+
+def trivia_suite():
+    w=World(targets=0)
+    for name in w.names:
+        L=w.client(name)
+        L.execute(r'''
+        LockPortOptions.chatMuted=false
+        LockPortOptions.announceTrivia=true
+        function SendChatMessage(msg,channel)
+            if string.find(msg,"^%[LockPort Trivia%] ") then
+                assert(channel=="RAID")
+                triviaCount=(triviaCount or 0)+1
+                lastTriviaMessage=msg
+            end
+        end
+        ''')
+        w.enable(name)
+    w.run(65,order=list(reversed(w.names)))
+    assert [w.clients[n].eval('triviaCount or 0') for n in w.names]==[1,0,0]
+    w.clients['Alpha'].execute('LockPortOptions.announceTrivia=false')
+    w.run(60,order=list(reversed(w.names)))
+    assert [w.clients[n].eval('triviaCount or 0') for n in w.names]==[1,1,0]
+    assert 'Fell behind raid?' in w.clients['Alpha'].eval('lastTriviaMessage')
+    assert 'As master looter' in w.clients['Bravo'].eval('lastTriviaMessage')
+    print('PASS simultaneous Auto starts elect one trivia poster and handoff continues the cycle')
+
+
+if __name__=='__main__':trivia_suite()

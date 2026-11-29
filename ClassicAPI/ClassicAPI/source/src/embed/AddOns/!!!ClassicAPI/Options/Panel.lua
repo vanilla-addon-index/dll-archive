@@ -232,7 +232,6 @@ local function RegisterCombat()
 
 	AddHeader(layout, CLASSICAPI_ACTION_BARS);
 	AddCVarCheckbox(category, "ActionButtonUseKeyDown", ACTION_BUTTON_USE_KEY_DOWN, OPTION_TOOLTIP_ACTION_BUTTON_USE_KEY_DOWN);
-	AddCVarCheckbox(category, "countdownForCooldowns", COUNTDOWN_FOR_COOLDOWNS_TEXT, OPTION_TOOLTIP_COUNTDOWN_FOR_COOLDOWNS);
 
 	AddHeader(layout, CLASSICAPI_CASTING_AND_ATTACKING);
 	AddCVarCheckbox(category, "autoStand", CLASSICAPI_AUTO_STAND, CLASSICAPI_AUTO_STAND_TOOLTIP);
@@ -310,6 +309,7 @@ local function RegisterInterface()
 		}) do
 			AddCVarCheckbox(category, row[1], row[2]):SetParentInitializer(friendlyMinionsInitializer, AreFriendlyMinionsShown);
 		end
+		AddCVarCheckbox(category, "nameplateUseClassColorForFriendlyPlayerUnitNames", UNIT_NAMEPLATES_FRIENDLY_PLAYER_NAME_USE_CLASS_COLOR, OPTION_TOOLTIP_UNIT_NAMEPLATES_FRIENDLY_PLAYER_NAME_USE_CLASS_COLOR):SetParentInitializer(friendlyPlayersInitializer, function() return friendlyPlayers:GetValue(); end);
 
 		AddCVarCheckbox(category, "nameplateShowFriendlyNpcs", UNIT_NAMEPLATES_SHOW_FRIENDLY_NPCS, UNIT_NAMEPLATES_SHOW_FRIENDLY_NPCS_TOOLTIP);
 	end

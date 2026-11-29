@@ -2,37 +2,31 @@
 // Created for autoattack hook
 //
 
+#include "custom_events.hpp"
 #include "autoattack.hpp"
 #include "helper.hpp"
 #include "offsets.hpp"
 #include "logging.hpp"
+#include "registration.hpp"
 
 namespace Nampower {
+    AttackRoundInfo_ReadPacketT AttackRoundInfo_ReadPacketOriginal = nullptr;
+
     void TriggerAutoAttackEvent(uint64_t attackerGuid, uint64_t targetGuid, uint32_t totalDamage,
                                 uint32_t hitInfo, uint32_t victimState, uint8_t subDamageCount,
                                 uint32_t blockedAmount, uint32_t totalAbsorb, uint32_t totalResist) {
         static char format[] = "%s%s%d%d%d%d%d%d%d";
 
         auto const activePlayerGuid = game::ClntObjMgrGetActivePlayerGuid();
-        auto eventToTrigger = game::AUTO_ATTACK_OTHER;
+        auto eventToTrigger = CustomEvent::AUTO_ATTACK_OTHER;
         if (attackerGuid == activePlayerGuid) {
-            eventToTrigger = game::AUTO_ATTACK_SELF;
+            eventToTrigger = CustomEvent::AUTO_ATTACK_SELF;
         }
 
         char *attackerGuidStr = ConvertGuidToString(attackerGuid);
         char *targetGuidStr = ConvertGuidToString(targetGuid);
 
-        reinterpret_cast<int (__cdecl *)(int eventCode,
-                                         char *fmt,
-                                         char *attackerGuidParam,
-                                         char *targetGuidParam,
-                                         uint32_t totalDamageParam,
-                                         uint32_t hitInfoParam,
-                                         uint32_t victimStateParam,
-                                         uint32_t subDamageCountParam,
-                                         uint32_t blockedAmountParam,
-                                         uint32_t totalAbsorbParam,
-                                         uint32_t totalResistParam)>(Offsets::SignalEventParam)(
+        FireCustomEvent(
             eventToTrigger,
             format,
             attackerGuidStr,
@@ -49,9 +43,9 @@ namespace Nampower {
         FreeGuidString(targetGuidStr);
     }
 
-    void AttackRoundInfo_ReadPacketHook(hadesmem::PatchDetourBase *detour, void *thisptr, void *dummy_edx,
+    void __fastcall AttackRoundInfo_ReadPacketHook(void *thisptr, void *dummy_edx,
                                         CDataStore *param_2) {
-        auto const attackRoundInfoReadPacket = detour->GetTrampolineT<AttackRoundInfo_ReadPacketT>();
+        auto const attackRoundInfoReadPacket = AttackRoundInfo_ReadPacketOriginal;
         if (gUserSettings.enableAutoAttackEvents) {
             // Save the read position to restore it later
             auto const rpos = param_2->m_read;
@@ -111,4 +105,8 @@ namespace Nampower {
         // Call original function
         attackRoundInfoReadPacket(thisptr, dummy_edx, param_2);
     }
+
+    const HookRegistration kHooks[] = {
+        {Offsets::AttackRoundInfo_ReadPacket, &AttackRoundInfo_ReadPacketHook, &AttackRoundInfo_ReadPacketOriginal},
+    };
 }

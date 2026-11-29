@@ -30,11 +30,13 @@ Grab the latest nampower.dll from https://gitea.com/avitasia/nampower/releases a
 
 <b>You will need launch the game with a launcher like Vanillafixes https://github.com/hannesmann/vanillafixes or Unitxp https://github.com/allfoxwy/UnitXP_SP3</b> to actually have the nampower dll get loaded.
 
-If you would prefer to compile yourself you will need to get:
-- boost 1.80 32 bit from https://www.boost.org/users/history/version_1_80_0.html
-- hadesmem from https://github.com/namreeb/hadesmem
-
-CMakeLists.txt is currently looking for boost at `set(BOOST_INCLUDEDIR "C:/software/boost_1_80_0")` and hadesmem at `set(HADESMEM_ROOT "C:/software/hadesmem-v142-Debug-Win32")`.  Edit as needed.
+If you would prefer to compile yourself you will need Visual Studio 2022 or newer with the C++ x86 build tools and CMake 3.21+.  From the repository root:
+```
+git submodule update --init
+cmake --preset release
+cmake --build --preset release
+```
+The dll is written to `build/nampower/Release/nampower.dll`.  A release is built from a `vX.Y.Z` tag, which sets the version `GetNampowerVersion()` returns; any other build reports 9999.99.99.  Hooks use [MinHook](https://github.com/TsudaKageyu/minhook), included as a submodule in `external/minhook`.
 
 ## Configuration
 
@@ -401,6 +403,3 @@ the following line to a `<Realm>` block to tell the launcher to include this too
 ```xml
     <DLL Path="c:\path\to\nampower.dll" Method="Load" />
 ```
-
-To launch with the built-in launcher, run loader.exe -p c:\path\to\wow.exe (or just loader.exe
-with it inside the main wow folder)

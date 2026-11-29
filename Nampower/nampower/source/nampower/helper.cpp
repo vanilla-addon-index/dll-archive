@@ -7,6 +7,7 @@
 #include "main.hpp"
 #include "dbc_fields.hpp"
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
 #include <unordered_map>
 #include <string>
@@ -424,6 +425,12 @@ namespace Nampower {
 
         if (unitToken[0] == '\0') {
             return 0;
+        }
+
+        // The client resolves "player" only while the player object is in the object manager, which it is not
+        // yet when addons load on the first login, nor briefly during some zone changes
+        if (_stricmp(unitToken, "player") == 0) {
+            return game::GetPlayerGuid();
         }
 
         // Resolve through the shared unit-token parser first so suffix forms

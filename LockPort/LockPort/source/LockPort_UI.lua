@@ -115,6 +115,30 @@ local function ClassColor(class)
 	return 1, 0.82, 0
 end
 
+local function ApplyClassicPalette(frame)
+	if FLAT or not frame then return end
+	local tweaks = ShaguTweaks
+	local active = tweaks and (tweaks.DarkMode or tweaks.GoldMode)
+	local edge = active and tweaks.UIBorder
+	local tint = active and tweaks.UITint
+	if edge then
+		frame:SetBackdropBorderColor(edge.r, edge.g, edge.b, edge.a or 1)
+	else
+		frame:SetBackdropBorderColor(1, 1, 1, 1)
+	end
+	if tint then
+		frame.classicHeader:SetVertexColor(tint.r, tint.g, tint.b, tint.a or 1)
+	else
+		frame.classicHeader:SetVertexColor(1, 1, 1, 1)
+	end
+end
+
+function LP:RefreshClassicPalette()
+	ApplyClassicPalette(LockPortFrame)
+	ApplyClassicPalette(LockPortGroupsFrame)
+	ApplyClassicPalette(LockPortOptionsFrame)
+end
+
 local function MakeDialog(name, width, height, title)
 	local f = CreateFrame("Frame", name, UIParent)
 	f:SetWidth(width)
@@ -156,6 +180,8 @@ local function MakeDialog(name, width, height, title)
 	header:SetWidth(width > 280 and 300 or 230)
 	header:SetHeight(64)
 	header:SetPoint("TOP", f, "TOP", 0, 12)
+	f.classicHeader = header
+	ApplyClassicPalette(f)
 
 	local text = f:CreateFontString(name .. "Title", "OVERLAY", "GameFontNormal")
 	text:SetPoint("TOP", header, "TOP", 0, -14)
@@ -309,7 +335,7 @@ local function CreateGroupsFrame()
 	queue:SetText("Queue selected groups")
 	queue:SetScript("OnClick", function() LP:QueueSelectedGroups() end)
 	SkinButton(queue)
-	f:SetScript("OnShow", function() LP:RefreshGroupsUI() end)
+	f:SetScript("OnShow", function() ApplyClassicPalette(this); LP:RefreshGroupsUI() end)
 	return f
 end
 
@@ -340,7 +366,7 @@ local function CreateMainFrame()
 	local f = MakeDialog("LockPortFrame", FRAME_W, 46 + MAX_ROWS * ROW_HEIGHT + 104, "LockPort")
 	f:SetScript("OnDragStart", function() if not LockPortOptions.locked then this:StartMoving() end end)
 	f:SetScript("OnDragStop", function() this:StopMovingOrSizing(); SavePosition(this) end)
-	f:SetScript("OnShow", function() PlaySound("igMainMenuOpen"); LP:RefreshList() end)
+	f:SetScript("OnShow", function() ApplyClassicPalette(this); PlaySound("igMainMenuOpen"); LP:RefreshList() end)
 	f:SetScript("OnHide", function() PlaySound("igMainMenuClose") end)
 	f:SetScript("OnUpdate", function()
 		this.elapsed = (this.elapsed or 0) + arg1
@@ -470,7 +496,7 @@ local function CreateMainFrame()
 	auto:SetScript("OnEnter", function()
 		GameTooltip:SetOwner(this, "ANCHOR_TOP")
 		GameTooltip:AddLine("Auto Summon")
-		GameTooltip:AddLine("Automatically summons queued party or raid members when two helpers are nearby. Enables summons-available announcements. Turns off when you leave the group or reload.", 1, 1, 1, 1)
+		GameTooltip:AddLine("Automatically summons queued party or raid members when two helpers are nearby. Turns Chat on before announcing availability. Auto turns off when you leave the group or reload.", 1, 1, 1, 1)
 		GameTooltip:Show()
 	end)
 	auto:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -670,13 +696,24 @@ local function MakeInput(parent, name, key, width, x, y)
 	return eb
 end
 
+local function MakeMinutesInput(parent, name, key, check)
+	local field = MakeInput(parent, name, key, 26, 0, 0)
+	field:ClearAllPoints()
+	field:SetPoint("LEFT", check.label, "RIGHT", 10, 0)
+	field:SetMaxLetters(2)
+	local hint = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	hint:SetPoint("LEFT", field, "RIGHT", 6, 0)
+	hint:SetText("min")
+	Font(hint, 11)
+end
+
 local function CreateOptionsFrame()
-	local f = MakeDialog("LockPortOptionsFrame", 400, 612, "LockPort Options")
+	local f = MakeDialog("LockPortOptionsFrame", 400, 658, "LockPort Options")
 	f:SetFrameStrata("DIALOG")
 	f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
 	f:SetScript("OnDragStart", function() this:StartMoving() end)
 	f:SetScript("OnDragStop", function() this:StopMovingOrSizing() end)
-	f:SetScript("OnShow", function() PlaySound("igCharacterInfoOpen"); LP:RefreshOptionsUI() end)
+	f:SetScript("OnShow", function() ApplyClassicPalette(this); PlaySound("igCharacterInfoOpen"); LP:RefreshOptionsUI() end)
 	f:SetScript("OnHide", function() PlaySound("igCharacterInfoClose") end)
 	table.insert(UISpecialFrames, "LockPortOptionsFrame")   -- Esc closes it
 
@@ -696,18 +733,13 @@ local function CreateOptionsFrame()
 	MakeCheck(f, "announceFail", "Tell the party/raid why a summon failed", "e.g. \"[LockPort] Can't summon Bob: Bob is in combat.\"", 20, y - 16)
 	MakeCheck(f, "whisperFail", "Whisper the player why it failed", "Lets them know they're still on the list and what to fix.", 20, y - 38)
 	MakeCheck(f, "whisperStatus", "Answer repeat 123s with a status whisper", "If someone types 123 while already here, or again while waiting, they're told why: already here, place in line, waiting on helpers, summoning someone else, etc. Only one LockPort warlock replies.", 20, y - 60)
-	MakeCheck(f, "announceOpen", "Post \"summons are available\" every", "Posts \"[LockPort] Summons are available - type 123 to get summoned. (N in line)\" on a timer while you're in a group. Skipped while you're in combat; with several LockPort warlocks only one posts each round.", 20, y - 82)
-	local every = MakeInput(f, "LockPortAnnounceEveryBox", "announceOpenEvery", 26, 262, y - 84)
-	every:ClearAllPoints()
-	every:SetPoint("LEFT", checks.announceOpen.label, "RIGHT", 10, 0)
-	every:SetMaxLetters(2)
-	local everyHint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	everyHint:SetPoint("LEFT", every, "RIGHT", 6, 0)
-	everyHint:SetText("min")
-	Font(everyHint, 11)
+	local open = MakeCheck(f, "announceOpen", "Post \"summons are available\" every", "Posts \"[LockPort] Summons are available - type 123 to get summoned. (N in line)\" on a timer while you're in a group. Skipped while you're in combat; with several LockPort warlocks only one posts each round.", 20, y - 82)
+	MakeMinutesInput(f, "LockPortAnnounceEveryBox", "announceOpenEvery", open)
 	MakeCheck(f, "askHelpers", "Ask the raid for helpers when fewer than 2 are near", "Posts e.g. \"[LockPort] Need 1 more person at Blackrock Mountain to help summon - 3 players waiting.\" when someone is waiting (or your portal is up) and fewer than 2 group members are near you. At most every 2 minutes, not in combat, and only one LockPort warlock posts.", 20, y - 104)
+	local trivia = MakeCheck(f, "announceTrivia", "Post LockPort Trivia in raid every", "Cycles through summon reminders while Auto Summon is on. Skipped in combat and when Chat is off. The interval defaults to 1 minute.", 20, y - 126)
+	MakeMinutesInput(f, "LockPortTriviaEveryBox", "announceTriviaEvery", trivia)
 
-	y = -306
+	y = -328
 	MakeSection(f, "Requests", y)
 	MakeCheck(f, "sound", "Play a sound on new requests", "Plays a short sound when someone is added to the list.", 20, y - 16)
 	MakeCheck(f, "readySound", "Chime when a summon is ready", "Plays the ready-check sound when the next player can be summoned: you're out of combat with shards and 2 helpers are near you.", 20, y - 38)
@@ -716,6 +748,32 @@ local function CreateOptionsFrame()
 	MakeCheck(f, "autoRemove", "Remove players once they arrive", "Takes people off everyone's list when they're already standing near you.", 20, y - 104)
 	MakeCheck(f, "locked", "Lock window position", "Stops the summon window from being dragged.", 20, y - 126)
 
+	local distanceLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	distanceLabel:SetPoint("TOPLEFT", f, "TOPLEFT", 24, y - 158)
+	distanceLabel:SetText("Already here within")
+	Font(distanceLabel, 11)
+	local outdoor = MakeInput(f, "LockPortOutdoorDistanceBox", "outdoorDistance", 32, 137, y - 153)
+	local instance = MakeInput(f, "LockPortInstanceDistanceBox", "instanceDistance", 32, 244, y - 153)
+	for _, field in ipairs({ outdoor, instance }) do
+		field:SetMaxLetters(3)
+		field:SetScript("OnEnter", function()
+			GameTooltip:SetOwner(this, "ANCHOR_RIGHT")
+			GameTooltip:AddLine("Already here distance")
+			GameTooltip:AddLine("Players within this distance are treated as already here. The setting follows your location outside or inside an instance. Exact distances use UnitXP SP3 or SuperWoW when available. Default: 30 yd.", 1, 1, 1, 1)
+			GameTooltip:Show()
+		end)
+		field:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	end
+	local outdoorHint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	outdoorHint:SetPoint("LEFT", outdoor, "RIGHT", 6, 0)
+	outdoorHint:SetText("yd outside")
+	Font(outdoorHint, 11)
+	local instanceHint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	instanceHint:SetPoint("LEFT", instance, "RIGHT", 6, 0)
+	instanceHint:SetText("yd inside")
+	Font(instanceHint, 11)
+
+	y = y - 24
 	local trigLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	trigLabel:SetPoint("TOPLEFT", f, "TOPLEFT", 24, y - 158)
 	trigLabel:SetText("Request words:")
@@ -800,6 +858,9 @@ function LP:RefreshOptionsUI()
 	for key, cb in pairs(checks) do cb:SetChecked(O[key] and 1 or nil) end
 	if not LockPortMessageBox.focused then LockPortMessageBox:SetText(O.message or "") end
 	if not LockPortAnnounceEveryBox.focused then LockPortAnnounceEveryBox:SetText(O.announceOpenEvery or "3") end
+	if not LockPortTriviaEveryBox.focused then LockPortTriviaEveryBox:SetText(O.announceTriviaEvery or "1") end
+	if not LockPortOutdoorDistanceBox.focused then LockPortOutdoorDistanceBox:SetText(O.outdoorDistance or "30") end
+	if not LockPortInstanceDistanceBox.focused then LockPortInstanceDistanceBox:SetText(O.instanceDistance or "30") end
 	if not f.bind.waiting then f.bind:SetText(GetBindingKey("LOCKPORT_SUMMON_NEXT") or "Not bound") end
 	if not LockPortTriggerBox.focused then LockPortTriggerBox:SetText(O.triggers or "123") end
 	if self.mods.unitxp then

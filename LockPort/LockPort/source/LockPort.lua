@@ -26,14 +26,29 @@ local PREFIX_WHISPER = "LPWhisper"   -- "<kind>:<name>" claim so only one warloc
 
 local CHAT_TAG = "|cff9482c9LockPort|r: "
 local ANNOUNCE_TAG = "[LockPort] "
+local TRIVIA_TAG = "[LockPort Trivia] "
+local TRIVIA_LINES = {
+	"Fell behind raid? Type %s in raid to get summoned!",
+	"As master looter type %s after looting to get summoned to raid.",
+	"Thrown into the lava? No need to panic! type %s to get summoned.",
+	"Took the scenic route through Blackrock Mountain? Type %s in raid. The portal knows a shortcut.",
+	"Stopped to mine a vein and lost the raid? Type %s. The ore can come too.",
+	"A summoning portal takes two helpers. If you're nearby, give it a click!",
+	"Missed the jump? Type %s in raid. We'll call it a shortcut.",
+	"Every summon costs a Soul Shard. Good thing we farmed them before raid. We did farm them, right?",
+	"Hearthstone took you a little too far back? Type %s in raid. We do return trips.",
+	"Summon prompt up? Don't press Esc and click Accept before your warlock starts taking it personally.",
+	"Pet ran off and pulled the hallway? Once you're out of combat, type %s in raid. We can talk about the pet later.",
+}
 
 -- Keep all player-facing chat consistent, including custom summon messages.
-local function SendTaggedChatMessage(message, channel, language, target)
+local function SendTaggedChatMessage(message, channel, language, target, tag)
 	if LockPortOptions and LockPortOptions.chatMuted then return end
-	if string.lower(string.sub(message, 1, string.len(ANNOUNCE_TAG))) == string.lower(ANNOUNCE_TAG) then
-		message = string.sub(message, string.len(ANNOUNCE_TAG) + 1)
+	tag = tag or ANNOUNCE_TAG
+	if string.lower(string.sub(message, 1, string.len(tag))) == string.lower(tag) then
+		message = string.sub(message, string.len(tag) + 1)
 	end
-	SendChatMessage(ANNOUNCE_TAG .. message, channel, language, target)
+	SendChatMessage(tag .. message, channel, language, target)
 end
 local REPO_URL = "https://github.com/Phaestas323/LockPort"
 
@@ -57,10 +72,14 @@ local DEFAULTS = {
 	whisperStatus = true,   -- reply to "123" when already here / already on the list
 	announceOpen  = false,  -- post "summons are available - type 123" every few minutes
 	announceOpenEvery = "3", -- minutes between those posts
+	announceTrivia = true,  -- raid reminders while Auto Summon is on
+	announceTriviaEvery = "1", -- minutes between trivia posts
 	readySound    = true,   -- chime when a summon becomes possible
 	askHelpers    = true,   -- ask the raid for portal clickers when fewer than 2 are near
 	flash         = true,   -- flash the taskbar on a new request (UnitXP SP3)
 	autoRemove    = true,   -- drop people from the list once they're standing next to you
+	outdoorDistance = "30", -- yards at which a summon target is already here
+	instanceDistance = "30",
 	autoShow      = true,   -- pop the window open on a new request
 	locked        = false,  -- lock window position
 	theme         = "classic", -- window style: "classic" or "pfui"
@@ -202,10 +221,23 @@ function LP:Distance(unit)
 	return nil
 end
 
-function LP:IsNearby(unit)
+function LP:SummonDistance()
+	local inside
+	if type(IsInInstance) == "function" then
+		local result = IsInInstance()
+		inside = result == true or result == 1
+	else
+		inside = self.INSTANCES[GetRealZoneText() or ""]
+	end
+	local key = inside and "instanceDistance" or "outdoorDistance"
+	local value = LockPortOptions[key]
+	return math.min(999, math.max(1, math.floor(tonumber(value) or self.NEARBY_YARDS)))
+end
+
+function LP:IsNearby(unit, yards)
 	if not UnitIsVisible(unit) then return false end
 	local d = self:Distance(unit)
-	if d then return d <= self.NEARBY_YARDS end
+	if d then return d <= (yards or self:SummonDistance()) end
 	return CheckInteractDistance(unit, 4) and true or false   -- ~28 yards
 end
 
@@ -218,7 +250,7 @@ function LP:CountHelpers(exclude)
 			local u = "raid" .. i
 			local name = UnitName(u)
 			if name and name ~= UnitName("player") and name ~= exclude
-			   and UnitIsConnected(u) and not UnitIsDeadOrGhost(u) and self:IsNearby(u) then
+			   and UnitIsConnected(u) and not UnitIsDeadOrGhost(u) and self:IsNearby(u, self.NEARBY_YARDS) then
 				n = n + 1
 			end
 		end
@@ -226,7 +258,7 @@ function LP:CountHelpers(exclude)
 		for i = 1, GetNumPartyMembers() do
 			local u = "party" .. i
 			local name = UnitName(u)
-			if name and name ~= exclude and UnitIsConnected(u) and not UnitIsDeadOrGhost(u) and self:IsNearby(u) then
+			if name and name ~= exclude and UnitIsConnected(u) and not UnitIsDeadOrGhost(u) and self:IsNearby(u, self.NEARBY_YARDS) then
 				n = n + 1
 			end
 		end
@@ -491,7 +523,7 @@ function LP:RequestStatus(entry)
 	if UnitIsVisible(u) then
 		local d = self:Distance(u)
 		if d then
-			if d <= self.NEARBY_YARDS then return "Here", 0.25, 1, 0.25 end
+			if d <= self:SummonDistance() then return "Here", 0.25, 1, 0.25 end
 			return string.format("%d yd", d), 0.85, 0.85, 0.85
 		end
 		if CheckInteractDistance(u, 4) then return "Here", 0.25, 1, 0.25 end
@@ -615,7 +647,9 @@ function LP:CoordUpdate(now, force)
 	end
 	if self:InGroup() and (force or now >= (self.coordNextHeartbeat or 0)) then
 		self.coordHeartbeat = self.coordHeartbeat + 1
-		self:CoordSend("H", self.coordHeartbeat, self.raidAutoSummon and "1" or "0")
+		-- Older clients ignore the optional recipient field on heartbeats.
+		self:CoordSend("H", self.coordHeartbeat, self.raidAutoSummon and "1" or "0",
+		    self:CanAnnounceTrivia() and "trivia" or nil)
 		self.coordNextHeartbeat = now + 2
 	end
 	local r = self.coordReservation
@@ -698,6 +732,7 @@ function LP:OnCoordMessage(message, sender, channel)
 	if kind == "H" then
 		if id <= peer.heartbeat then return end
 		peer.heartbeat, peer.seen, peer.enabled = id, now, target == "1"
+		peer.trivia = peer.enabled and recipient == "trivia"
 		if not peer.enabled and peer.reservation and peer.reservation.phase == "reserve" then peer.reservation = nil end
 		if own and own.phase == "reserve" and peer.enabled then
 			own.required[sender] = true
@@ -757,16 +792,22 @@ function LP:SetRaidAutoSummon(enabled)
 		return
 	end
 	if enabled and self.raidAutoSummon then return end
+	local wasEnabled = self.raidAutoSummon
+	local now = GetTime()
 	self:CoordRelease()
 	self.raidAutoSummon = enabled and true or false
-	self:CoordUpdate(GetTime(), true)
+	self.triviaSince = nil
+	if enabled and LockPortOptions.chatMuted then self:SetChatMuted(false) end
+	self:CoordUpdate(now, true)
 	self:TraceAuto("Auto Summon " .. (enabled and "enabled" or "disabled"))
 	self.autoReadyName, self.autoReadySince = nil, nil
 	if enabled then
 		LockPortOptions.announceOpen = true
-		self:OpenAnnounce(GetTime(), true)
+		self:OpenAnnounce(now, true)
 	else
 		LockPortOptions.announceOpen = false
+		local chan = wasEnabled and self:GroupChannel()
+		if chan then SendTaggedChatMessage("Summons are no longer available.", chan) end
 	end
 	self:Print("Auto Summon: " .. OnOff(self.raidAutoSummon))
 	self:RefreshOptions()
@@ -1118,6 +1159,33 @@ function LP:OpenAnnounce(now, force)
 	self.nextAnnounceAt = now + period
 end
 
+function LP:CanAnnounceTrivia()
+	return self.raidAutoSummon and LockPortOptions.announceTrivia
+	    and not LockPortOptions.chatMuted and GetNumRaidMembers() > 0
+end
+
+function LP:TriviaAnnounce(now)
+	if not self:CanAnnounceTrivia() then
+		self.triviaSince = nil
+		return
+	end
+	self.triviaSince = self.triviaSince or now
+	local period = math.max(1, tonumber(LockPortOptions.announceTriviaEvery) or 1) * 60
+	local since = math.max(self.triviaSince, self.claims["trivia"] or 0)
+	if now < since + period or UnitAffectingCombat("player") then return end
+	-- Let the first eligible warlock by name post, even when Auto starts together.
+	local me = UnitName("player")
+	for name, peer in pairs(self.coordPeers) do
+		if peer.trivia and name < me and now - peer.seen < COORD_PEER_TTL then return end
+	end
+
+	local index = math.mod(self.lastTrivia or 0, table.getn(TRIVIA_LINES)) + 1
+	self.lastTrivia = index
+	self.triviaSince = now
+	SendTaggedChatMessage(string.format(TRIVIA_LINES[index], self:TriggerWord()), "RAID", nil, nil, TRIVIA_TAG)
+	self:SendAddon(PREFIX_WHISPER, "trivia:" .. index)
+end
+
 -- The ritual really started: announce and take the name off everyone's list.
 function LP:OnRitualStarted()
 	local p = self.pending
@@ -1244,6 +1312,7 @@ function LP:OnUpdate(elapsed)
 	self:OpenAnnounce(now)
 	self:CheckReady()
 	self:CheckRaidAutoSummon(now)
+	self:TriviaAnnounce(now)
 	self:HelperCall(now)
 	self:UpdateUI()
 end
@@ -1464,10 +1533,19 @@ function LP:OnEvent(event)
 			self:OnVersionMessage(arg2)
 		elseif arg1 == PREFIX_WHISPER then
 			-- another LockPort warlock already answered / is summoning this player
-			if arg4 ~= UnitName("player") then
-				self.claims[arg2] = GetTime()
-				local _, _, target = string.find(arg2 or "", "^summon:(.+)$")
-				if target then
+			if arg2 and arg4 ~= UnitName("player") then
+				local _, _, kind, value = string.find(arg2, "^(%a+):(.+)$")
+				if kind == "trivia" then
+					local index = tonumber(value)
+					if arg3 == "RAID" and TRIVIA_LINES[index] then
+						self.claims["trivia"] = GetTime()
+						self.lastTrivia = index
+					end
+				else
+					self.claims[arg2] = GetTime()
+				end
+				if kind == "summon" then
+					local target = value
 					self.coordLegacyOwners = self.coordLegacyOwners or {}
 					self.coordLegacyOwners[target] = arg4
 					local r = self.coordReservation
@@ -1533,6 +1611,7 @@ function LP:OnEvent(event)
 	elseif event == "BAG_UPDATE" then
 		if LockPortFrame and LockPortFrame:IsVisible() then self:UpdateUI() end
 	elseif event == "PLAYER_ENTERING_WORLD" then
+		if self.RefreshClassicPalette then self:RefreshClassicPalette() end
 		self:SendVersion(true)
 	end
 end
@@ -1549,6 +1628,7 @@ function LP:Initialize()
 	self.raidAutoSummon = false
 	O.announceOpen = false
 	self.nextAnnounceAt = nil
+	self.triviaSince = nil
 	self:DetectMods()
 	local ev = self.eventFrame
 	if self.mods.superwow then ev:RegisterEvent("UNIT_CASTEVENT") end
@@ -1574,7 +1654,10 @@ end
 function LP:OnGroupChanged()
 	self:CoordUpdate(GetTime(), true)
 	local size = GetNumRaidMembers()
-	if size == 0 then size = GetNumPartyMembers() end
+	if size == 0 then
+		self.triviaSince, self.claims["trivia"], self.lastTrivia = nil, nil, nil
+		size = GetNumPartyMembers()
+	end
 	if size > (self.groupSize or 0) then self:SendVersion(false) end
 	self.groupSize = size
 end

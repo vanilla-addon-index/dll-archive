@@ -2,13 +2,20 @@
 // Created by pmacc on 2/19/2026.
 //
 
+#include "custom_events.hpp"
 #include "unit.hpp"
 #include "offsets.hpp"
 #include "game.hpp"
 #include "helper.hpp"
 #include "logging.hpp"
+#include "registration.hpp"
 
 namespace Nampower {
+    SendUnitSignalT SendUnitSignalOriginal = nullptr;
+    CGGameUI_ShowCombatFeedbackT CGGameUI_ShowCombatFeedbackOriginal = nullptr;
+    CGUnit_C_HandleEnvironmentDamageT CGUnit_C_HandleEnvironmentDamageOriginal = nullptr;
+    UnitCombatLogDamageShieldT UnitCombatLogDamageShieldOriginal = nullptr;
+
     UnitNames GetUnitNames(uint64_t *guid) {
         UnitNames names;
 
@@ -48,33 +55,31 @@ namespace Nampower {
         auto const GetPartyMemberPet = reinterpret_cast<CGGameUI_GetPartyMemberPetT>(
             Offsets::CGGameUI_GetPartyMemberPet);
 
-        if (GetPartyMember && GetPartyMemberPet) {
-            for (uint32_t i = 0; i < 4; i++) {
-                if (*guid == GetPartyMember(i)) {
-                    names.partyIndex = static_cast<int>(i) + 1;
-                    break;
-                }
-                if (*guid == GetPartyMemberPet(i)) {
-                    names.partyPetIndex = static_cast<int>(i) + 1;
-                    break;
-                }
+        for (uint32_t i = 0; i < 4; i++) {
+            if (*guid == GetPartyMember(i)) {
+                names.partyIndex = static_cast<int>(i) + 1;
+                break;
+            }
+            if (*guid == GetPartyMemberPet(i)) {
+                names.partyPetIndex = static_cast<int>(i) + 1;
+                break;
             }
         }
 
-        // raid members (0-39, stored 1-indexed in struct)
+        // raid members (0-39, stored 1-indexed in struct). The roster lookups answer 0 from the member count on
+        // (0x491940), so only the filled slots are searched, and none outside a raid.
         auto const GetRaidMember = reinterpret_cast<CGGameUI_GetRaidMemberT>(Offsets::CGGameUI_GetRaidMember);
         auto const GetRaidMemberPet = reinterpret_cast<CGGameUI_GetRaidMemberPetT>(Offsets::CGGameUI_GetRaidMemberPet);
+        auto const raidMemberCount = *reinterpret_cast<uint32_t *>(Offsets::CGRaidInfo_m_numRaidMembers);
 
-        if (GetRaidMember && GetRaidMemberPet) {
-            for (uint32_t i = 0; i < 40; i++) {
-                if (*guid == GetRaidMember(i)) {
-                    names.raidIndex = static_cast<int>(i) + 1;
-                    break;
-                }
-                if (*guid == GetRaidMemberPet(i)) {
-                    names.raidPetIndex = static_cast<int>(i) + 1;
-                    break;
-                }
+        for (uint32_t i = 0; i < raidMemberCount && i < 40; i++) {
+            if (*guid == GetRaidMember(i)) {
+                names.raidIndex = static_cast<int>(i) + 1;
+                break;
+            }
+            if (*guid == GetRaidMemberPet(i)) {
+                names.raidPetIndex = static_cast<int>(i) + 1;
+                break;
             }
         }
 
@@ -118,12 +123,12 @@ namespace Nampower {
         if (names.raidPetIndex > 0 && gUserSettings.enableUnitEventsRaid && gUserSettings.enableUnitEventsPet)
             SignalEventParam(eventCode, format, UNIT_RAIDPET[names.raidPetIndex - 1]);
         if (names.guid != 0 && gUserSettings.enableUnitEventsGuid) {
-            // when filtering is enabled, suppress high-frequency guid events that cause spam in older addons:
-            // skip eventCodes below UNIT_COMBAT(182), and skip UNIT_NAME_UPDATE(183), UNIT_PORTRAIT_UPDATE(184),
-            // UNIT_INVENTORY_CHANGED(186), PLAYER_GUILD_UPDATE(345) — these cover UNIT_AURA/UNIT_HEALTH/UNIT_MANA etc.
+            // when filtering is enabled, suppress high-frequency guid events that cause spam in older addons: the
+            // unit events before UNIT_COMBAT (UNIT_AURA, UNIT_HEALTH, UNIT_MANA etc.) and a few after it
             bool filtered = gUserSettings.enableUnitEventsGuidFiltering &&
-                            (eventCode < 182 || eventCode == 183 || eventCode == 184 ||
-                             eventCode == 186 || eventCode == 345);
+                            (eventCode < game::UNIT_COMBAT || eventCode == game::UNIT_NAME_UPDATE ||
+                             eventCode == game::UNIT_PORTRAIT_UPDATE || eventCode == game::UNIT_INVENTORY_CHANGED ||
+                             eventCode == game::PLAYER_GUILD_UPDATE);
             if (!filtered) {
                 char *guidStr = ConvertGuidToString(names.guid);
                 SignalEventParam(eventCode, format, guidStr);
@@ -133,65 +138,64 @@ namespace Nampower {
 
         // trigger the appropriate guid event for curated subset of the most useful unit events
         if (names.guid != 0) {
-            uint32_t guidEventCode = 0;
             switch (eventCode) {
                 case game::UNIT_PET:
                 case game::UNIT_PET_02:
-                    guidEventCode = game::UNIT_PET_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_PET_GUID);
                     break;
                 case game::UNIT_HEALTH:
-                    guidEventCode = game::UNIT_HEALTH_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_HEALTH_GUID);
                     break;
                 case game::UNIT_MANA:
                 case game::UNIT_MANA1:
                 case game::UNIT_MANA2:
-                    guidEventCode = game::UNIT_MANA_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_MANA_GUID);
                     break;
                 case game::UNIT_RAGE:
-                    guidEventCode = game::UNIT_RAGE_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_RAGE_GUID);
                     break;
                 case game::UNIT_ENERGY:
-                    guidEventCode = game::UNIT_ENERGY_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_ENERGY_GUID);
                     break;
                 case game::UNIT_FLAGS:
-                    guidEventCode = game::UNIT_FLAGS_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_FLAGS_GUID);
                     break;
                 case game::UNIT_AURA:
                 case game::UNIT_AURA_02:
-                    guidEventCode = game::UNIT_AURA_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_AURA_GUID);
                     break;
                 case game::UNIT_DYNAMIC_FLAGS:
-                    guidEventCode = game::UNIT_DYNAMIC_FLAGS_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_DYNAMIC_FLAGS_GUID);
                     break;
                 case game::UNIT_NAME_UPDATE:
-                    guidEventCode = game::UNIT_NAME_UPDATE_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_NAME_UPDATE_GUID);
                     break;
                 case game::UNIT_PORTRAIT_UPDATE:
-                    guidEventCode = game::UNIT_PORTRAIT_UPDATE_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_PORTRAIT_UPDATE_GUID);
                     break;
                 case game::UNIT_MODEL_CHANGED:
-                    guidEventCode = game::UNIT_MODEL_CHANGED_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_MODEL_CHANGED_GUID);
                     break;
                 case game::UNIT_INVENTORY_CHANGED:
-                    guidEventCode = game::UNIT_INVENTORY_CHANGED_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::UNIT_INVENTORY_CHANGED_GUID);
                     break;
                 case game::PLAYER_GUILD_UPDATE:
-                    guidEventCode = game::PLAYER_GUILD_UPDATE_GUID;
+                    FireUnitGuidEvent(names, CustomEvent::PLAYER_GUILD_UPDATE_GUID);
                     break;
                 default: break;
-            }
-
-            if (guidEventCode != 0) {
-                FireUnitGuidEvent(names, guidEventCode);
             }
         }
     }
 
-    void FireUnitGuidEvent(const UnitNames &names, uint32_t guidEventCode) {
+    void FireUnitGuidEvent(const UnitNames &names, CustomEvent event) {
+        // these fire for every matching unit event, so skip building the guid string when nobody listens
+        if (!CustomEventHasListeners(event)) {
+            return;
+        }
+
         static constexpr char kGuidFormat[] = "%s%d%d%d%d%d%d";
-        auto const SignalGuidEvent = reinterpret_cast<SignalEventParamGuidT>(Offsets::SignalEventParam);
         char *guidStr = ConvertGuidToString(names.guid);
-        SignalGuidEvent(guidEventCode, kGuidFormat,
+        FireCustomEvent(event, kGuidFormat,
                         guidStr,
                         names.player ? 1 : 0,
                         names.target ? 1 : 0,
@@ -202,7 +206,7 @@ namespace Nampower {
         FreeGuidString(guidStr);
     }
 
-    void SendUnitSignalHook(hadesmem::PatchDetourBase *detour, uint64_t *guid, uint32_t eventCode) {
+    void __fastcall SendUnitSignalHook(uint64_t *guid, uint32_t eventCode) {
         if (!guid || *guid == 0) return;
 
         auto names = GetUnitNames(guid);
@@ -210,7 +214,7 @@ namespace Nampower {
         TriggerUnitEvents(names, eventCode);
     }
 
-    void CGGameUI_ShowCombatFeedbackHook(hadesmem::PatchDetourBase *detour, uint64_t *guid,
+    void __fastcall CGGameUI_ShowCombatFeedbackHook(uint64_t *guid,
                                          const char *action, int damage, int school, int hitInfo) {
         if (!guid || *guid == 0) return;
 
@@ -256,9 +260,8 @@ namespace Nampower {
 
         if (names.guid != 0) {
             static constexpr char kCombatGuidFormat[] = "%s%s%d%d%d%d%d%d";
-            auto const SignalCombatGuid = reinterpret_cast<SignalEventParamUnitCombatGuidT>(Offsets::SignalEventParam);
             char *guidStr = ConvertGuidToString(names.guid);
-            SignalCombatGuid(game::UNIT_COMBAT_GUID, kCombatGuidFormat,
+            FireCustomEvent(CustomEvent::UNIT_COMBAT_GUID, kCombatGuidFormat,
                              guidStr,
                              action,
                              damage,
@@ -271,9 +274,9 @@ namespace Nampower {
         }
     }
 
-    void CGUnit_C_HandleEnvironmentDamageHook(hadesmem::PatchDetourBase *detour, uintptr_t *unit, void *dummy_edx,
+    void __fastcall CGUnit_C_HandleEnvironmentDamageHook(uintptr_t *unit, void *dummy_edx,
                                               int dmgType, int damage, int absorb, int resist) {
-        auto const original = detour->GetTrampolineT<CGUnit_C_HandleEnvironmentDamageT>();
+        auto const original = CGUnit_C_HandleEnvironmentDamageOriginal;
         original(unit, dummy_edx, dmgType, damage, absorb, resist);
 
         auto unitGuid = game::UnitGetGuid(unit);
@@ -282,11 +285,11 @@ namespace Nampower {
         static char format[] = "%s%d%d%d%d";
         char *unitGuidStr = ConvertGuidToString(unitGuid);
 
-        auto event = game::ENVIRONMENTAL_DMG_OTHER;
+        auto event = CustomEvent::ENVIRONMENTAL_DMG_OTHER;
         if (unitGuid == game::ClntObjMgrGetActivePlayerGuid())
-            event = game::ENVIRONMENTAL_DMG_SELF;
+            event = CustomEvent::ENVIRONMENTAL_DMG_SELF;
 
-        ((int (__cdecl *)(int, char *, char *, int, int, int, int)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             event,
             format,
             unitGuidStr,
@@ -298,9 +301,9 @@ namespace Nampower {
         FreeGuidString(unitGuidStr);
     }
 
-    void UnitCombatLogDamageShieldHook(hadesmem::PatchDetourBase *detour, uint64_t *unitGuid, uint64_t *targetGuid,
+    void __fastcall UnitCombatLogDamageShieldHook(uint64_t *unitGuid, uint64_t *targetGuid,
                                         uint32_t damage, uint32_t spellSchool) {
-        auto const original = detour->GetTrampolineT<UnitCombatLogDamageShieldT>();
+        auto const original = UnitCombatLogDamageShieldOriginal;
         original(unitGuid, targetGuid, damage, spellSchool);
 
         if (!unitGuid || *unitGuid == 0) return;
@@ -309,11 +312,11 @@ namespace Nampower {
         char *targetGuidString = targetGuid ? ConvertGuidToString(*targetGuid) : nullptr;
         char *unitGuidStr   = ConvertGuidToString(*unitGuid);
 
-        auto event = game::DAMAGE_SHIELD_OTHER;
+        auto event = CustomEvent::DAMAGE_SHIELD_OTHER;
         if (*unitGuid == game::ClntObjMgrGetActivePlayerGuid())
-            event = game::DAMAGE_SHIELD_SELF;
+            event = CustomEvent::DAMAGE_SHIELD_SELF;
 
-        ((int (__cdecl *)(int, char *, char *, char *, uint32_t, uint32_t)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             event,
             format,
             unitGuidStr,
@@ -324,4 +327,11 @@ namespace Nampower {
         FreeGuidString(unitGuidStr);
         FreeGuidString(targetGuidString);
     }
+
+    const HookRegistration kHooks[] = {
+        {Offsets::SendUnitSignal, &SendUnitSignalHook, &SendUnitSignalOriginal},
+        {Offsets::CGGameUI_ShowCombatFeedback, &CGGameUI_ShowCombatFeedbackHook, &CGGameUI_ShowCombatFeedbackOriginal},
+        {Offsets::CGUnit_C_HandleEnvironmentDamage, &CGUnit_C_HandleEnvironmentDamageHook, &CGUnit_C_HandleEnvironmentDamageOriginal},
+        {Offsets::UnitCombatLogDamageShield, &UnitCombatLogDamageShieldHook, &UnitCombatLogDamageShieldOriginal},
+    };
 }

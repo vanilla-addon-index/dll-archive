@@ -181,6 +181,14 @@ enum Offsets {
     // OsWriteFile — `int __fastcall(HANDLE /*ecx*/, const void *buffer /*edx*/,
     // uint32_t size, uint32_t *written)`, `ret 8`.
     FUN_OS_WRITE_FILE = 0x0042A5D0,
+    // OsReadFile — `int __fastcall(HANDLE /*ecx*/, void *buffer /*edx*/,
+    // uint32_t size, uint32_t *read)`, `ret 8`: ReadFile, retried on
+    // ERROR_NOT_ENOUGH_MEMORY / ERROR_WORKING_SET_QUOTA. OsGetFileSize —
+    // `uint64_t __fastcall(HANDLE)` (GetFileSize; low dword in EAX, high in
+    // EDX). Both disassembled; LayoutCacheRead 0x00490380 reads a section file
+    // with the pair.
+    FUN_OS_READ_FILE = 0x0042A520,
+    FUN_OS_GET_FILE_SIZE = 0x0042A670,
     // The other OS file wrappers, all UTF-8 paths converted for the W calls:
     //   CREATE `HANDLE __fastcall(path, access, 4 stack args)`, `ret 0x10`
     //          (CreateFileW; the SV writer passes GENERIC_WRITE, CREATE_ALWAYS);
@@ -194,6 +202,11 @@ enum Offsets {
     FUN_OS_FILE_EXISTS = 0x0042A4E0,
     FUN_OS_MOVE_FILE = 0x0042A820,
     FUN_OS_DELETE_FILE = 0x0042A910,
+    // OsCreateDirectory — `int __fastcall(const char *path, int recursive)`:
+    // with `recursive` it first creates every parent folder below the root;
+    // then the folder itself. Each through CreateDirectoryW of the UTF-8 path.
+    // Decompiled; OpenAccountDataFile (0x005AF741) calls it with 1.
+    FUN_OS_CREATE_DIRECTORY = 0x0042A960,
     // Writes one saved variable, `\r\n<name> = <value>`, from the global of
     // that name - `void __fastcall(HANDLE, const char *name)`.
     FUN_SV_WRITE_VARIABLE = 0x007043F0,
@@ -237,13 +250,36 @@ enum Offsets {
     CALL_SV_READ_ACCOUNT_EXISTS = 0x0051F4A2,
     CALL_SV_READ_CHAR_EXISTS = 0x0051F4F0,
     CALL_SV_READ_CHAR_NO_REALM_EXISTS = 0x0051F529,
-    // "config-cache.wtf" — the file of account-data sections 0 (account) and
-    // 1 (character): the +8 name pointer of records 0x0085DCF0 and 0x0085DD1C
-    // in the 44-byte section table (read from the image). 1.12 lists both
-    // sections in its server sync but never reads or writes the file; 3.3.5
-    // keeps its character-scoped cvars in section 1
-    // (CVar::SaveAll(file, CVAR_SCOPE_CHARACTER)).
-    VAR_STR_CONFIG_CACHE_FILE = 0x0085DEB0,
+    // Account data: eight sections of player files, kept both under
+    // WTF\Account and on the server (table 0x0085DCF0, 44-byte records).
+    // Every section starts pending at world entry (FUN_005AF840, called at
+    // 0x004015E7, before the interface initializer) and stays pending until
+    // the server sync (SMSG_ACCOUNT_DATA_MD5 0x209, then SMSG_UPDATE_ACCOUNT_DATA
+    // 0x20C when the server copy is newer, which overwrites the file).
+    // Section 1 is the character's `config-cache.wtf`: listed in the sync, but
+    // no 1.12 code reads or writes it. 3.3.5 keeps its character-scoped cvars
+    // there (LoadAccountData / SaveAccountData of
+    // ACCOUNT_DATA_CHARACTER_CONFIG).
+    ACCOUNT_DATA_SECTION_CHARACTER_CONFIG = 1,
+    // ReadAccountData — `void __fastcall(uint32_t section, Callback, void
+    // *arg)`, `ret 4`. While the section is pending it stores the callback and
+    // arg, and the sync runs it once the section arrives (CheckAccountData
+    // 0x005AFACA, the 0x20C handler 0x005AFD19); the stored callback stays
+    // set. Otherwise it opens the section's files for reading through
+    // OpenAccountDataFile (0x005AF6B0: the UTF-8 path
+    // WTF\Account\<account>\<realmName cvar>\<character>\<file>, opened with
+    // FUN_OS_CREATE_FILE) and calls it at once. Callback: `void
+    // __fastcall(HANDLE localFile, HANDLE cacheFile, void *arg)`, `ret 4`; a
+    // file that does not open is -1 (section 1 has no local file, so that one
+    // is always -1). Disassembled; LayoutCacheRead 0x00490380 is an engine
+    // callback of the same shape.
+    FUN_ACCOUNT_DATA_READ = 0x005AFE50,
+    // WriteAccountData — same signature: opens the section's files for writing
+    // (creates the folder, truncates the file), calls the writer, closes them
+    // and restarts the section's 30 s save timer, which uploads the file and
+    // stores its digest in cache.md5. Does nothing while the section is
+    // pending. Disassembled; WriteBindingSets 0x004B65E0 is an engine caller.
+    FUN_ACCOUNT_DATA_WRITE = 0x005AFED0,
     // " " — the token delimiter LoadBindings splits a `bind` line's key with.
     VAR_STR_SPACE_DELIM = 0x0082EE00,
     // " ,;\t\"\r\n" — the console `set` command's token delimiters, which it
@@ -696,8 +732,16 @@ enum Offsets {
     // the exact pair AddLine (FUN_00530270) and the clear use. Moving text
     // into a previously-empty (hidden) cell without this leaves it
     // unpositioned, so the line-shift must replicate it.
-    FUN_FONTSTRING_SHOW = 0x0077FCB0,             // __fastcall(fs) — realizes +0xC4
-    FUN_FONTSTRING_HIDE = 0x0077FC60,             // __fastcall(fs)
+    // The region base's register / unregister (benilla-re ui/draworder
+    // "Regions within a frame"), shared by textures and font strings. The
+    // register links the region into its owner's layer list and sets
+    // OFF_REGION_ACTUALLY_SHOWN when OFF_REGION_DESIRED_SHOWN is set, the
+    // owner is visible (OFF_FRAME_VISIBLE) and it is not yet registered; the
+    // unregister undoes it. Every visibility change of a region is one of
+    // these: its own Show / Hide, its owner's show and hide walks (0x0076AEAC,
+    // 0x0076ADBF) and FUN_REGION_SET_PARENT_AND_LAYER. `__fastcall(region)`.
+    FUN_REGION_SHOW = 0x0077FCB0,
+    FUN_REGION_HIDE = 0x0077FC60,
     OFF_FONTSTRING_SHOWN_FLAG = 0xC4,             // int — desired-shown flag
     // The per-tooltip clear only HIDES line FontStrings (sets +0xC8 = 0)
     // and clears the left text; right-column text buffers are left intact.
@@ -986,6 +1030,7 @@ enum Offsets {
     // by SetTexture and valid while hidden) + its rect (FUN_REGION_GET_RECT); the
     // +0xC4 shown flag is OFF_REGION_DESIRED_SHOWN (defined below).
     FUN_SCRIPT_CREATE_TEXTURE = 0x00773A20,   // Script frame:CreateTexture, __fastcall(L)->int
+    FUN_SCRIPT_CREATE_FONTSTRING = 0x00773C30, // Script frame:CreateFontString, __fastcall(L)->int; pushes the region
     // CSimpleTexture::SetTexture(path). Loads via FUN_00449D90, stores the owned
     // HTEXTURE at +0xCC (releases the old via DecRef FUN_0041AED0), marks dirty.
     // `__thiscall(tex, path, 0, *VAR_TEXTURE_BLEND_DEFAULT, 0) -> u32`. The
@@ -1075,8 +1120,8 @@ enum Offsets {
     // texture/Rotation.cpp for Texture:SetRotation.
     OFF_SIMPLETEXTURE_CORNERS = 0xD4,
     // Region corner-store: `__thiscall(region, const float rect[4])` writes the
-    // drawn quad corners into region+0xD4..+0x100 from the rect ({yA,left,yB,right}
-    // screen px). The renderer only draws a region whose +0xD4 corners are
+    // drawn quad corners into region+0xD4..+0x100 from the rect (the layout
+    // rect, Frame::Layout::Rect). The renderer only draws a region whose +0xD4 corners are
     // populated (verified: the draw gate tests region+0xD4 != 0), and normally
     // SetPoint→layout-resolve calls this. We call it directly to place an icon by
     // its screen rect with NO anchors (anchoring 100+ textures/frame corrupts the
@@ -1094,9 +1139,9 @@ enum Offsets {
     // (0x004F8E30), less its playing-animation leg, which Animation::Region
     // adds back with a co-hook. Verified by decompile (benilla-re regions.md).
     FUN_TEXTURE_ON_FRAME_SIZE_CHANGED = 0x00770670,
-    // Texcoord crop applied to a {top,left,bottom,right} screen rect before the
-    // corner-store: shrinks right→left and bottom→top by the region's per-corner
-    // texcoord span (ABS of the +0x104 U/V differences). No-op for full 0..1
+    // Texcoord crop applied to the layout rect (Frame::Layout::Rect) before the
+    // corner-store: moves right toward left and top toward bottom by the
+    // region's texcoord spans (ABS of the +0x104 U/V differences; Ghidra). No-op for full 0..1
     // texcoords. `__thiscall(region, float rect[4])`, rect in/out. The crop
     // itself is unconditional; every engine call site gates it on
     // OFF_REGION_TEXCOORD_MODIFIES_RECT below — with the flag clear (the
@@ -1265,6 +1310,12 @@ enum Offsets {
     OFF_REGION_DESIRED_SHOWN = 0xC4,  // Show (FUN_0077FCB0) NO-OPS unless this is set;
                                       // engine callers always write it before show/hide
     OFF_REGION_ACTUALLY_SHOWN = 0xC8, // 1 after Show completed (the realize latch)
+    // The region's draw layer (0 BACKGROUND .. 4 HIGHLIGHT): FUN_REGION_HIDE
+    // and FUN_REGION_SHOW pass `[region+0xC0]` to the owner's layer-list
+    // unlink 0x0076A910 / link 0x0076A860 (0x0077FC87, 0x0077FCEB), and
+    // FUN_REGION_SET_PARENT_AND_LAYER stores its layer argument there
+    // (0x0077FD63, 0x0077FDC0).
+    OFF_REGION_DRAW_LAYER = 0xC0,
 
     // The level draw (benilla-re ui/draworder). CSimpleTop's render pass
     // (0x007657D0) walks strata 0..8 and each stratum's levels ascending; per
@@ -1283,6 +1334,31 @@ enum Offsets {
     FUN_FRAME_DRAWLIST_REBUILD = 0x00765920,
     FUN_FRAME_LAYER_RENDER = 0x0076FB00,
     FRAME_LAYER_COUNT = 5, // BACKGROUND, BORDER, ARTWORK, OVERLAY, HIGHLIGHT
+    // Where the draw order lives (benilla-re ui/strata, ui/draworder; read
+    // from the code). The UI context's nine strata records, one pointer per
+    // stratum (`[ctx + strata*4 + 0xCD4]`, 0x00764790); each record's array of
+    // level nodes, count at +0x10 and node pointers at +0x14 (0x0076479F,
+    // 0x00764866). The rebuild walks a level's frames from `[node+0x14]`, each
+    // next one at `[frame + [node+0x0C] + 4]` (0x007659BB, 0x007659F0), in the
+    // order it draws them.
+    OFF_UI_CONTEXT_STRATA_RECORDS = 0xCD4,
+    OFF_STRATA_RECORD_LEVEL_COUNT = 0x10,
+    OFF_STRATA_RECORD_LEVELS = 0x14,
+    OFF_LEVEL_NODE_LINK_OFFSET = 0x0C,
+    OFF_LEVEL_NODE_FIRST_FRAME = 0x14,
+    // A frame's region list per draw layer, 12 bytes each from +0x1C0: the
+    // layer emit (0x0076B3A0) walks the nodes from `[list+4]`, each node's
+    // region at +8 and next node at +4 (0x0076B3DB, 0x0076B3E4), in draw order.
+    OFF_FRAME_LAYER_LISTS = 0x1C0,
+    FRAME_LAYER_LIST_STRIDE = 0x0C,
+    OFF_LAYER_LIST_FIRST = 0x04,
+    OFF_LAYER_NODE_NEXT = 0x04,
+    OFF_LAYER_NODE_REGION = 0x08,
+    // A texture's device texture, `void *__fastcall(texture)`: null without
+    // an image, else 0x0044ACF0(handle +0xCC, 1). The quad append keys its
+    // record with it (0x00772FDC), and the batch draws its textures sorted by
+    // that key (FUN_RENDERBATCH_SORT).
+    FUN_SIMPLETEXTURE_GX_TEXTURE = 0x00770700,
     // The rebuild's per-frame call: `mov eax,[ebx]; push ecx; push esi; mov
     // ecx,ebx; call [eax+0x44]` (8B 03 51 56 8B CB FF 50 44, 9 bytes), with the
     // frame in ebx, the level's layer batch in esi and the layer in ecx.
@@ -1312,11 +1388,10 @@ enum Offsets {
     // batch this way.
     FUN_RENDERBATCH_ADD_CALLBACK = 0x00773110,
     OFF_RENDERBATCH_CALLBACKS = 0x24,
-    // Resolved on-screen rect of a region: 4 floats at regionBase+0x64 (=
-    // LayoutFrame+0x40), in GxU SCREEN PIXELS — verified: FUN_00770670 reads
-    // them and FUN_007705b0 stores them straight as GxU vertex corners. Layout is
-    // {yA, left, yB, right} (x at [1]/[3], y at [0]/[2]); use min/max to get
-    // left/top without pinning which y index is top.
+    // Resolved rect of a region: 4 floats at regionBase+0x64 (= LayoutFrame
+    // +0x40), {bottom, left, top, right} in layout units (FUN_REGION_GET_RECT's
+    // source). FUN_00770670 reads them and FUN_007705b0 stores them straight as
+    // GxU vertex corners. Read through Frame::Layout::Rect / RectOf.
     OFF_REGION_RECT = 0x64,
 
     // "Currently displayed thing" state fields on a GameTooltip frame
@@ -1704,7 +1779,8 @@ enum Offsets {
     //     base vtable+0x0C: the OnEvent slot for "OnEvent", else 0.
     //   FUN_SCRIPT_OBJECT_SET_SCRIPT_TEXT `bool __thiscall(object, name, text)`,
     //     `ret 8` - compiles an XML script body into the slot vtable+0x0C
-    //     gives (chunk name "<name>:<script>", context 0), releasing the old.
+    //     gives (chunk name "<name>:<script>", which Xml::ScriptChunkName
+    //     renames for an XML file's handler; context 0), releasing the old.
     //   FUN_SCRIPT_RELEASE `void __stdcall(uint32_t *slot)` - frees a slot's
     //     handler ref.
     // An object's methods are found through its vtable+0x08, `int
@@ -1718,6 +1794,12 @@ enum Offsets {
     FUN_SCRIPT_OBJECT_BASE_RESOLVE_SCRIPT = 0x00702590,
     FUN_SCRIPT_OBJECT_SET_SCRIPT_TEXT = 0x007025C0,
     FUN_SCRIPT_RELEASE = 0x00702670,
+    // FrameScript_CompileFunction `int __fastcall(const char *text, const char
+    // *chunkName)`: compiles `text` as a chunk named `chunkName` and answers
+    // its registry ref, or -1 with the error reported. Called by
+    // SetScriptObjectScript (0x0070263C, name "<object>:<script>" from the
+    // "%s:%s" at 0x00872A28) and the bindings loader (0x004B73F9).
+    FUN_FRAMESCRIPT_COMPILE_FUNCTION = 0x00704C70,
 
     // `this+0x04` Lua refcount, incremented by `ScriptRegister`. We
     // read it as a "has the engine ever exposed this CObject to Lua"
@@ -2078,6 +2160,8 @@ enum Offsets {
     // rows forward, left, up). 4.3.4 names it CGCamera::Right (row b of the
     // facing matrix); in WoW's axes the row points left.
     VTBL_CAMERA_LEFT = 0x08,
+    // The third row (up), slot 0x00512080, turned the same way.
+    VTBL_CAMERA_UP = 0x0C,
     // The camera's near clip, the value CGWorldFrame::GetScreenCoordinates
     // culls against (`znear > clip.z`, benilla-re ui screen_projection.rs).
     OFF_CAMERA_NEAR_CLIP = 0x38,
@@ -3205,6 +3289,24 @@ enum Offsets {
     // benilla-re ui/nameplates "Name, flash and dim"; bytes from its
     // tables/signatures.tsv row for 0x7cb950 (offset 0x87).
     SITE_NAMEPLATE_DIM_SELECTION = 0x007CB9D7,
+    // CGNamePlateFrame parts and the name flash (benilla-re ui/nameplates
+    // "Name, flash and dim"; read in the disassembly below): the glow
+    // texture (shown while hovered; OnUpdate reads its
+    // OFF_REGION_ACTUALLY_SHOWN), the name font string, and the flash timer
+    // in ms (Flash 0x007CBA70 stores 5000; above 0 the name is flashing red).
+    OFF_NAMEPLATE_GLOW = 0x4F0,
+    OFF_NAMEPLATE_NAME = 0x4FC,
+    OFF_NAMEPLATE_FLASH_MS = 0x514,
+    // The three `call FUN_REGION_SET_COLOR` (E8 rel32; ECX = the name font
+    // string, stack = &colour, ESI = the plate) where the plate gives its
+    // name the resting colour: the bind (white, `mov [ebp+8],0xFFFFFFFF` at
+    // 0x007CB6FA), OnLeave once no flash runs (white, 0x007CB8ED), and
+    // OnUpdate when the flash ends (0x007CB991 yellow while the glow is
+    // shown, 0x007CB99E white; both reach this one call). OnEnter's yellow
+    // (0x007CB89E) and Flash's red (0x007CBA8F) are their own calls.
+    CALL_NAMEPLATE_BIND_NAME_COLOR = 0x007CB701,
+    CALL_NAMEPLATE_LEAVE_NAME_COLOR = 0x007CB8F4,
+    CALL_NAMEPLATE_UPDATE_NAME_COLOR = 0x007CB9AC,
 
     // CGCreature client-side creature-data cache row. Populated by the
     // engine when an NPC GUID becomes visible (the same row the
@@ -3967,9 +4069,9 @@ enum Offsets {
     // `char __fastcall(void *caster /*ecx*/, void *target /*edx*/,
     //                  int spellID, char *outMinMaxFlag)`.
     // Computes the spell's min/max range via `FUN_006e3480` (which folds
-    // in the target's bounding radius), reads both objects' world
-    // positions (GetPosition, vtable+0x14), and compares center-to-center
-    // squared distance. Returns low byte 1 = in range, 0 = out (too close
+    // in both units' combat reach), reads both objects' world
+    // positions (GetPosition, vtable+0x14), and compares the 3D
+    // center-to-center squared distance (x, y and z). Returns low byte 1 = in range, 0 = out (too close
     // OR too far); `*outMinMaxFlag` is set to 1 on a max-range (too far)
     // failure so the caller can pick a "too close" vs "out of range" error
     // string — we ignore it. Both objects must be non-null (it dereferences
@@ -4378,6 +4480,27 @@ enum Offsets {
     // registers those names over them.
     FUN_SCRIPT_BUTTON_SET_TEXT_FONT_OBJECT = 0x00780400,
     FUN_SCRIPT_BUTTON_GET_TEXT_FONT_OBJECT = 0x007804C0,
+    // The engine's state-texture setters and getters: Button table entries
+    // 23-30 (0x00879D00) and CheckButton table entries 2-5 (0x0087BF74, ctx
+    // VAR_CHECKBUTTON_METHOD_REGISTRY), docs/raw_methods.txt; benilla-re
+    // symbols/functions.tsv names each the same. Standard `int __fastcall
+    // (void *L)`. A setter takes a texture object or a file path at index 2;
+    // a getter pushes the state texture. `Frame::StateAtlas` re-registers the
+    // setters to accept an atlas name, as retail's do.
+    FUN_SCRIPT_BUTTON_SET_NORMAL_TEXTURE = 0x00781960,
+    FUN_SCRIPT_BUTTON_GET_NORMAL_TEXTURE = 0x00781BB0,
+    FUN_SCRIPT_BUTTON_SET_PUSHED_TEXTURE = 0x00781CC0,
+    FUN_SCRIPT_BUTTON_GET_PUSHED_TEXTURE = 0x00781CD0,
+    FUN_SCRIPT_BUTTON_SET_DISABLED_TEXTURE = 0x00781CE0,
+    FUN_SCRIPT_BUTTON_GET_DISABLED_TEXTURE = 0x00781CF0,
+    FUN_SCRIPT_BUTTON_SET_HIGHLIGHT_TEXTURE = 0x00781D00,
+    FUN_SCRIPT_BUTTON_GET_HIGHLIGHT_TEXTURE = 0x00781F40,
+    FUN_SCRIPT_CHECKBUTTON_GET_CHECKED_TEXTURE = 0x00799D60,
+    FUN_SCRIPT_CHECKBUTTON_SET_CHECKED_TEXTURE = 0x00799E50,
+    FUN_SCRIPT_CHECKBUTTON_GET_DISABLED_CHECKED_TEXTURE = 0x0079A050,
+    FUN_SCRIPT_CHECKBUTTON_SET_DISABLED_CHECKED_TEXTURE = 0x0079A140,
+    // CheckButton — 6 methods (table 0x0087BF74), ctx per docs/raw_methods.txt.
+    VAR_CHECKBUTTON_METHOD_REGISTRY = 0x00CF53B4,
     // The engine's `Button:RegisterForClicks(...)` (Button table entry 35) —
     // standard `int __fastcall(void *L)`. Loops `lua_isstring(L, i)` from
     // index 2 until the first non-string, SStrCmpI's each against exactly ten
@@ -4641,6 +4764,21 @@ enum Offsets {
     // Slot 36 of the Model and pane vtables; DressUpModel's own slot 36
     // (0x00504350) calls it first.
     FUN_SIMPLEMODEL_SET_MODEL_INSTANCE = 0x0076CD30,
+    // SetModelInstance's loaded callback — `__fastcall(model, frame)`: the
+    // frame's model-ready slot 39 (+0x9C: Model 0x0076CE00, PlayerModel
+    // 0x00505B30, TabardModel 0x00503C10) with the model. CM2Model's
+    // RunLoadedCallbacks (0x00710560) runs it once the model and its children
+    // have loaded; SetLoadedCallback (0x007105A0) runs it at once when they
+    // already have. SetModelInstance installs it with `push 0x0076CDF0`
+    // (68 imm32 at 0x0076CDA7); the SLOT is that push's operand.
+    FUN_SIMPLEMODEL_LOADED_CALLBACK = 0x0076CDF0,
+    // The animation-done callback SetModelInstance gives the model, with the
+    // frame as its argument (`push 0x0076CDC0` at 0x0076CD85).
+    FUN_SIMPLEMODEL_DONE_CALLBACK = 0x0076CDC0,
+    SLOT_SIMPLEMODEL_LOADED_CALLBACK = 0x0076CDA8,
+    // The engine's Lua Model:SetModel(file) — `int __fastcall(L)`: LoadFile
+    // (slot 37, +0x94) on the frame, then a Lua error when no model was made.
+    FUN_SCRIPT_MODEL_SET_MODEL = 0x0076D950,
     // Every Model frame's member teardown (fastcall frame), called by the
     // CSimpleModel deleting dtor 0x0076CA20 and CGCharacterModelBase's dtor
     // 0x00505870 (PlayerModel, DressUpModel). It releases the frame's M2
@@ -4761,6 +4899,10 @@ enum Offsets {
     // 0x004797B0), installs it (vtable +0x90), registers the done callback
     // and arms Stand. No character compositor: 4.3.4's SetUpModel adds it.
     FUN_PLAYERMODEL_ATTACH_DISPLAY_MODEL = 0x00505A70,
+    // Its two engine calls, each the caller's last step: SetDisplay and the
+    // show hook.
+    CALL_SET_DISPLAY_BUILD = 0x00505CD7,
+    CALL_ON_SHOW_DISPLAY_BUILD = 0x00505D56,
     // The pane's animation-done callback, which AttachDisplayModel registers
     // with the pane as user data (0x00505AFB) and which arms Stand when a
     // whole-body track completes.
@@ -4854,6 +4996,17 @@ enum Offsets {
     SLOT_DRESSUPMODEL_SET_MODEL_INSTANCE = 0x00808438,
     // ClearModel — `__thiscall(pane)`: Undress's worker.
     FUN_DRESSUPMODEL_CLEAR_MODEL = 0x00504490,
+    // The engine's Lua DressUpModel:Undress() (0x00504C00) calls ClearModel
+    // with ECX = the pane here, on its only path that has a pane (the other
+    // three follow a Lua error).
+    CALL_UNDRESS_CLEAR_MODEL = 0x00504CBA,
+    // PlayerModel's build from a unit — `__thiscall(frame, unit)`, ret 4:
+    // creates the unit's model in the frame's scene, hands it to slot 36
+    // (SetModelInstance), then arms Stand and closes the hands on that model.
+    // Its two calls: SetUnitGuid (0x00505B50) and the show hook (0x00505D00).
+    FUN_PLAYERMODEL_BUILD_FROM_UNIT = 0x005059A0,
+    CALL_SET_UNIT_GUID_BUILD = 0x00505B99,
+    CALL_ON_SHOW_BUILD = 0x00505D3C,
     // The engine's Lua DressUpModel:Dress() — `int __fastcall(L)`: re-runs
     // the SetUnit helper (0x00505B50) with the pane's GUID.
     FUN_SCRIPT_DRESSUPMODEL_DRESS = 0x00504CD0,
@@ -4862,13 +5015,14 @@ enum Offsets {
     // a held item at the hand, or at its sheath point when `sheathed`. The
     // unit's own AttachHandItem (0x0060B8C0) passes its sheath state there.
     FUN_ATTACH_ITEM_MODEL = 0x0047A0C0,
-    // TryOnItem's held arm: the install (`push 0` as sheathed) and the two
-    // evictions of the other lane, each a `call` to the function above or
-    // FUN_DETACH_HELD_ITEM_SLOT. The third detach (0x00504A85) is the
-    // target lane's own occupant.
+    // TryOnItem's held arm: the install (`push 0` as sheathed), the two
+    // evictions of the other lane and the detach of the target lane's own
+    // occupant, each a `call` to the function above or
+    // FUN_DETACH_HELD_ITEM_SLOT.
     CALL_TRY_ON_ATTACH_ITEM = 0x00504AE6,
     CALL_TRY_ON_EVICT_OFF_HAND = 0x00504A0C,
     CALL_TRY_ON_EVICT_MAIN_HAND = 0x00504A55,
+    CALL_TRY_ON_DETACH_OWN = 0x00504A85,
     // TryOnItem's hand choice, reached only from the held arm (jump-table
     // entry 0x0A: inventory types 13-15, 17, 21-23, 25, 26). The site is
     // `mov edx, [edi+0x2C]; cmp edx, 0x0D` (8B 57 2C 83 FA 0D) before the
@@ -5194,10 +5348,23 @@ enum Offsets {
     // lea ecx,[ebp-0x3C]; push ecx; mov ecx,ebx; call [eax+0x6C]` at
     // ADDR_UI_RELEASE_DISPATCH (frame ebx, context esi, event at ebp-0x3C),
     // then forgets the pressed frame when the event's held-button field
-    // (OFF_MOUSE_EVENT_BUTTONS) is 0.
+    // (OFF_MOUSE_EVENT_BUTTONS) is 0. ADDR_UI_RELEASE_DISPATCH starts at the
+    // null test in front of that call, `test ebx,ebx; je 0x007664CD` (with no
+    // pressed frame the release returns `[ebp-8] == 0`, passed on), so one
+    // patch takes both branches.
+    // Before either, each handler runs the host's button callback (context
+    // +0x1128) only while no frame is pressed: `mov ecx,[ebx+0x80]` at
+    // ADDR_UI_PRESS_HOST_GATE (press, context ebx) and `mov ecx,[esi+0x80]` at
+    // ADDR_UI_RELEASE_HOST_GATE (release, context esi), each a `test ecx,ecx;
+    // jne` after it. The press's null target returns `[ebp-8] == 0` too
+    // (0x0076640C); [ebp-8] is 0 there unless the title-region path stored a
+    // float in it, which returns before.
     ADDR_UI_PRESS_TARGET = 0x00766389,
     ADDR_UI_PRESS_DISPATCH = 0x007663EF,
-    ADDR_UI_RELEASE_DISPATCH = 0x0076649C,
+    ADDR_UI_RELEASE_DISPATCH = 0x00766498,
+    ADDR_UI_RELEASE_PASSED_ON = 0x007664CD,
+    ADDR_UI_PRESS_HOST_GATE = 0x00766363,
+    ADDR_UI_RELEASE_HOST_GATE = 0x00766485,
     // The handlers' copy of the event (built by 0x00766F70, at [ebp-0x40] in
     // the press): a 0x10-byte header, then the nine-dword input payload, so
     // the payload's button (OFF_MOUSE_EVENT_BUTTON 0x04) sits at +0x14 and its
@@ -5208,6 +5375,18 @@ enum Offsets {
     // (0x00789C2D) against the slider's rect.
     OFF_UI_MOUSE_EVENT_X = 0x24,
     OFF_UI_MOUSE_EVENT_Y = 0x28,
+    // The payload's wheel delta, an int: the frame's wheel slot (0x0076C180)
+    // passes OnMouseWheel `[event+0x2C] >= 0 ? 1 : -1` (0x0076C1A2).
+    OFF_UI_MOUSE_EVENT_WHEEL_DELTA = 0x2C,
+    // The wheel handler 0x007664F0 walks the wheel lists from stratum 8 down:
+    // per frame the hit test `call FUN_FRAME_HIT_TEST` at ADDR_UI_WHEEL_HIT_TEST
+    // (frame in ecx and edi, the point pushed), then on a hit `call [edx+0x70]`
+    // with the event copy at ebp-0x40; the answer goes to ebx, and a nonzero
+    // one ends the walk. Its tail at ADDR_UI_WHEEL_TAIL, `pop edi; xor eax,eax;
+    // test ebx,ebx` (5F 33 C0 85 DB), then `pop esi; sete al` returns
+    // `ebx == 0` (1 = passed on).
+    ADDR_UI_WHEEL_HIT_TEST = 0x00766586,
+    ADDR_UI_WHEEL_TAIL = 0x007665A5,
     OFF_MOUSE_EVENT_BUTTONS = 0x18,
     // CSimpleFrame::EnableEvent `__thiscall(frame, kind, priority)`, ret 8:
     // sets the kind's bit in OFF_FRAME_ENABLED_EVENTS and, when the frame is
@@ -5470,6 +5649,11 @@ enum Offsets {
     // _GET_OBJECT_TYPE) and VTBL_REGION_EMIT.
     VTBL_SIMPLETEXTURE = 0x0081C718,
     VTBL_SIMPLETEXTURE_SLOTS = 13,
+    // CSimpleFontString's main vtable (benilla-re ui/regions; its constructor
+    // 0x00770D30). Slot +0x0C, the script-name resolver, holds the base
+    // FUN_SCRIPT_OBJECT_BASE_RESOLVE_SCRIPT, as the texture's does (read from
+    // the exe); Frame::RegionScripts points both at its own resolver.
+    VTBL_SIMPLEFONTSTRING = 0x0081C778,
     // CSimpleTexture's layout vtable, stored at +0x24 by the same constructor:
     // 11 slots (benilla-re ui/regions "The layout vtable"), read from the exe:
     // +0x00 OnFrameSizeChanged 0x00770670, +0x04 the deleting destructor thunk
@@ -5563,8 +5747,8 @@ enum Offsets {
     OFF_FRAME_FLAGS = 0xB4,
     FRAME_FLAG_SCROLLED = 0x2000,
     FRAME_FLAG_SCROLL_CHILD = 0x4000,
-    // The hit rect: {bottom, left, top, right} in DDC, the layout rect less the
-    // hit-rect insets. CSimpleFrame::GetHitRect (0x0076B220) copies it when
+    // The hit rect: {bottom, left, top, right} in DDC (Frame::Layout::Rect,
+    // HitRectOf), the layout rect less the hit-rect insets. CSimpleFrame::GetHitRect (0x0076B220) copies it when
     // the layout is valid; FUN_FRAME_HIT_TEST and the ScrollFrame's draw read it.
     OFF_FRAME_HIT_RECT = 0xD8,
     // Frame::ClipChildren's own bit: the frame clips its child frames. No
@@ -5624,6 +5808,11 @@ enum Offsets {
     // `int` — nonzero when the frame is shown (4.3.4's m_shown).
     // Script_IsShown (0x00775990) pushes `[frame+0xD0] != 0`.
     OFF_FRAME_SHOWN = 0xD0,
+    // `int`, nonzero while the frame loads from XML (benilla-re ui/visibility
+    // "Show and hide scripts"): the load's first step 0x00769770 stores 1, its
+    // last 0x0076A2F0 stores 0, and the show and hide slots run no OnShow /
+    // OnHide while it is set (0x0076B270, 0x0076B2A0).
+    OFF_FRAME_LOADING = 0x114,
     // The frame key slots — `int __thiscall(frame, const CKeyEvent *)`,
     // `ret 4`, nonzero = the frame takes the input. CSimpleTop's character
     // and key-down walks (0x00765DF0, 0x00765F10) stop at the first frame that
@@ -5642,6 +5831,18 @@ enum Offsets {
     FUN_FRAME_ON_UPDATE = 0x0076B2C0,
     FUN_FRAME_ON_KEY_DOWN = 0x0076B7D0, // vtable+0x60
     FUN_EDITBOX_ON_KEY_DOWN = 0x0077B160,
+    // The key code in the event the key slots take (`[event+0x10]` in
+    // FUN_EDITBOX_ON_KEY_DOWN), and the arrow codes its switch handles: LEFT
+    // moves back a character (a word with Ctrl), RIGHT forward, UP / DOWN a
+    // line in a multi-line box and walk the history in a single-line one. Each
+    // of the four cases answers 1; the slot's other answers of 1 come from
+    // other keys, and its early outs (hidden, ignoreArrows without Alt, not
+    // focused) answer 0.
+    OFF_KEY_EVENT_KEY = 0x10,
+    KEY_LEFT = 0x204,
+    KEY_UP = 0x205,
+    KEY_RIGHT = 0x206,
+    KEY_DOWN = 0x207,
     // Layout cache (layout-cache.txt). The writer 0x00490E10 calls this on
     // each frame of the top's list: `void __fastcall(frame, file)`. It writes
     // a record only for a named frame with the user-placed bit 0x1000 that is
@@ -6701,25 +6902,18 @@ enum Offsets {
     // With `requestIfMissing=false`, returns NULL if not in cache (no server
     // round-trip) — exactly the "instant" semantics we want.
     FUN_DBCACHE_ITEMSTATS_GET_RECORD = 0x0055BA30,
-    // Item-cache response handler — the function called from
-    // `0x00555140` (success path for `SMSG_ITEM_QUERY_SINGLE_RESPONSE`)
-    // and `0x00555160` (failure path). Parses one or more itemIDs out
-    // of the packet, looks up (or creates) the cache entry per ID,
-    // copies the item data block via `FUN_007c9640` to `entry+0x18`,
-    // sets `[entry+0x1F0]=1` (the loaded byte), then walks the entry's
-    // pending callback list at `[entry+0x1FC]` and invokes each with
-    // `(userData, success)`. High-bit-on itemID in the packet signals
-    // a per-item failure for the batch.
-    //
-    // We hook this to observe any item-cache fill the engine performs
-    // — covers the engine's natural inventory prefetch and any
-    // addon-triggered queries without having to register our own
-    // engine callbacks. Lets `RequestLoadItemData` be purely passive:
-    // we track itemIDs, the engine (or whoever) issues the query, we
-    // see the fill via this hook and fire `ITEM_DATA_LOAD_RESULT`.
-    //
-    // Signature: `__thiscall(void *cache, void *packetReader, int flag)`.
-    // `cache` is the same `VAR_ITEMDB_CACHE` we already use.
+    // Item-cache response parser — `__thiscall(cache, packetReader, bool
+    // single)`, called by HandleItemQueryResponseSingle (`0x00555140`,
+    // SMSG_ITEM_QUERY_SINGLE_RESPONSE, single = 1) and
+    // HandleItemQueryResponseMultiple (`0x00555160`,
+    // SMSG_ITEM_QUERY_MULTIPLE_RESPONSE, single = 0: a uint8 count first).
+    // Per record: an int32 itemID, its high bit set for "not found". Found:
+    // finds or creates the entry, reads the record (ItemStatsRead) into
+    // `entry+0x18`, sets the loaded byte `[entry+0x1F0]`, then calls every
+    // callback on `[entry+0x1FC]` as `(userData, 1)` and frees the list. Not
+    // found: calls every callback as `(userData, 0)`, then deletes the entry
+    // (vtable +0). Cache::QueryLoad's entry callback relies on both calls;
+    // nothing hooks this. Verified in Ghidra 2026-11-22.
     FUN_ITEMSTATS_CACHE_RESPONSE = 0x0055BDB0,
     // DBCache<T> object fields (benilla-re dbcache#cache-objects-and-nodes,
     // read by the query send in FUN_DBCACHE_ITEMSTATS_GET_RECORD at
@@ -7185,6 +7379,13 @@ enum Offsets {
     // to the area's radius over the model's bounding-sphere radius when that
     // radius is above this double (0.001, fcomp at 0x005D538E).
     VAR_DYNAMIC_OBJECT_MIN_SPHERE = 0x00801608,
+    // The low byte of DYNAMICOBJECT_BYTES (dynamic fields +0x8): the hook
+    // skips that scale for 1 and 2 (0x005D5368, 0x005D536C), leaving the
+    // model its authored size (+0x194 stays 1.0). The create hook starts far
+    // sight for 2 (0x005D54A7). vmangos and tortoise-wow send 1 for a spell's
+    // area (DYNAMIC_OBJECT_AREA_SPELL) and 0x10 for Flare 1543 only.
+    DYNAMIC_OBJECT_TYPE_AREA_SPELL = 1,
+    DYNAMIC_OBJECT_TYPE_FARSIGHT_FOCUS = 2,
     // Hold (AnimationData.dbc), an effect's lasting state. The hook plays it
     // on a model that has it and no animation 0 (HasAnimation 0x9E at
     // 0x005D5345, played at 0x005D53D8), and its done callback (0x005D5580)
@@ -7923,6 +8124,12 @@ enum Offsets {
     // +0x08. Either way it pushes nil,nil and returns 2 on a miss. Co-hooked by
     // unit/FactionGroup.cpp so "player" resolves while addons load.
     FUN_SCRIPT_UNIT_FACTION_GROUP = 0x00516630,
+    // `Script_UnitLevel` — `int __fastcall(lua_State *L)`. With the unit's
+    // object it pushes UNIT_FIELD_LEVEL (with the -1 / drunk rules); with no
+    // object, the level of the party/raid record for the token, else 0 — so
+    // `UnitLevel("player")` is 0 until the player object spawns (benilla-re
+    // ui/unitlevels).
+    FUN_SCRIPT_UNIT_LEVEL = 0x00517FC0,
     // `Script_UnitPowerType`: slot 31 of the same registration table
     // (docs/raw_globals.txt). Pushes the power type and returns 1, or returns
     // 0 on its usage-error path. unit/Power.cpp chains to it.
@@ -8197,6 +8404,22 @@ enum Offsets {
     // NPC flag 0x2 with a quest status other than 0 and 1. ClassifyHoveredUnit
     // shows Speak for it (disassembled 0x5DF490-0x5DF4C4).
     FUN_IS_QUEST_GIVER_TO_TALK = 0x005DF490,
+
+    // The engine's copy of the selected character's list entry: 0x110 bytes
+    // (`rep movsd` of 0x44 dwords) from `[VAR_GLUE_SELECTED_CHAR]`, written
+    // only by SetSelectedCharacterRecord (0x005ABD90), whose one caller is
+    // CGlueMgr::EnterWorld (0x0046B60F) — before the interface load, so it
+    // holds the character at addon-load time. Never cleared (keeps the last
+    // character through a logout). +0x00 is the login GUID: glue Idle
+    // (0x0046C1D6) copies `[VAR_GLUE_SELECTED_CHAR]+0/+4` into
+    // 0x00B41E30/34, which 0x0046C272 sends as CMSG_PLAYER_LOGIN via
+    // 0x005AAE20. The race/class/sex bytes below are +0x100/+0x101/+0x102 of
+    // this record (benilla-re ui/unitplayer).
+    VAR_SELECTED_CHAR_RECORD = 0x00C27D80,
+    OFF_SELECTED_CHAR_RECORD_GUID = 0x00,
+    // The character-list level byte (no engine code reads it from this
+    // copy; the list's own +0x108 is what Script_GetCharacterInfo pushes).
+    OFF_SELECTED_CHAR_RECORD_LEVEL = 0x108,
 
     // The local player's UNIT_FIELD_BYTES_0 race/class/sex bytes, mirrored
     // into a login-time global that is populated at character-enter —
@@ -8853,12 +9076,13 @@ enum Offsets {
     // own `_GetRecord` (FUN_GAMEOBJECT_GET_RECORD). Verified via
     // FUN_00604600 (`FUN_00556aa0(creatureID, &guid, cb, 0, 0)`).
     FUN_CREATURE_GET_RECORD = 0x00556AA0,
-    // Creature-cache response parser — `__thiscall(cache, packetReader,
-    // flag)`. Fills the entry data block, sets the loaded flag (entry+0x50),
-    // and walks the entry's pending-callback list. The creature SMSG
-    // handler `FUN_005550E0` calls it with ecx=the creature cache.
-    // `Cache::QueryLoad` hooks it to fire CREATURE_DATA_LOAD_RESULT. The
-    // item/quest caches have their own parsers, so it's conflict-free.
+    // Creature-cache response parser (CreatureCacheReceive) —
+    // `__thiscall(cache, packetReader, bool single)`. The creature SMSG
+    // handler `FUN_005550E0` calls it with ecx=the creature cache. Same
+    // per-record shape as FUN_ITEMSTATS_CACHE_RESPONSE: found sets the
+    // loaded flag (entry+0x50) and calls the entry's callbacks with
+    // `(userData, 1)`; not found calls them with 0 and deletes the entry.
+    // Nothing hooks it; Cache::QueryLoad's entry callback relies on it.
     FUN_CREATURE_QUERY_RESPONSE = 0x00556E20,
     // Pet name cache (CMSG_PET_NAME_QUERY 0x52), keyed by UNIT_FIELD_PETNUMBER,
     // with the same `_GetRecord` shape as FUN_CREATURE_GET_RECORD.
@@ -8909,10 +9133,11 @@ enum Offsets {
     // FUN_0062dc10 (`FUN_00558560(goEntry, &guid, 0,0,0)` then reads the
     // GO name at `[block+0x08]`).
     FUN_GAMEOBJECT_GET_RECORD = 0x00558560,
-    // GO response parser — `__thiscall(cache, packetReader, flag)`. The GO
-    // SMSG handler `FUN_00555100` calls it with ecx=the GO cache. Distinct
-    // from the creature parser (sets loaded flag at entry+0x98), so
-    // `Cache::QueryLoad` hooks it separately to fire GAMEOBJECT_DATA_LOAD_RESULT.
+    // GO response parser — `__thiscall(cache, packetReader, bool single)`.
+    // The GO SMSG handler `FUN_00555100` calls it with ecx=the GO cache.
+    // Same per-record shape as FUN_ITEMSTATS_CACHE_RESPONSE, with the loaded
+    // flag at entry+0x98. Nothing hooks it; Cache::QueryLoad's entry
+    // callback relies on it.
     FUN_GAMEOBJECT_QUERY_RESPONSE = 0x005588E0,
     // GO-query record field offsets, within the data block returned by
     // FUN_GAMEOBJECT_GET_RECORD. Wire/WDB order: type, displayId, Name[4],
@@ -9786,6 +10011,22 @@ enum Offsets {
     // word itself is VAR_SPELL_TARGETING_FLAGS.
     SPELL_PLACEMENT_GROUND_MASK = 0x60,
 
+    // `bool FUN_006E6330()` — the engine's "the targeting spell takes an
+    // item" test: `VAR_SPELL_TARGETING_FLAGS & 0x4010` (item | locked item).
+    // `ClickInventorySlot` (0x004C76E8) and `PickupContainerItem`
+    // (0x004F9C5D) call it to send a click to the spell instead of the
+    // cursor. 3.80.2's SpellCanTargetItem (0x1413DC060) tests the same bits.
+    FUN_SPELL_TARGET_WANTS_ITEM = 0x006E6330,
+    // `void __fastcall(int suppress, uint unused, uint guidLo, uint guidHi)`,
+    // `ret 8` — gives an item to the targeting spell: checks the spell's
+    // enchant effects (53/54: item class/subclass/inventory-type masks, the
+    // replace-enchant confirm events 0x192/0x193) and prospecting (127), then
+    // binds it as the target (`BindSpellTargetObject` 0x006E5B40).
+    // `PickupContainerItem` calls it with suppress 0 after
+    // FUN_SPELL_TARGET_WANTS_ITEM (0x004F9C6D). 3.3.5's
+    // `CGGameUI::CastItemSpell(guid, 0)`.
+    FUN_SPELL_TARGET_ITEM = 0x00495D60,
+
     // `FUN_006E60F0(float *xyz)` — commits the in-flight ground-target
     // placement at the given world position. Reads three contiguous
     // floats from `xyz`; checks the placement-state mask
@@ -10373,6 +10614,23 @@ enum Offsets {
     // RET 8: the slot (0..7) of VAR_RAID_TARGET_GUIDS holding the GUID, or 8.
     // A zero GUID matches the first unassigned slot (disassembly).
     FUN_RAID_TARGET_FIND_SLOT = 0x004BB190,
+    // Script_SetRaidTarget — the engine's Lua C function (`int
+    // __fastcall(lua_State *)`). It always sends MSG_RAID_TARGET_UPDATE
+    // (0x321: u8 slot, u64 guid) and writes nothing locally. SuperWoW and
+    // nampower detour this address; Unit::RaidTargetSet calls it for the
+    // grouped path so their detours still run.
+    FUN_SCRIPT_SET_RAID_TARGET = 0x004BBEC0,
+    // CGUnit_C nameplate raid-icon refresh — `void __fastcall(CGUnit *)`
+    // (ECX = the unit). The 0x321 handler 0x004BA220 calls it for the old
+    // and new holder of each slot it writes (0x004BA308 / 0x004BA32F) after
+    // resolving each GUID with TYPEMASK_UNIT.
+    FUN_UNIT_NAMEPLATE_RAID_ICON_UPDATE = 0x00608A90,
+    // RAID_TARGET_UPDATE, which the 0x321 handler signals once per packet
+    // (`mov ecx,0x219; call FUN_FIRE_EVENT_NO_ARGS` at 0x004BA343).
+    EVENT_RAID_TARGET_UPDATE = 0x219,
+    // ERR_INVALID_RAID_TARGET, which Script_SetRaidTarget shows when its target
+    // test fails (0x004BBFD2).
+    GAME_ERROR_INVALID_RAID_TARGET = 0x1C5,
 
     // 0..7: start-up stores the Wow.ini Language+Country tag's position in
     // VAR_LOCALE_NAME_TABLE (0x402562), 0 when it matches none (enGB).
@@ -10721,7 +10979,8 @@ enum Offsets {
     // compile funnel FUN_00704C70 (the CALL is at 0x00704C87, so the pushed
     // return address is 0x00704C8C). That funnel compiles an XML handler body
     // (<OnLoad>, <OnClick>, ...) into the function the frame stores, under an
-    // engine-built chunkname "<FrameName>:<ScriptName>". Found by scanning
+    // chunkname "*<file>:<line>_<ScriptName>" (Xml::ScriptChunkName renames
+    // the engine's "<FrameName>:<ScriptName>"). Found by scanning
     // FUN_00704C70 for an `E8 rel32` whose target is FUN_LUAL_LOADBUFFER; the
     // same scan reproduces RET_LUA_FILE_COMPILE (0x00704B11) for FUN_00704AE0
     // and 0x007032B5 for loadstring's FUN_00703280. LuaSyntax uses it to give
@@ -11453,6 +11712,11 @@ enum Offsets {
     OFF_BLP_VERSION = 0x08,
     // byte: 1 palette, 2 DXT, 3 raw BGRA (DecodeLevel's switch, 0x5A7F6B)
     OFF_BLP_COMPRESSION = 0x0C,
+    // byte: the alpha depth (0, 1, 4 or 8), the header byte after the
+    // compression. 0 means the image has no alpha: the engine's loader then
+    // sets bit 0 of the CTexture's +0x110 (benilla gx/textures, 0x449840) and
+    // the decoded texels' alpha carries nothing.
+    OFF_BLP_ALPHA_DEPTH = 0x0D,
     // byte: for DXT, 0 DXT1, 1 DXT3, 7 DXT5 (DecodeLevel takes its class
     // at 0x5A7FC3)
     OFF_BLP_ALPHA_TYPE = 0x0E,
@@ -11817,6 +12081,15 @@ enum Offsets {
     // via the bulk graphics registrar `FUN_0066F6C0` and the `help`
     // command's own registration in `FUN_006400E0`.
     FUN_CONSOLE_COMMAND_REGISTER = 0x0063F9E0,
+    // ConsoleCommandUnregister — `void __fastcall(const char *name)`, plain
+    // RET (benilla-re console/commands): hashes the name (FUN_0064B3F0),
+    // finds its node by case-blind compare, unlinks it from the list and the
+    // hash and frees the node (not the name, which is held by pointer). A
+    // name with no node does nothing. UnregisterPlayerCommands (0x00405390)
+    // calls it once per name. The executor (FUN_CONSOLE_EXEC) reads nothing
+    // of the node after calling its handler (0x0063CE9A, then RET), so a
+    // handler can unregister its own command.
+    FUN_CONSOLE_COMMAND_UNREGISTER = 0x0063FB40,
 
     // The registry that registrar fills: a Storm intrusive list plus a by-name
     // hash. `Console::Commands` walks the list to back `C_Console.GetAllCommands`,
@@ -11881,7 +12154,12 @@ enum Offsets {
     VAR_CONSOLE_VISIBLE = 0x00C4EAC8,
     // Set at startup from the `-console` command-line switch (FUN_00419C10(0x22)
     // in ConsoleDeviceInitialize). Without it the toggle key does nothing, so
-    // the console can never open.
+    // the console can never open. That is all the switch does: the image has
+    // one store (0x0063A2BF) and four readers, all console-key handlers (key
+    // down 0x0063C49B, repeat 0x0063C86E, OnChar 0x0063BEA6, OnKeyUp
+    // 0x0063C97A), and switch 0x22 is read nowhere else, so the console's
+    // lines and device are built either way and setting it later equals the
+    // switch.
     VAR_CONSOLE_ENABLED = 0x00C4EC20,
     VAR_CONSOLE_TOGGLE_KEY = 0x00864554,
     // Nine ARGB uint32 colours indexed by a line's colour type — the second
@@ -11914,6 +12192,26 @@ enum Offsets {
     // and nothing calls that copy (benilla-re core/loop "One tick",
     // "Frame time", verified against C:\WoW\Octo\WoW.exe).
     FUN_EVENT_FRAME_TIME = 0x00420F70,
+    // `RepaintLoadingScreen()` — __cdecl, no arguments: recompute the bar's
+    // fill (0x00406920), paint the loading screen (0x00406A60), present
+    // (0x0058A960 with 3). Four callers: the raise CreateLoadingScreen
+    // (0x004068EF) and the three progress setters below (benilla-re
+    // systems/loadingscreen/screen.md "Progress fraction").
+    FUN_LOADING_SCREEN_REPAINT = 0x00406900,
+    // The progress setters, __fastcall(ctx, edx, float fraction), RET 4. Each
+    // stores the fraction in its input only when it is greater (or a NaN),
+    // then repaints from the `E8 rel32` at +0x1B. Bytes checked in
+    // C:\WoW\Octo\WoW.exe: `fcomp [input]` at +6, `mov [input], eax` at +0x16,
+    // `call 0x00406900` at +0x1B, for each pair below.
+    //   async loads  0x00407F70 (the wait 0x00443D30 reports through 0x00443620)
+    //   map load     0x00407FA0 (CMap::Load / CMap::Update through 0x0066FC70)
+    //   UI load      0x00407FD0 (each TOC file; set by Initialize at 0x0048FFCF)
+    SITE_LOADING_PROGRESS_ASYNC_REPAINT = 0x00407F8B,
+    SITE_LOADING_PROGRESS_MAP_REPAINT = 0x00407FBB,
+    SITE_LOADING_PROGRESS_UI_REPAINT = 0x00407FEB,
+    VAR_LOADING_PROGRESS_ASYNC = 0x00882BD0,
+    VAR_LOADING_PROGRESS_MAP = 0x00882DF4,
+    VAR_LOADING_PROGRESS_UI = 0x00882894,
     // Event id of a key press. The console's RegisterHandlers (FUN_0063BC90)
     // registers ids 1, 5, 8, 9, 10, 11, 14, 12 in 4.3.4's order CHAR, IDLE,
     // KEYDOWN, KEYUP, KEYDOWN_REPEATING, MOUSEDOWN, MOUSEUP, MOUSEMOVE; id 8's
@@ -12770,22 +13068,45 @@ enum Offsets {
     // cleared by early boot (`FUN_00402210` → `FUN_00648C20`). So a file
     // created after the index was built is invisible until it is rebuilt.
     //
-    // `FUN_VFS_INDEX_CLEAR` — `void __cdecl()`, no args. Frees every index
-    // node and zeroes the latch, so the NEXT lookup rebuilds the index
-    // from disk exactly as boot does — new files appear, deleted files
-    // drop out. The analog of 3.3.5's `SFile::RebuildHash`. The engine
-    // calls it mid-session itself, after creating or deleting a file it
-    // will later read back (decompiled):
-    //   - `FUN_0051F650` — the /reload/logout SavedVariables unload pass,
-    //     when it created or deleted any SV file;
-    //   - `FUN_0051EF20` — the AddOns.txt writer, when it created the file;
-    //   - `FUN_00491730` — another WTF writer, when it created its file;
-    //   - `FUN_0051FB50` — after renaming loose GlueXML/FrameXML to `.old`.
-    // So a freshly written SavedVariables file IS readable on the same
-    // /reload — the engine handles that itself. Neither the clear, the
-    // builder, nor the lookup takes a lock (unlike 3.3.5); the engine runs
-    // all of them on the main thread.
-    FUN_VFS_INDEX_CLEAR = 0x00646FC0,
+    // The clear `0x00646FC0` frees every node and zeroes the latch, so the
+    // next lookup rebuilds the whole index. The engine calls it itself
+    // after creating or deleting a file it will read back (the
+    // SavedVariables unload pass `0x0051F650`, the AddOns.txt writer
+    // `0x0051EF20`, the WTF writer `0x00491730`, the `.old` rename
+    // `0x0051FB50`), so a new SavedVariables file is readable on the same
+    // /reload. Neither the clear, the builder, nor the lookup takes a lock;
+    // the engine runs all of them on the main thread.
+    //
+    // `VAR_VFS_INDEX_BUILT` — the latch: u8, 1 once the build ran.
+    VAR_VFS_INDEX_BUILT = 0x00C5251C,
+    // The build `0x00646EA0` walks `VAR_VFS_BASE_PATH` (the install folder
+    // with a trailing backslash), or `VAR_VFS_BASE_FALLBACK` (".") when
+    // SDirOpen cannot list it, then that root with `Data\` appended:
+    // listing = FUN_SDIR_OPEN(root), FUN_VFS_INDEX_ADD_FOLDER(root,
+    // VAR_STR_EMPTY, listing), FUN_SDIR_CLOSE(listing). Bytes checked in
+    // C:\WoW\Octo\WoW.exe (0x00646EAB..0x00646EF0).
+    VAR_VFS_BASE_PATH = 0x00C52418,
+    VAR_VFS_BASE_FALLBACK = 0x008003D4,
+    // `IndexLooseFolder(root, prefix, listing)` — __fastcall(root /*ecx*/,
+    // prefix /*edx*/, listing /*stack*/), RET 4. Lists `root\prefix\`
+    // through `listing`, skips `.`, `..` and a folder whose path below root
+    // is a prefix of `Data\`, recurses into the other folders (opening each
+    // one's listing itself), and adds every regular file keyed by its path
+    // below root (`prefix\...`), the value its full path; `.bz` / `.MPQ`
+    // are cut from the key as kinds 1 / 2. A key already present keeps its
+    // entry (the new value is freed, 0x00646D66). benilla-re
+    // systems/storm/mount.md "Loose-file index".
+    FUN_VFS_INDEX_ADD_FOLDER = 0x00646910,
+    // Its walk into a subfolder: `call 0x00646910` (`E8 B3 FE FF FF`) with
+    // ecx = root, edx = the subfolder's path below root, the subfolder's
+    // listing pushed; the caller opened that listing just before
+    // (0x00646A43) and closes it right after (0x00646A5E). The one call
+    // site of the recursion. Bytes checked in C:\WoW\Octo\WoW.exe.
+    SITE_VFS_INDEX_SUBFOLDER = 0x00646A58,
+    // Storm's folder listing: `SDirOpen(path)` → listing or 0 when the path
+    // is not a folder; `SDirClose(listing)`. Both __stdcall.
+    FUN_SDIR_OPEN = 0x006674A0,
+    FUN_SDIR_CLOSE = 0x006676A0,
 
     // ── Login scan walk #2 (loose-addon discovery) — replayed per /reload
     //
@@ -12958,22 +13279,33 @@ enum Offsets {
     // `castGameObject != 0`).
     OFF_CGPLAYER_CAST_GAMEOBJECT_PTR = 0xB4,
 
-    // Indoor/outdoor query for a unit — backs `IsIndoors()` / `IsOutdoors()`
-    // (`unit/State.cpp`). `__fastcall(unit) -> uint` where **nonzero =
-    // outdoors**, 0 = indoors. A 2-instruction thunk: reads the unit's
-    // world/collision-context pointer at `unit + 0xE0` and tail-jumps to the
-    // WMO query `FUN_006706f0`. That query is fully null-safe — null context
-    // or a unit not inside a WMO group returns 1 (outdoors); otherwise it
-    // resolves the current WMO group via `FUN_0069d4f0` and returns bit 15
-    // (`0x8000`) of the group's runtime flags word (the OUTDOOR bit).
+    // CGUnit_C::TestNodeOutdoors — backs `IsIndoors()` / `IsOutdoors()`
+    // (`unit/State.cpp`). `__fastcall(unit) -> uint`, **nonzero = outdoors**.
+    // A 2-instruction thunk: `mov ecx,[ecx+0xE0]; jmp 0x006706F0`
+    // (CWorld::IsEntityOutdoors). That answers 1 for a null node or one whose
+    // `+0x90` indoors bit is clear (open terrain, or a WMO group with the
+    // MOGP exterior flag 0x8); with the bit set, bit 15 (0x8000) of the
+    // group's flags; 0 when no loaded group (benilla-re terrain/world
+    // "Entity outdoors test"). It is the cast gate's indoors/outdoors rung
+    // (spell attributes 0x4000/0x8000, benilla-re spell/castgates).
     //
-    // Derived from SuperWoW 2.2's `IsIndoors` handler (which does exactly
-    // `unit = ObjMgr(0x10, PlayerGUID()); push (query(unit)==0)`), then
-    // confirmed against the vanilla binary. Vanilla ships no Lua binding for
-    // this; the 3.3.5 client's `IsIndoors` (`0x00612300`) uses the identical
-    // shape (`unit + 0xB8` → WMO group flag test), so the semantics are
-    // cross-checked across both clients.
+    // That pairing is the port: 4.3.4's `Script_IsIndoors` (0x00456A50) is
+    // `!CGUnit_C::IsOutdoors()` (0x005B4390), the SAME function its
+    // ONLY_INDOORS / ONLY_OUTDOORS cast gate calls. Do NOT swap in the
+    // minimap's indoor test (0x00670540, `+0x90` bit 0 alone): it ignores
+    // 0x8000, which 1.12's data sets on interior groups that count as
+    // outside — all of Orgrimmar reads indoors through it (tried for issue
+    // #158 and reverted). The minimap's view differs from IsIndoors by
+    // design in 4.3.4 too; `C_Minimap.GetViewRadius` answers the view.
     FUN_UNIT_IS_OUTDOORS = 0x00612cc0,
+
+    // GetZoomRadius — the minimap's view radius in yards for the active zoom
+    // index and indoor state: indoors `{150,120,90,60,40,25}[minimapInsideZoom]`
+    // (0x008116E8), outdoors `{14,12,10,8,6,4}[minimapZoom] * 0.5 * 33.333332`
+    // (0x008116D0). `float __cdecl()`, plain RET, result in st0 (disassembly
+    // of 0x006DA9B0; benilla-re ui/minimap "The zoom radius"). 4.3.4's
+    // `MinimapGetViewRadius` (0x004E8620) is the same function.
+    FUN_MINIMAP_GET_ZOOM_RADIUS = 0x006DA9B0,
 
     // No `MOVEFLAG_FLYING` constant intentionally. Vanilla 1.12
     // doesn't flip a flying bit during taxi flights (verified
@@ -13209,6 +13541,124 @@ enum Offsets {
     VAR_CAMERA_PIVOT_MIN = 0x008089CC,      // float 5/6
     VAR_CAMERA_PIVOT_MAX = 0x008089C8,      // float 15
     VAR_CAMERA_NEAR_DISTANCE = 0x008089B0,  // float 1.8315
+    // float 1/360 (bytes 61 0B 36 3B): the self fade's distance at or under
+    // which the target is fully hidden.
+    VAR_CAMERA_FADE_HIDDEN = 0x00808ABC,
+
+    // ---- The follow camera's per-frame update (benilla-re uicamera/driver,
+    // solver; Ghidra of each function) ---------------------------------------
+    // CCamera::Update — `void __thiscall(camera, CGObject_C *target, uint32_t
+    // now)`, `ret 8`. The driver: axes, transitions, view angles, solver, eye,
+    // pivot bias, pull-in, self fade. Its only caller is OnFrame 0x00511BC0,
+    // which passes OsGetAsyncTimeMs. It returns early on a null target and
+    // while BuildPivotHeights fails (mode bit CAMERA_MODE_PIVOT_HEIGHTS clear);
+    // otherwise it rebuilds the eye and the basis from scratch.
+    FUN_CAMERA_UPDATE = 0x0050E8D0,
+    // CCamera::SolveLimits — `uint32_t __thiscall(camera, float pivot[3],
+    // float *distance, float *height, float offset[3], float band)`,
+    // `ret 0x14`, one caller (0x0050ED59). Clamps the height under a ceiling
+    // and the distance along the boom; returns the collision bits the driver
+    // ORs into the mode word (CAMERA_MODE_COLLISION_BITS).
+    FUN_CAMERA_SOLVE_LIMITS = 0x0050E570,
+    // CCamera::PivotBiasAllowed — `uint32_t __thiscall(camera, CGUnit_C
+    // *unit)`, `ret 4`: the smart pivot test (cameraPivot on, no move key,
+    // pitch level or up) returning mode & CAMERA_MODE_COLLISION_BITS.
+    // Callers: MouseTurn 0x0050FEE0, PivotBiasNeedsClear 0x005107F0.
+    FUN_CAMERA_PIVOT_BIAS_ALLOWED = 0x00510690,
+    // RotateMatrix3 — `void __thiscall(float m[9], float angle, const float
+    // axis[3], uint8_t axisIsUnit)`, `ret 0xC`: m = R(axis, angle) * m. About
+    // (0, 1, 0) on the camera basis it gives forward' = cos·forward −
+    // sin·up, so a positive angle looks further down (benilla-re cmath/
+    // matrices "Axis and angle rotations"). The driver turns the basis by
+    // the pivot bias this way at 0x0050EE58.
+    FUN_ROTATE_MATRIX3 = 0x007BE730,
+    // The camera basis: rows forward, left, up (9 floats). Transport-local
+    // when the target rides one; the driver rebuilds it every frame.
+    OFF_CAMERA_BASIS = 0x14,
+    // Base field of view, radians (vtable slot 0 0x0050D6D0 adds the eased
+    // bias +0x10C and clamps; benilla-re uicamera/transitions).
+    OFF_CAMERA_BASE_FOV = 0x40,
+    // The mode word. Bit 2: pivot heights built (0x0050E8F4). Bit 3: far
+    // sight, distance forced to 0 (0x0050EDB7). Bits 0x30000: the solver's
+    // collision bits, cleared before each solve (0x0050ED39).
+    OFF_CAMERA_MODE = 0x90,
+    CAMERA_MODE_PIVOT_HEIGHTS = 0x4,
+    CAMERA_MODE_FAR_SIGHT = 0x8,
+    CAMERA_MODE_COLLISION_BITS = 0x30000,
+    // Live orbit distance and the distance it eases to (the zoom target).
+    OFF_CAMERA_DISTANCE = 0xEC,
+    OFF_CAMERA_TARGET_DISTANCE = 0x198,
+    // The pivot bias: a view-only pitch the driver applies after the eye,
+    // when at least 0.001 in size (0x0050EE32).
+    OFF_CAMERA_PIVOT_BIAS = 0x104,
+    // The live pitch the view angles start from (0x0050F720).
+    OFF_CAMERA_PITCH = 0xF4,
+    // CCamera::PlaceEye — `float *__thiscall(camera, float out[3], const
+    // float pivot[3], float distance, const float offset[3])`, `ret 0x10`:
+    // pivot − distance·forward + offset. The solver's trial eye (0x0050E854)
+    // and the driver's eye (0x0050EDDB).
+    FUN_CAMERA_PLACE_EYE = 0x0050DE00,
+    // CCamera::ClipNearBox — `int __thiscall(camera, float *distance, const
+    // float trialEye[3], uint32_t mask)`, `ret 0xC`: shortens the distance
+    // so the near end of the view volume clears the world; nonzero when it
+    // clipped (0x0050E861, which then sets CAMERA_MODE_BOOM_HIT).
+    FUN_CAMERA_CLIP_NEAR_BOX = 0x0050DE90,
+    // CCamera::SetTargetAlpha — `void __thiscall(camera, uint32_t alpha)`,
+    // `ret 4`: the self fade, forwarded to the world frame (0x00482C10 sets
+    // the own-model flag and the model alpha; the last call in a frame wins).
+    FUN_CAMERA_SET_TARGET_ALPHA = 0x0050F8F0,
+    // The solver's boom bit: set by the boom sweep (0x0050E82A) and the near
+    // clip (0x0050E86A).
+    CAMERA_MODE_BOOM_HIT = 0x10000,
+    // The solver's trace mask (0x0050E5EC): CAMERA_TRACE_MASK, plus the
+    // liquid class LIQUID_TRIANGLE_CLASS while cameraWaterCollision (CVar*
+    // below, int at +0x28) is nonzero.
+    CAMERA_TRACE_MASK = 0x100171,
+    VAR_CVAR_CAMERA_WATER_COLLISION = 0x00BE1088,
+    // float 1/9: how far the solver backs the distance off after a hit
+    // (0x0050E887) and the pull-in margin (0x0050EE6B).
+    VAR_CAMERA_COLLISION_BACKOFF = 0x00808A00,
+    // Mode bit 9: a movement command is active. The input control sets it
+    // when one starts and clears it when none is (0x005110F0 / 0x00511110,
+    // from 0x00514840 / 0x00514B70; benilla-re uicamera/cvars "Bobbing and
+    // pivot tests"), whatever the unit's speed. 3.80.2's +0xa8 bit 0x200,
+    // which its head movement reads as "moving", is the same bit.
+    CAMERA_MODE_MOVE_COMMAND = 0x200,
+    // The live pivot height (benilla-re uicamera/driver "Pivot height").
+    OFF_CAMERA_HEIGHT = 0xFC,
+    // CM2Model's loaded word: HasAttachment and GetAttachmentPosition wait
+    // for the model file while it is 0 (0x00712CB6).
+    OFF_M2MODEL_LOADED = 0x10,
+    // The live roll the view angles pass on (0x0050F720).
+    OFF_CAMERA_ROLL = 0xF8,
+    // CMovement::GetCurrentFallSpeed — `float __thiscall(CMovement *)`: the
+    // down-positive vertical speed at the fall time (+0x78), from the fall
+    // start speed (+0xA0) capped at the terminal velocity, plus gravity
+    // 19.291105 x t (GetFallSpeed 0x007C5D20; 3.80.2's FUN_140f3e7c0 is the
+    // same model).
+    FUN_CMOVEMENT_GET_CURRENT_FALL_SPEED = 0x007C5D70,
+    OFF_MOVEMENT_FALL_START_SPEED = 0xA0,
+    // The movement's spline, null when none (the driver's spline test
+    // 0x0050E957 reads its flags at +0x18).
+    OFF_MOVEMENT_SPLINE = 0xA4,
+    // The terminal fall velocity GetFallSpeed caps at without feather fall
+    // (0x007C5D34) is VAR_MOVER_TERMINAL_SPEED.
+    // CCamera::SetFacing — `void __thiscall(camera, float yaw, float pitch,
+    // float roll)`, `ret 0xC`: builds the basis (+0x14) from the angles
+    // (BuildYawPitchRollBasis). The view angles' last step (0x0050F866).
+    FUN_CAMERA_SET_FACING = 0x0050AB50,
+    // The camera's field of view, vtable slot 0 (0x0050D6D0): `float
+    // __thiscall(camera)`, the base +0x40 plus the eased bias, 0 in far
+    // sight, clamped to 0..179 degrees.
+    VTBL_CAMERA_FOV = 0x00,
+    // The interaction target (u64): the unit or object the player is
+    // talking to. Written only by the interaction begin 0x004930D0 (at
+    // 0x00493114, which also arms the interaction range) and the closer
+    // 0x00493310 (at 0x0049334B), which closes the window whose GUID matches
+    // (benilla-re ui/gameui, ui/loot: loot never stores it). It sits before
+    // the current target (VAR_CURRENT_SELECTION_GUID_LO), as 3.80.2's
+    // interaction object 0x144ba0d40 sits beside its target.
+    VAR_INTERACTION_TARGET_GUID = 0x00B4E2D0,
 
     // UI input controller — heap-allocated struct holding the
     // engine's master input-state bitfield (mouselook / free-look /
@@ -13249,6 +13699,11 @@ enum Offsets {
     INPUT_FLAG_MOVE_BACKWARD = 0x20,
     INPUT_FLAG_STRAFE_LEFT = 0x40,
     INPUT_FLAG_STRAFE_RIGHT = 0x80,
+    // TurnLeftStart / TurnRightStart (benilla-re systems/spell/interrupts.md;
+    // 3.3.5 INPUT_TURN_PLAYER_LEFT/RIGHT_KEY). While INPUT_FLAG_MOUSELOOK is
+    // held these keys strafe instead of turning.
+    INPUT_FLAG_TURN_LEFT = 0x100,
+    INPUT_FLAG_TURN_RIGHT = 0x200,
     INPUT_FLAG_AUTORUN = 0x1000,
     INPUT_FLAGS_MOVING_ANY =
         INPUT_FLAG_MOVE_FORWARD | INPUT_FLAG_MOVE_BACKWARD |
@@ -13391,15 +13846,25 @@ enum Offsets {
     UNIT_DYNFLAG_TAPPED = 0x04,
     UNIT_DYNFLAG_TAPPED_BY_PLAYER = 0x08,
 
-    // UNIT_FIELD_BOUNDINGRADIUS within m_objectFields — single
-    // float, the unit's interact-radius in world yards. Both
-    // `FUN_005EC110` (interact-state check) and `FUN_005DF130`
-    // (CMSG_LOOT sender) compute the interaction-range threshold
-    // as `target_radius + player_radius + INTERACT_REACH`, clamped
-    // to a floor of `MIN_INTERACT_RANGE`. Verified at `0x005EC1A4`
-    // where the function reads
-    // `[(target_m_objectFields) + 0x1F0]`.
-    OFF_UNIT_FIELD_BOUNDING_RADIUS = 0x1F0,
+    // UNIT_FIELD_BOUNDINGRADIUS and UNIT_FIELD_COMBATREACH within
+    // m_objectFields, floats in yards. Indices 0x7B and 0x7C in the
+    // binary's own UpdateField table (entries 0x83A714 / 0x83A728).
+    //
+    // Combat reach is the size every client range check adds:
+    // `FUN_005EC110` (interact-state check, reads +0x1F0 at 0x5EC14A /
+    // 0x5EC156) and `FUN_005DF130` (CMSG_LOOT sender) compute
+    // `target_reach + player_reach + INTERACT_REACH` floored at
+    // `MIN_INTERACT_RANGE`, and the spell min/max range resolver
+    // `FUN_006E3480` adds both reaches (+0x1F0 at 0x6E358E..0x6E3620).
+    // 1.5 for a player, larger for big creatures. The server's spell
+    // range (SizeFactor::CombatReach) uses the same field.
+    //
+    // The bounding radius is the smaller body size (about 0.3 to 0.4 for
+    // a player). No client range check reads it; the server adds it in
+    // IsWithinDistInMap's default SizeFactor::BoundingRadius, which the
+    // spell-focus check uses.
+    OFF_UNIT_FIELD_BOUNDING_RADIUS = 0x1EC,
+    OFF_UNIT_FIELD_COMBAT_REACH = 0x1F0,
 
     // `__thiscall(player, target, useDistanceCheck)` — engine's
     // CMSG_LOOT sender for **dead mobs** (CGCreature_C with
@@ -13658,6 +14123,14 @@ enum Offsets {
     // AttackTarget): `__thiscall(player, uint64_t guid)`, `ret 8`. Its call to
     // RESOLVE_TARGET with &guid; then stop when attacking, else START.
     CALL_ATTACK_TOGGLE_RESOLVE = 0x006131AA,
+    // The cast request's (FUN_006E4B60) melee pick: for a spell that starts a
+    // swing (0x006E5200: Attributes 0x404, AttributesEx 0x200 or AttributesEx2
+    // bit 20) while the player is not attacking, `mov ecx,[ebp-8]; lea
+    // edx,[ebx+0xC]; push edx; call RESOLVE_TARGET` — the request's own GUID
+    // slot, so the GUID it settles is the one the range check, the arm and
+    // the send tail's toggle (0x006E51DE) read. A 0 return refuses the cast
+    // (0x006E4F02). benilla-re systems/spell/attack.md.
+    CALL_CAST_ATTACK_RESOLVE = 0x006E4EFB,
     // FUN_ATTACK_START's own select of the victim (CGPlayer_C::StartMeleeAttack
     // selects it through FUN_SET_SELECTION_BY_GUID before CMSG_ATTACKSWING).
     CALL_ATTACK_START_SELECT = 0x005ECCAA,
@@ -14747,6 +15220,24 @@ enum Offsets {
     // pair (0x004B6FDE / its exit).
     FUN_XML_TREE_LOAD = 0x006F2A30,
     FUN_XML_TREE_FREE = 0x006F2AC0,
+    // XMLTree_Load's expat callbacks, all __cdecl with expat's handler arg
+    // first: the tree's `{XMLNode *root, XMLNode *current}` pair. Start
+    // `(pair, name, atts)` appends a node as the last child of `current` and
+    // makes it current; end `(pair)` makes current's parent current; the
+    // character handler (0x006F29D0) grows current's text with SMemReAlloc, so
+    // the text pointer is final only once the element ends.
+    FUN_XML_START_ELEMENT = 0x006F28A0,
+    OFF_XML_TREE_PAIR_CURRENT = 0x04, // the pair's `current` node
+    FUN_XML_END_ELEMENT = 0x006F29C0,
+    // The linked expat 1.95.5. XML_SetUserData `void __cdecl(parser, data)`
+    // (parser +0 userData, +4 handlerArg; XMLTree_Load's only call passes the
+    // pair above). XML_GetCurrentLineNumber `int __cdecl(parser)`: 1-based
+    // line of the current event (updatePosition at encoding +0x90 vtable
+    // +0x34 from positionPtr +0x128 to eventPtr +0x120, then position +0x240
+    // plus 1). Linked but never called by 1.12; 3.80.2's start handler calls
+    // its twin (FUN_142A84430) to stamp each node's line.
+    FUN_XML_SET_USER_DATA = 0x007E6F70,
+    FUN_XML_GET_CURRENT_LINE_NUMBER = 0x007E75F0,
     // The loaders' status sink (their `status` argument): vtable +0xC is
     // `Add(status, level, fmt, ...)` (__cdecl, variadic) — e.g. the frame
     // loader's "Couldn't find inherited node: %s" at level 1. Levels as 4.3.4
@@ -15229,6 +15720,13 @@ enum Offsets {
     // 0x0059A20D); SetRenderTarget (0x00592230) puts the draw rectangle back
     // to it when no target is bound. Base-class field, both backends.
     OFF_GXDEV_WINDOW_RECT = 0x1DC,
+    // The draw rectangle, float[4] {y0, x0, y1, x1} in pixels, origin 0
+    // (CGxDevice 0x005922E0 returns its address). The D3D viewport build
+    // (0x005A1100) reads its height at +8 and width at +0xC and makes the
+    // viewport from the fractions with _ftol (truncation): X = ftol(minX*W),
+    // Width = ftol(maxX*W - X), Y = ftol((1-maxY)*H), Height =
+    // ftol((1-minY)*H - Y).
+    OFF_GXDEV_DRAW_RECT = 0x1EC,
     // The device's CGxFormat, 0x38 bytes copied in by CGxDevice::DeviceSetFormat
     // (0x00591FD0, `rep movsd` of 14 dwords to +0x204), which first raises a
     // size below 320x240 to that minimum. Base-class field, both backends.
@@ -16218,8 +16716,26 @@ enum Offsets {
     FUN_M2MODEL_HAS_EVENT = 0x007130E0,
     FUN_M2MODEL_GET_EVENT_POSITION = 0x007131B0,
     // CM2Model::PlayAnimation — `__thiscall(model, 7 args)`, `ret 0x1C`. The
-    // bake passes (-1, 0, 0, 0, 1.0f, 0, 1).
+    // bake passes (-1, 0, 0, 0, 1.0f, 0, 1). An unloaded model queues the
+    // call (deferred kind 4), which InitializeLoaded replays through it
+    // (0x0071019B, 0x00710237). Otherwise it starts a sequence unless the id
+    // is -1 (a stop), the key bone is not in the model (M2LookupIndex on data
+    // +0x3C, not below the bone count +0x34; key bone -1 is bone 0) or the
+    // resolved id has no sequence (OFF_M2DATA_ANIMATION_LOOKUP / _COUNT).
     FUN_M2MODEL_PLAY_ANIMATION = 0x007121A0,
+    OFF_M2DATA_BONE_COUNT = 0x34,
+    OFF_M2DATA_KEY_BONE_LOOKUP = 0x3C,
+    // CM2Model::ResolveAnimationId — `__thiscall(model, uint32 *out, id)`,
+    // ret 8: the id the model plays for `id` (its fallback chain), in the low
+    // word, with the reverse / hold kind in the high word. A pure lookup;
+    // PlayAnimation maps the low word through the sequence lookup.
+    FUN_M2MODEL_RESOLVE_ANIMATION_ID = 0x00711BF0,
+    // The done callback FUN_M2MODEL_SET_ANIM_DONE_CALLBACK stores, and its
+    // first argument. A Model frame's model has SimpleModelSetModel's
+    // (FUN_SIMPLEMODEL_DONE_CALLBACK, the frame) or a pane's
+    // (FUN_PLAYERMODEL_ON_ANIM_DONE, the pane).
+    OFF_M2MODEL_DONE_CALLBACK = 0x70,
+    OFF_M2MODEL_DONE_ARG = 0x78,
     // CM2Model::GetKeyBoneAnimState — `__thiscall(model, keyBone, out[7])`,
     // ret 8: id, variation, position (ms into the sequence, `(clock - lo) *
     // speed + offset`), speed, lo, hi, latch. Waits for an unloaded instance
@@ -16421,6 +16937,9 @@ enum Offsets {
     // device texture (OFF_GXTEX_FLAGS).
     OFF_HTEXTURE_NAME = 0x0C,
     OFF_HTEXTURE_SOURCE = 0x110,
+    // bit 0: the image has no alpha, set by the BLP load (0x00449840) for an
+    // alpha depth of 0 (OFF_BLP_ALPHA_DEPTH).
+    HTEXTURE_SOURCE_NO_ALPHA = 0x1,
     HTEXTURE_SOURCE_FILE = 0x2,
     OFF_HTEXTURE_DEVICE = 0x140,
     OFF_HTEXTURE_TEX_FLAGS = 0x150,
@@ -17105,6 +17624,43 @@ enum Offsets {
     // body 0x0079F3B0 pushes it as its second value (`mov eax,[esi+0x48]`),
     // and the shared SetFont 0x0079F210 stores it at 0x0079F329.
     OFF_SIMPLEFONT_HEIGHT = 0x48,
+    // The rest of the font a Font object holds, as the shared readers read it.
+    // Flags (OUTLINE 1 / MONOCHROME 2 / THICKOUTLINE 4): GetFont 0x0079F3B0
+    // formats `[font+0x4C]`. Colours are packed b | g << 8 | r << 16 | a << 24:
+    // text at +0x58 (FontMethods GetTextColor 0x0079F680), shadow at +0x5C
+    // (GetShadowColor 0x0079F910). The shadow offset is two internal-unit
+    // floats, x at +0x60 and y at +0x64 (GetShadowOffset 0x0079FAD0).
+    OFF_SIMPLEFONT_FLAGS = 0x4C,
+    OFF_SIMPLEFONT_TEXT_COLOR = 0x58,
+    OFF_SIMPLEFONT_SHADOW_COLOR = 0x5C,
+    OFF_SIMPLEFONT_SHADOW_OFFSET_X = 0x60,
+    OFF_SIMPLEFONT_SHADOW_OFFSET_Y = 0x64,
+    // FontMethods::GetShadowOffset - `int __fastcall(int unused, CSimpleFont
+    // *font, lua_State *L)`, `ret 4`: pushes x and y through GetFont's unit
+    // conversion and returns 2. Every class's GetShadowOffset reaches it.
+    FUN_FONT_PUSH_SHADOW_OFFSET = 0x0079FAD0,
+    // The font-flags formatter GetFont calls - `const char *__fastcall(uint32_t
+    // flags)`: the names of the set bits from the table at 0x00811B10, joined
+    // with ", " (0x0084480C), in a static 64-byte buffer (0x00CEEA60) that the
+    // next call overwrites.
+    FUN_FONT_FLAGS_TO_STRING = 0x006F1AD0,
+    // The named-font table: a Storm TSHashTable<FontRecord, HASHKEY_STRI>, the
+    // one table XML <Font name> and Lua CreateFont both fill. Built by
+    // 0x00783620: vtable at +0, then a TSList of every record (link offset
+    // 0xC at +0x4, first record at +0xC, a null or odd pointer ends it), then
+    // the buckets at +0x1C and the mask at +0x24 (OFF_HASHTABLE_*). A new
+    // record is linked at the tail (0x00783966: Relink 0x00784750 with
+    // placement 2 before the list's own terminator), so the list is in creation
+    // order. A record is the hash at +0, its name at +0x14
+    // (OFF_HASHTABLE_NODE_NAME), and its CSimpleFont at +0x18.
+    VAR_FONT_TABLE = 0x00CF4E80,
+    OFF_HASHTABLE_LIST_LINK = 0x04,
+    OFF_HASHTABLE_LIST_HEAD = 0x0C,
+    OFF_FONT_RECORD_FONT = 0x18,
+    // FindOrCreateFontObject - `CSimpleFont *__fastcall(const char *name, int
+    // create)`: the font of a name, compared ignoring case; with create 0 it
+    // returns null for an unknown name and changes nothing.
+    FUN_FONT_FIND_OR_CREATE = 0x00783870,
     // The engine's own GetFont / SetFont Lua methods of FontString (table
     // 0x0087C1D8) and Font (table 0x0087C7C8), `int __fastcall(L)`. Each
     // resolves its own self; SetFont reads (file, height[, flags]) from stack

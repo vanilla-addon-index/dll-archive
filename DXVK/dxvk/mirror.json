@@ -9,7 +9,7 @@
     "url": "https://github.com/Raz0r1337/dxvk",
     "api": "https://api.github.com/repos/Raz0r1337/dxvk"
   },
-  "commit": "1053785caad25b07e538552a2a6029e479d1de3f",
+  "commit": "e9aef8aa10e5c4fdd20265b71bbaa8e006d80f41",
   "sourceFiles": {
     ".github/ISSUE_TEMPLATE/bug_report.yml": {
       "sha256": "454c3c31a5a1831fe2035e0873bd60393e097f3cad5843f06379abcf2595ce93",
@@ -28,24 +28,28 @@
       "bytes": 264
     },
     ".github/workflows/artifacts.yml": {
-      "sha256": "6e1ed88a36f7f9dfd97861749a1741d1f1ac2d3d861a8a75aa02b8adf42deb5a",
-      "bytes": 2498
+      "sha256": "265a23695256e5b55edfd601d899cb7f19ecf33a4a175355ed8c1bc64485cecd",
+      "bytes": 2807
     },
     ".github/workflows/release-d3d9.yml": {
       "sha256": "395f55ce9c5b7d2e86fdfa760a6cbb1bbe9312bd2201e3a8d81d0e9a1d0cd31e",
       "bytes": 13513
     },
     ".github/workflows/sync-upstream.yml": {
-      "sha256": "223adaf10b2fd967276708d1bd50b0a5e3b7061a505707d1ef906db0414b3230",
-      "bytes": 4095
+      "sha256": "0486a0d1660ee787e67f2ada8cd7106b7318cac84222a82db070e7e5e954e20d",
+      "bytes": 4128
     },
     ".github/workflows/test-build-windows.yml": {
       "sha256": "ae51fc9df629df8e3c8210fae4d4f85e1c508e2d9f9ec7e3e7af5e393e602a17",
       "bytes": 3117
     },
     ".gitmodules": {
-      "sha256": "3b6b00cd4192bf4b81fb0738d80b1663fe4795b4321fb85b8f24a8212ae9876a",
-      "bytes": 614
+      "sha256": "f802baac61102dee7d384236826045460f795dddda46e1a4d1454dcf249e614a",
+      "bytes": 611
+    },
+    "build-arm64x.txt": {
+      "sha256": "ebde2d1c2907ef2e5fb38ed763b2607ee9d80bbdbb998af57fffaa2858df103b",
+      "bytes": 508
     },
     "build-win32.txt": {
       "sha256": "d71effabd525acd2a375a74802e243e14541d660bf1bf062bc98c14959d8393c",
@@ -60,8 +64,8 @@
       "bytes": 150
     },
     "dxvk.conf": {
-      "sha256": "a561fbeaec0a90d5e1d02774be5642c13eb10425438f4cfdcba179bb0a06f24d",
-      "bytes": 29211
+      "sha256": "a628158a21ba8d8dc806a215ff7d302b469bed5219138d95577c0114335b6f71",
+      "bytes": 29558
     },
     "include/native/directx/_mingw_unicode.h": {
       "sha256": "3663cc841853b4350b9bfcbb5a43eed888ea8fc6dcb0225ef70cb5b19b5cd781",
@@ -328,8 +332,8 @@
       "bytes": 1363
     },
     "include/native/meson.build": {
-      "sha256": "f78e2bceaeca34e44095eea93f56f6a1462901d8314095c11f48e2b380259671",
-      "bytes": 370
+      "sha256": "aba9c34fb7b2ae8ca64651ada1890daa245f57fffe2075f5da1679f2ef697f75",
+      "bytes": 418
     },
     "include/native/windows/oaidl.h": {
       "sha256": "ef45de3eecebaf0b478215fa7cc79739eace8a46837b6098bf0c43202c0d9958",
@@ -387,9 +391,17 @@
       "sha256": "b4dbad726f6fcc589959211fe9a5fe072181520a9fe9fbc3a04a232fd5c5aa55",
       "bytes": 596
     },
+    "include/native/wsi/native_wayland.h": {
+      "sha256": "390430deae958e9c422948dd8631272dc02b07e4c0eb42f692b6c22656fe3fb3",
+      "bytes": 283
+    },
     "include/native/wsi/native_wsi.h": {
-      "sha256": "a279a610202ab5d8c76d08620ad2696913cd28f31baaa09aeff2d8cb473f78c9",
-      "bytes": 260
+      "sha256": "4d81dac3e0bbd3511896d7fa37ec95ad8f8eae2a3e5832e8af40e2220d489b2e",
+      "bytes": 432
+    },
+    "include/native/wsi/native_xcb.h": {
+      "sha256": "6078ea8115fb2fa94cfe1f7d1160c07d0dd15f4a5b53a28998777bbb27e44dfd",
+      "bytes": 284
     },
     "include/openvr/LICENSE": {
       "sha256": "db64bcf32be090ca9d1ea7e3df5541a07f4cf5729206b44e57a1182f05554f3f",
@@ -1212,28 +1224,28 @@
       "bytes": 1074
     },
     "meson_options.txt": {
-      "sha256": "752919daea0f793a8946d4fcffdb3f53644ee4a83dbe4a3c0cfa2d3cc3f238ed",
-      "bytes": 783
+      "sha256": "ebe4cd686c675c9ecca24a4405171d853b4f49353bd36cbe0ba6ea9da5f5aee1",
+      "bytes": 997
     },
     "meson.build": {
-      "sha256": "2cb2a60f2d03266595b0b529d25de68ca4725bd6ba8e4a49156dc5bec94f0bb5",
-      "bytes": 6416
+      "sha256": "0d11b3393d99696ddf48762c4676b273628403dc9a0b3976c1cedd8d1299e9bd",
+      "bytes": 6449
     },
     "package-native.sh": {
       "sha256": "32051c2dc727f688406a27ad5d6f41159ecd0aa7e6f9619a641ee9a7d6d52bf3",
       "bytes": 1905
     },
     "package-release.sh": {
-      "sha256": "54eafca48b2a2e4c3e1f07efa3427c6f4acac74b928c7aca44d25fa88da0b845",
-      "bytes": 2140
+      "sha256": "7cddb982b4b32fc9d663bb66129b74a38fe821f5fbc4ca366c6e51bae1004ba4",
+      "bytes": 2447
     },
     "README.md": {
-      "sha256": "a9b1a5d0147ebb97e0ea903dbb6e179d13fb10a7c0d8266f5a6568b26707ca97",
-      "bytes": 13055
+      "sha256": "76950f28d5ed05fb40d69f8fd7da80600aeaf3abe5bc194db1783774b269bcc1",
+      "bytes": 13074
     },
     "RELEASE": {
-      "sha256": "6dc3b2dc3139b7d421b6fc26a7f853389a9b035ea4f2e9047b9516050dd6ac73",
-      "bytes": 6
+      "sha256": "81824dba6d71d2996baef3cc5f77008ebc34656848b502292277b3feffab5d82",
+      "bytes": 4
     },
     "src/d3d10/d3d10_blend.cpp": {
       "sha256": "468abd98ebbc94f97650914b43e2e1773a1b96e4a4d7869c88caf0b2ecd53671",
@@ -1436,8 +1448,8 @@
       "bytes": 2719
     },
     "src/d3d11/d3d11_context_imm.cpp": {
-      "sha256": "ad625bb294c6a2f37e636aa539c734ea06c12ca813c3958286e3714e225ce1f6",
-      "bytes": 44347
+      "sha256": "656e43f2febd00f59c38ee4437258de73a9fed66310fb740be76fa6222c7b743",
+      "bytes": 44273
     },
     "src/d3d11/d3d11_context_imm.h": {
       "sha256": "199ccd0a21fc9cd9ce41e5cf2f1120aa58beed86cb1e178071e7786cd02d30fa",
@@ -1508,8 +1520,8 @@
       "bytes": 1201
     },
     "src/d3d11/d3d11_gdi.cpp": {
-      "sha256": "427ead24bdaed2be74eb3966058aef22130478fe56dddca97bfeefb2c4a00c35",
-      "bytes": 5837
+      "sha256": "b1459b16268084548172a0e8ed095fced7528b2f2b8f2a18e1aa7df595a0f596",
+      "bytes": 5868
     },
     "src/d3d11/d3d11_gdi.h": {
       "sha256": "99ffafdd99a9c9b0392685ca929d9439f9b9a6e175b8ca749d246ea4986e6e0f",
@@ -1580,8 +1592,8 @@
       "bytes": 2951
     },
     "src/d3d11/d3d11_rasterizer.cpp": {
-      "sha256": "08e247dffcac52ad3ef5a3de816be4cb200b1e78dc2a6e64f4589f37e1e1ae40",
-      "bytes": 7882
+      "sha256": "d009aa85ac528891069fbb3f5850155d2d4d98c19b1a67edeec2f0ff1986b93d",
+      "bytes": 8399
     },
     "src/d3d11/d3d11_rasterizer.h": {
       "sha256": "d9d19edfa479db0a08c83669c022716f6c2435e2ef0fb4d3c830517fa40ddc85",
@@ -1628,8 +1640,8 @@
       "bytes": 3263
     },
     "src/d3d11/d3d11_swapchain.cpp": {
-      "sha256": "191a6547ae3c25ddbf4baa53de42ad422bb351ec66207ffaaf164922537572ca",
-      "bytes": 41912
+      "sha256": "b9022d35a6ee36590ec539cf5e9bbc3c10de03c6a6b1e960e4cb299a2412ad09",
+      "bytes": 41935
     },
     "src/d3d11/d3d11_swapchain.h": {
       "sha256": "87ea5ba46dbc9db89813417d7a9d58592918ee94dbcc0c149e2b16ad80a5d3e8",
@@ -1864,12 +1876,12 @@
       "bytes": 822
     },
     "src/d3d9/d3d9_adapter.cpp": {
-      "sha256": "a109ba2843bd816814c4f21e2519e24c5238e2ef2e765772ff6f2f1dc3359fd6",
-      "bytes": 48040
+      "sha256": "6bfad7abd5c1c99da0167f63b9a4d4dd966f9d1b9920fc2d912f3bc6eb083c94",
+      "bytes": 49251
     },
     "src/d3d9/d3d9_adapter.h": {
-      "sha256": "f3b9a3332f3f7c018218bd13cff5d9228a2719b9a0bdc596d1ccbbd6cdc37016",
-      "bytes": 5077
+      "sha256": "0a0fa2d9d407e2874d879d4ba0eff12ec208c2b9f37700b3c50125756ec4c0bc",
+      "bytes": 5409
     },
     "src/d3d9/d3d9_annotation.cpp": {
       "sha256": "2386dbd189d2118e0665a0ed4730a26e6c5b6b03203dc992ef540b19881f067c",
@@ -1896,8 +1908,8 @@
       "bytes": 2193
     },
     "src/d3d9/d3d9_caps.h": {
-      "sha256": "de6f57fa0a9f5b2a20e89643488d114480d1b5a4a45f255079c88dd6cab707b4",
-      "bytes": 1526
+      "sha256": "4337833880d1051e16ad0af27b81c81307c0b7a294539eef811440c1aa4dfabe",
+      "bytes": 1803
     },
     "src/d3d9/d3d9_common_buffer.cpp": {
       "sha256": "79ea62280314ca06800dff9529c8229cd8f3a1e6bcb7fe9568a5e81629ff4159",
@@ -1908,8 +1920,8 @@
       "bytes": 6763
     },
     "src/d3d9/d3d9_common_texture.cpp": {
-      "sha256": "c8fe43e972ccf057dc06198333da19cb457ce28290b155bfad25f5f1a02f60d1",
-      "bytes": 33070
+      "sha256": "8f49f2fe5238ee20f785511f7eddd6d696ce0ce8ca7aec05edf0d7322bdab95b",
+      "bytes": 33440
     },
     "src/d3d9/d3d9_common_texture.h": {
       "sha256": "218635023bef9af3f1dc80d1fedb75ec4870afbc28a37c4c1841ea9b1cbbae86",
@@ -1952,12 +1964,12 @@
       "bytes": 1470
     },
     "src/d3d9/d3d9_device.cpp": {
-      "sha256": "dade1453d22d274aa12d8a35b26cd5810dfd5a26a177597d237865f8e4fe5565",
-      "bytes": 339976
+      "sha256": "5c0517ce6f364f010907dc2e313b28aa29646fbb42d23164697e67b39967aa50",
+      "bytes": 342970
     },
     "src/d3d9/d3d9_device.h": {
-      "sha256": "072bd36b8563aa3c8e9c1569d37c5f400ac26b72137d463684212dde9cb29b86",
-      "bytes": 58222
+      "sha256": "da35d6120ea6f7dc3d6a2a7ee1552e21a735bda801232720bb37835a4d6eb380",
+      "bytes": 58358
     },
     "src/d3d9/d3d9_fixed_function.cpp": {
       "sha256": "7039b1816fd63b739ced18f7babf26d77a61eb50df2b8cfabaefec87f30a5bc6",
@@ -2004,12 +2016,12 @@
       "bytes": 2021
     },
     "src/d3d9/d3d9_interface.cpp": {
-      "sha256": "e6742a3141df2a253b115273b8a6311487c3c79dd7b271e5e61b39521d0563fa",
-      "bytes": 18844
+      "sha256": "39241f38013284a9a3a5ebddc638621c7c0c37c68487dd532c0ac41d6fcaa9f1",
+      "bytes": 22390
     },
     "src/d3d9/d3d9_interface.h": {
-      "sha256": "1d84542c96022e21dc3bba971b873d80b61ab14ce24c413d95175b6e0d83d9e9",
-      "bytes": 6341
+      "sha256": "9ad39a8314c7018f506606dea7bf1d2d47c024605062067064f501617df880a9",
+      "bytes": 6548
     },
     "src/d3d9/d3d9_interfaces.h": {
       "sha256": "c80b7df66b07c0cb77f785e4a64c470baa8cd35a39965b941fb9d818468f9a05",
@@ -2052,12 +2064,12 @@
       "bytes": 761
     },
     "src/d3d9/d3d9_options.cpp": {
-      "sha256": "81f071cab7af102655bf4bc3e9ad3905ed03a7d81a850f99059adc5b7a66b22a",
-      "bytes": 7670
+      "sha256": "a8f28be7b52d083c9d4f0a33cd8156e3b7da0d26729a877289f9a59b763dc0d0",
+      "bytes": 7788
     },
     "src/d3d9/d3d9_options.h": {
-      "sha256": "fdbc74ffa81f01a531274e0c2b3015ed9a2fb4e1065e25c04fc46e7c57cdc0fb",
-      "bytes": 5575
+      "sha256": "5c9669c6a1897b30f16f3caef4c825a52162b10d0d24cb6fceaf03fd06dfae1b",
+      "bytes": 5671
     },
     "src/d3d9/d3d9_query.cpp": {
       "sha256": "f610264993b6f8993b06323835cc2918b37b451ebdd7c853f04ff9d72f29a572",
@@ -2124,12 +2136,12 @@
       "bytes": 1894
     },
     "src/d3d9/d3d9_swapchain.cpp": {
-      "sha256": "65ae41879a1121589b924baec173570ce406eef453a42217a183012eba9fe285",
-      "bytes": 48932
+      "sha256": "90c35791a9735af9653fed03aa0a0d0b0bddf100bd14f91ecfe94bcbdc5267f7",
+      "bytes": 50073
     },
     "src/d3d9/d3d9_swapchain.h": {
-      "sha256": "111a662cf2e1202034fde8851636e45304f71dd8af805888249cc8716d2fd5c0",
-      "bytes": 7218
+      "sha256": "2dba67a8775a919a89e98515b175e5d36d989adc8b7d614a895478585c4353ba",
+      "bytes": 7413
     },
     "src/d3d9/d3d9_swvp_emu.cpp": {
       "sha256": "58c39c6b4b36b8cba15b8109626acdf8a939b765b7b97b4a562bbd3271e73a43",
@@ -2172,8 +2184,8 @@
       "bytes": 1045
     },
     "src/d3d9/d3d9_window.cpp": {
-      "sha256": "d977feeb4851ac0a287baded254b5c562a5163df20f93fd659ee82eeee782839",
-      "bytes": 5279
+      "sha256": "4d357eb4f04d9f73702cdb69e4fee9b8fc4c786d2f44924f6edd664454d9dbb9",
+      "bytes": 5785
     },
     "src/d3d9/d3d9_window.h": {
       "sha256": "c9c03e9d36086c1fe44209ffc88ef0dfcf3e13d407b427aac9db59d06fc9f7cb",
@@ -2248,8 +2260,8 @@
       "bytes": 822
     },
     "src/dxgi/dxgi_adapter.cpp": {
-      "sha256": "e9cda089b63314e01901bf31ff9455602733e072d0174109eb243086b8e79872",
-      "bytes": 18356
+      "sha256": "80cbab20762f16aba44af67b355f9e8b7b78b86d1e41a7b2eaf3b7d7ee03e05f",
+      "bytes": 18404
     },
     "src/dxgi/dxgi_adapter.h": {
       "sha256": "eec5d633ca2d65d86c40caac6a5f1b9713b20fd90188d57b9611e19c0ebaba45",
@@ -2304,12 +2316,12 @@
       "bytes": 939
     },
     "src/dxgi/dxgi_options.cpp": {
-      "sha256": "5d1c55d84e2e30ad0dc95dc2e03ae4d729224e3a821230f7148fbc6bd8c64ce4",
-      "bytes": 7659
+      "sha256": "c64112fe917980111e465a396c10975f414b921812aa472d0bfa18c4d69ebef7",
+      "bytes": 9345
     },
     "src/dxgi/dxgi_options.h": {
-      "sha256": "90cc7f373cbd8d9eb17dd3d2886fe3186f1fef197a166dc9a5446b475d38ef91",
-      "bytes": 1862
+      "sha256": "4246b6b9a408e97f365d68f2117cc648cf34737705797ef54edf064fc6d0e8a1",
+      "bytes": 1898
     },
     "src/dxgi/dxgi_output.cpp": {
       "sha256": "cd0342f370073ff1f2bf404f25fa8b030e566cf7eefd9dba8a9ea59ba8ec22e8",
@@ -2328,8 +2340,8 @@
       "bytes": 1099
     },
     "src/dxgi/dxgi_swapchain_dispatcher.h": {
-      "sha256": "1f55a427e4e83aa2a729738f33d38b5c35cbc02da6095ba99fbd86eeeab36b79",
-      "bytes": 10046
+      "sha256": "e51d9eb11e1f647004c07e0a604d010fc74158712a1c1a3cbcbce60e6bfaf4b4",
+      "bytes": 11276
     },
     "src/dxgi/dxgi_swapchain.cpp": {
       "sha256": "bef538eeab301b3a2284f9877a52244c0eca1f827048ee6ce346812215d01b49",
@@ -2396,12 +2408,12 @@
       "bytes": 4713
     },
     "src/dxvk/dxvk_buffer.cpp": {
-      "sha256": "79daf16dc006e8d70f120c7fcfc42d793a31f260969740d129c1978c8aaf66d6",
-      "bytes": 4677
+      "sha256": "7485f2d11d3447d967d73c9d67b4c934bb04658ee0317e22d2c98a23f9c30e69",
+      "bytes": 5556
     },
     "src/dxvk/dxvk_buffer.h": {
-      "sha256": "543abd9259bd3894c5e7c62de5b65ff71e148ec7d34be6d37fb3aea2af14c3e2",
-      "bytes": 18140
+      "sha256": "1813004ecc03aafaaf66e1ecb56f50013f681afd37b2f6b4368d6454ad342e39",
+      "bytes": 17461
     },
     "src/dxvk/dxvk_cmdlist.cpp": {
       "sha256": "447db16701d4f837e08a572d66b35258267f08fa845d5d69f755969d77ca2e81",
@@ -2432,12 +2444,12 @@
       "bytes": 9755
     },
     "src/dxvk/dxvk_context.cpp": {
-      "sha256": "f9d6be15d5bc69ad3b6dec29329015c4fd20e3db600b461af60bd67b33683f48",
-      "bytes": 435053
+      "sha256": "5ef1fef700c2a11eae854d34051c1fb3bb7a7184d4c61300eb505716e796e4ba",
+      "bytes": 435663
     },
     "src/dxvk/dxvk_context.h": {
-      "sha256": "662fc7884ea692461f2da39c6235996bacfd2344764d2e15cbf35b94baa9e5c0",
-      "bytes": 79076
+      "sha256": "2c17bcd14d75f7effd84f115cc92dd19219fc42814e93320857d12fa1b9eeeb6",
+      "bytes": 79200
     },
     "src/dxvk/dxvk_cs.cpp": {
       "sha256": "a336e033437dd671d211fa97d0d1d6ce6917d0f845a0cd011373dc3f4626a1a0",
@@ -2492,28 +2504,28 @@
       "bytes": 1190
     },
     "src/dxvk/dxvk_device_info.cpp": {
-      "sha256": "1d38b51fa24d77654eb837694550ce2c4d8330745b7e07e26b73aa499b5d2c1a",
-      "bytes": 49237
+      "sha256": "16c2833b0ef25a6b26c39ccc8543ff0e7a73caaa0c5466b4e9126446c7d2a475",
+      "bytes": 49900
     },
     "src/dxvk/dxvk_device_info.h": {
-      "sha256": "116798cbdf3b0133a78398fae845f01af681b550e0966117a053c8ac66bb5d6e",
-      "bytes": 32583
+      "sha256": "2d28e1dd96bb88f69789152e27724cb1a0a38c2891e085f67a59acf9c455d477",
+      "bytes": 33053
     },
     "src/dxvk/dxvk_device.cpp": {
-      "sha256": "7f9584335813bf6c385d155251b9b7cd5495df074045b48d2c032e787ed2614a",
-      "bytes": 35306
+      "sha256": "b7127d45860149c6b9338c653e9abb9a1f5966bb85fe171646b1df82b0677aa5",
+      "bytes": 35484
     },
     "src/dxvk/dxvk_device.h": {
-      "sha256": "736ac5262a0a3e40b18407d784061b14cc7be1cb5dd232c512f56dfe958c06ac",
-      "bytes": 22031
+      "sha256": "59dd710c2752236b9f4dbe08d9377c17db1d680b3f7a021abee6a0803327f9ae",
+      "bytes": 22318
     },
     "src/dxvk/dxvk_extension_provider.h": {
       "sha256": "5de9449e79617d0e37e1fbaea5d4cce8c102e75b21e33e9def1528db03b2a599",
       "bytes": 1502
     },
     "src/dxvk/dxvk_fence.cpp": {
-      "sha256": "52e14ce8eea8385ca6ead43287c8fa65b3a9e00bf93b4c77e8c71b8366c8fd4f",
-      "bytes": 7923
+      "sha256": "2fe06323b376b078ebad6aec3687556e563bf5be3041c2e05998914ad7a78aad",
+      "bytes": 8080
     },
     "src/dxvk/dxvk_fence.h": {
       "sha256": "f94411c63726a0581ffd34d924d5be67b2c37a55cd09d74621878e34b7b78df4",
@@ -2552,16 +2564,16 @@
       "bytes": 10353
     },
     "src/dxvk/dxvk_graphics_state.h": {
-      "sha256": "28fbf005613750bdbd7f85d9eaec023235a94cefffb0eb669fc8131b05d35989",
-      "bytes": 27205
+      "sha256": "b0940bb37541da69d4f437762588e054bd620bfa61d600b79a1b3d04e4bef2fc",
+      "bytes": 27821
     },
     "src/dxvk/dxvk_graphics.cpp": {
-      "sha256": "55a726674b597043987aa7a88df5e8a2bf6040b382b9e1109d08b47d61973ecf",
-      "bytes": 70530
+      "sha256": "c1143373c006944fb44ee5516fc94a790be436d7b6977ab94070baa7083add63",
+      "bytes": 71287
     },
     "src/dxvk/dxvk_graphics.h": {
-      "sha256": "463aa4abc247e0a47cce4373cdfe371fcc928dc0c3704425fff8d187bafa7573",
-      "bytes": 22118
+      "sha256": "0937da51f307a04c402fc5016a5d5a30fc3a1b6e6c9ea6ff717457dd82904cb0",
+      "bytes": 22799
     },
     "src/dxvk/dxvk_hang.cpp": {
       "sha256": "8057f72804fc568fe98614d3728c604230c1afca85e38570b3700b2d3b711102",
@@ -2576,8 +2588,8 @@
       "bytes": 841
     },
     "src/dxvk/dxvk_image.cpp": {
-      "sha256": "549f6e1bda75fc546b90ced888b0469501e4c470137230545c71b016bde7a949",
-      "bytes": 28012
+      "sha256": "d27213a8d03bd15e5822042a65d6f4a198acf39a2bf370117322b77d1a470729",
+      "bytes": 28162
     },
     "src/dxvk/dxvk_image.h": {
       "sha256": "3c1c0a8dfdcf45bdef8f97a826dd05761b4bda0714e2d51d4f3c836d94127f88",
@@ -2608,12 +2620,12 @@
       "bytes": 838
     },
     "src/dxvk/dxvk_memory.cpp": {
-      "sha256": "86ace5afea0376307d6ab47a673d746e19e771d7a047fc013fef6d1f5cbec55b",
-      "bytes": 104941
+      "sha256": "0b0094f01f02d33d12003fb82e2f11fd4132e00415a2c1865d4a3f1722ca58af",
+      "bytes": 108108
     },
     "src/dxvk/dxvk_memory.h": {
-      "sha256": "4542b79cf0858dcd623c82133068adc1cdd01e91afb1c6195b57eaa14d295220",
-      "bytes": 44562
+      "sha256": "f5c342cc61f1ef869e338fa54d547b027384689a6bee75c21526d1442c074225",
+      "bytes": 46007
     },
     "src/dxvk/dxvk_meta_blit.cpp": {
       "sha256": "73d7ef4e27f647707e8157c1e9c458e5ae47bf9efb684ad49a604362684b51c5",
@@ -2640,8 +2652,8 @@
       "bytes": 13183
     },
     "src/dxvk/dxvk_meta_mipgen.cpp": {
-      "sha256": "98856fc19ce3ce4e2479da9c6faa04454a0a295f37fba8f0baefe582232095f4",
-      "bytes": 7722
+      "sha256": "e608e6e67e0952c2c88022bee3071e02c231c2b4ea5feb7a750ce5cf91acb841",
+      "bytes": 8101
     },
     "src/dxvk/dxvk_meta_mipgen.h": {
       "sha256": "0d575f424bc55d479ae3c2c8625159907a53c6b912a6cd29f08e68bc66af2406",
@@ -2764,8 +2776,8 @@
       "bytes": 4369
     },
     "src/dxvk/dxvk_shader_ir.cpp": {
-      "sha256": "3a1162f66804f4ddb15e547040e09784d110db6a0e86b3677404223032bbd29c",
-      "bytes": 90191
+      "sha256": "e9fadd8f7276c929077fc4bc168c68a85f905e8b41d8d5ae0eb1809fefdc5a4c",
+      "bytes": 90405
     },
     "src/dxvk/dxvk_shader_ir.h": {
       "sha256": "c3f6c12ef7450bd80f86c2248311ac7d67151900022ee53240cd475753cb2a48",
@@ -2788,12 +2800,12 @@
       "bytes": 5857
     },
     "src/dxvk/dxvk_shader.cpp": {
-      "sha256": "c82b86f1fb056f1a1fd05134dc22faf965d21e70517d2b1b8d6e1c009f6bcda0",
-      "bytes": 28187
+      "sha256": "fd1b24e9ff0b8c73717e57c332983e28d4e3896c8c84987d421cbabed45857b4",
+      "bytes": 27992
     },
     "src/dxvk/dxvk_shader.h": {
-      "sha256": "4a1a324068442cbbe081b463ddd842c1c5b221f5729b628b19ff0d43a201dd4f",
-      "bytes": 20816
+      "sha256": "613215031e29e893efd48c73bdbd855ab39349b4c5e224e527cc0b937a08baa0",
+      "bytes": 21846
     },
     "src/dxvk/dxvk_signal.cpp": {
       "sha256": "407609685ca6373e0f11d626e44a1542ceb11490f91c53d8dc255a4cc1a0e568",
@@ -2860,8 +2872,8 @@
       "bytes": 471
     },
     "src/dxvk/hud/dxvk_hud_item.cpp": {
-      "sha256": "cab44b2c39dba5e9de72a5adcb936dffe5d8f37dffe86e03814365e224e5df94",
-      "bytes": 49129
+      "sha256": "9c0eb479031bf77866853d4e04b3941353b32688ae0d5438b47c77d2d1805879",
+      "bytes": 49137
     },
     "src/dxvk/hud/dxvk_hud_item.h": {
       "sha256": "bdf32fdd1e059ea11747d986597fb5ac132be3c7824635a2642790f97844a554",
@@ -2948,8 +2960,8 @@
       "bytes": 7619
     },
     "src/dxvk/shaders/dxvk_mipgen.comp": {
-      "sha256": "4553933e5d5661badeee31c8f81260435dacfb50b03c753fff830990f4745d29",
-      "bytes": 38994
+      "sha256": "3a7dec769c601776832f6a45493de6eecc3af32b6ff40b6a9a9868b141a76c8f",
+      "bytes": 39397
     },
     "src/dxvk/shaders/dxvk_present_common.glsl": {
       "sha256": "0012df3001c9cb342afa6209c2dc99e9971b71ea21640e2bd7330623c554e904",
@@ -3036,8 +3048,8 @@
       "bytes": 2599
     },
     "src/util/config/config.cpp": {
-      "sha256": "82171f02496af9f6ae8a8975caf37888b270aaa6389b9a057e489a921d123c1f",
-      "bytes": 68914
+      "sha256": "053b401ba4d1e2ba763be8ee5dbc5377ce145df7110713ba28522e81beeb9e2b",
+      "bytes": 68940
     },
     "src/util/config/config.h": {
       "sha256": "5e4136518edd911890a0c22f400cc637ad18098de8935644db1f10e128ea999b",
@@ -3168,8 +3180,8 @@
       "bytes": 8064
     },
     "src/util/util_bit.h": {
-      "sha256": "92521631e0096162846e511003a2b739764582153f7a3aaaf83539c928262589",
-      "bytes": 20238
+      "sha256": "f0430ecfde2da56eb459f27406e7ea3fec8f26ee96f50d475073cd3ea713a017",
+      "bytes": 22312
     },
     "src/util/util_enum.h": {
       "sha256": "606e099a75444d2af62379fd9d7472cba76a95f1d6eb1e2de104fea0b028026c",
@@ -3216,8 +3228,8 @@
       "bytes": 13617
     },
     "src/util/util_hotpatch.h": {
-      "sha256": "55e471246a0005a15b787b9b8f2ff7600e40a13d9ccaa4c01d55b7274246b378",
-      "bytes": 441
+      "sha256": "5e915321160aa83446547e96394df4e81f56d16dcdb0e26052e902f4cabd6109",
+      "bytes": 955
     },
     "src/util/util_lazy.h": {
       "sha256": "41ae7051e87f4834af39959b3abe3857e5a3fce80f147de3769817d013d08d04",
@@ -3360,8 +3372,8 @@
       "bytes": 4315
     },
     "src/wsi/meson.build": {
-      "sha256": "eae2e7fad1edb43494ee17ebc6ce8668df632d62d7405f98bf26b22af8373f88",
-      "bytes": 996
+      "sha256": "59a37c1735a9af11aa2a410e070041459e3edf4311a2bcef7f9db43dacd034e2",
+      "bytes": 1064
     },
     "src/wsi/sdl2/wsi_monitor_sdl2.cpp": {
       "sha256": "31970478c27ca4b54911eb3cb0ab76d7ba18b902a2d96b07f23ba8c459849094",
@@ -3403,6 +3415,14 @@
       "sha256": "ecacbc8a5a94f18f45be4243e3cf517c063ec7b2afa0e1da26576ab2ed246e68",
       "bytes": 4996
     },
+    "src/wsi/wayland/wsi_platform_wayland.cpp": {
+      "sha256": "9a3c8942d6be552b24774ef493c110b07c9e7cc3235054b2ef8412eafe9f996e",
+      "bytes": 6703
+    },
+    "src/wsi/wayland/wsi_platform_wayland.h": {
+      "sha256": "55255b9402f9a53bc0e6bb33cea28e9593ec0a239f6dcce9a0ce1d1a327804dd",
+      "bytes": 2847
+    },
     "src/wsi/win32/wsi_monitor_win32.cpp": {
       "sha256": "43398327032103e028374ff6690304d702f2837a03ef224cfb2d8117fe6d1d9a",
       "bytes": 12660
@@ -3416,12 +3436,12 @@
       "bytes": 2921
     },
     "src/wsi/win32/wsi_window_win32.cpp": {
-      "sha256": "7f8048ccb48bf7dc7054b72a3a79040c41e12bd3a508d4b61bf8205c4f77a2f0",
-      "bytes": 11501
+      "sha256": "d6f5d89da9706eaf0d9d5ae7e31609550651a9d7d3e038f4fbd4130c58933867",
+      "bytes": 12221
     },
     "src/wsi/wsi_edid.cpp": {
-      "sha256": "77bed12adc744f4b1788fad89f124178ffd2b3b7117a5c713bf9ba0c3bb6d7e7",
-      "bytes": 2367
+      "sha256": "51149bdacaadd35469cec97dee78079d3dfc14abb225a01a08579b3c2846c805",
+      "bytes": 1730
     },
     "src/wsi/wsi_edid.h": {
       "sha256": "6e404425c9ee42da4997283576c1e7206f6f4cbf178717510e34d87e2ee33d9a",
@@ -3432,16 +3452,24 @@
       "bytes": 3812
     },
     "src/wsi/wsi_platform.cpp": {
-      "sha256": "488f5554581ab646ab53c9b114ab571012557d5672c7a1197937fbe02abe2bdf",
-      "bytes": 5183
+      "sha256": "cca668e4e21bbe9f0a10df0531434ecce514c4ea65bebe4b031d29528553d355",
+      "bytes": 5283
     },
     "src/wsi/wsi_platform.h": {
-      "sha256": "8c1c622c49fc046e3f7d2418e3de369ca4c50185049d1d821e9abf4efb745964",
-      "bytes": 3414
+      "sha256": "de24a3f301a5cb52d6b2c5a96ce3136569c757af4213196cde7ade8b684f60f0",
+      "bytes": 3548
     },
     "src/wsi/wsi_window.h": {
-      "sha256": "76979280922fab928a0359a30d47c2291b44359c80d4b7e7da2c64cb8bb32595",
-      "bytes": 4987
+      "sha256": "f54048031e786cbc1ae4a39897c3878eab73fce32a2c28b3ff31dcc15eb84ab0",
+      "bytes": 5105
+    },
+    "src/wsi/xcb/wsi_platform_xcb.cpp": {
+      "sha256": "acc91855c8b34079ebb607aaaef739e328e79f70e49832555300b67ddd0e4498",
+      "bytes": 6609
+    },
+    "src/wsi/xcb/wsi_platform_xcb.h": {
+      "sha256": "e50d7fdfcc8c03931af3d27859b60396000de99aed52072d08b0991483a90e7f",
+      "bytes": 2843
     },
     "subprojects/dxbc-spirv/.github/workflows/test-build-linux.yml": {
       "sha256": "2b56446e72e03b86875c453d8cbb5ea8d06b5f77754efeb1d2aae95d798540c7",
@@ -3540,7 +3568,7 @@
       "bytes": 43667
     },
     "subprojects/dxbc-spirv/dxbc/dxbc_types.h": {
-      "sha256": "cc3ed5333197bcb0c98065d7fb1818b5a16e4327896ce31026803e4c6a2177bd",
+      "sha256": "7077cef22d66e18e920ed48d46c5bfac7caf8ab7b40b04af12ec4892b4d35830",
       "bytes": 22191
     },
     "subprojects/dxbc-spirv/ir/ir_builder.cpp": {
@@ -3556,7 +3584,7 @@
       "bytes": 2467
     },
     "subprojects/dxbc-spirv/ir/ir_disasm.cpp": {
-      "sha256": "d975cbbf3dd0c1694a2c04607efc4f140b32338d4e2931599d13d801fc23f877",
+      "sha256": "07d6f4e48081c9adfc9819068d4e800f1490a52cfb5109f31fbd490a4c73348f",
       "bytes": 14236
     },
     "subprojects/dxbc-spirv/ir/ir_disasm.h": {
@@ -3616,20 +3644,20 @@
       "bytes": 49329
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.cpp": {
-      "sha256": "fe8fc419a38f743a70c8f53e4e58285d139960868eafd3359d9f38c459e05c17",
-      "bytes": 180644
+      "sha256": "14719c0be9852c86ff33c1765205ef181ba370496a8f3374b3df8ce6cac94527",
+      "bytes": 183250
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_arithmetic.h": {
       "sha256": "dcbfe45de3e029925757e0ab3319cf3f04bc1a5e16cd58ec0946d81e03ecdac3",
       "bytes": 8992
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_buffer_indexing.cpp": {
-      "sha256": "2e3b1cd94cfe4a2ecdd9ec819c3dee0cb51ca4ea024309a9a765165c461b21b9",
-      "bytes": 9103
+      "sha256": "e6dd9433567b7c88037e0ecb7b85b6064ba27df507aed8831e39b42f46d8eab4",
+      "bytes": 11547
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_buffer_indexing.h": {
-      "sha256": "7e4a38ee746b7106425610134d738f5b2b5614a8f3504eb751fa81fab6a16e99",
-      "bytes": 1425
+      "sha256": "ba526c269aac69a83be5f47f8c9f3a28a2dac41214e2b066822a3294017073a3",
+      "bytes": 1903
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_buffer_kind.cpp": {
       "sha256": "bf17f7e530ed5b525e567a203cd81d8da79bb2a0b6d0efc2e0c07c775f6d988b",
@@ -3656,12 +3684,12 @@
       "bytes": 2777
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_conditions.cpp": {
-      "sha256": "3330e17e8a3c71c1e22fc5b021a3f8fe1c360e79f8608b612589e4f2aa2828dd",
-      "bytes": 19074
+      "sha256": "8809304790968a4065e4babf20d508bc73706d72383ecf79466ffc83420d3c5b",
+      "bytes": 20216
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_conditions.h": {
-      "sha256": "0cc9b55eaae7ccbf07e68f0af1b310609272583ebd6b293c60f9a6341cbc718c",
-      "bytes": 2208
+      "sha256": "8f25f9b2d2ce2ab7dc3710be08ccc97fe5bee7e95a79a955fc0cdd47fe41fe37",
+      "bytes": 2431
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_cse.cpp": {
       "sha256": "f1ce7078ed48a49474b1691ab295dda57d6b5f61e29095faf5a986a6f4d1aae3",
@@ -4564,112 +4592,172 @@
       "bytes": 2191
     },
     "subprojects/libdisplay-info/.editorconfig": {
-      "sha256": "d9b84dc913e1aa18671930dce95132a736b8fbdf573332985f407a2a46a11d65",
-      "bytes": 257
+      "sha256": "bca72b92b5546d1ac1ac85b9e7f47618776823e3f25909e859147d9cd0847a92",
+      "bytes": 258
     },
     "subprojects/libdisplay-info/.gitlab-ci.yml": {
-      "sha256": "63a81e7c20be1f4e0f025af30dfb8e1f61adc749c22c1a0b3ab2e4939bd21286",
-      "bytes": 3019
+      "sha256": "5920d3979b9184c62a14b5a08f994ffef719d145886fa51c3ec4fdb10db4f269",
+      "bytes": 5743
+    },
+    "subprojects/libdisplay-info/cta-vic-table.c": {
+      "sha256": "60ef8a95ffccf1ce48769967fe83cb59fe438f8ccbcfd58d4bd55eb721ac879d",
+      "bytes": 66333
+    },
+    "subprojects/libdisplay-info/cta-vic.c": {
+      "sha256": "4264a210c36324789e552ea91c1fc4451e1a24ec589e8bd1ef143b1e96c91d18",
+      "bytes": 1376
     },
     "subprojects/libdisplay-info/cta.c": {
-      "sha256": "34f1bd2198d4a7adc877876c57eda5360480788d2c5e0a966e5652e902e42e8b",
-      "bytes": 14397
+      "sha256": "d44b3eb30edb45cacbe1bbac64869633950371ed72a9c6938af9a3e2560ec1bf",
+      "bytes": 85568
+    },
+    "subprojects/libdisplay-info/cvt.c": {
+      "sha256": "31dd70045d818ea3e72858374c0bf7ef47ada9a5db6aa95cd75fed1d5695fc4e",
+      "bytes": 5621
     },
     "subprojects/libdisplay-info/di-edid-decode/cta.c": {
-      "sha256": "557369825c2540fea9260da38bbb3c4985ebe8e158cd746ed1442ec0b3bfde93",
-      "bytes": 9115
+      "sha256": "a1875b6ffcf127f1b6271d3a08079edf1bb9d910d80baa7ba166c667609e132e",
+      "bytes": 48153
     },
     "subprojects/libdisplay-info/di-edid-decode/displayid.c": {
-      "sha256": "f7f95773f88efdb875493b21df146a530a67ef1950bbdd58d1ab0c4dba7536de",
-      "bytes": 9276
+      "sha256": "84a251f44ee965fe7bf7f8d7b8d1bca55c8ef738ff98fbbf668134388c4d592c",
+      "bytes": 15484
+    },
+    "subprojects/libdisplay-info/di-edid-decode/displayid2.c": {
+      "sha256": "0e10aaf419829e37b39d0a174418f5b493e2facb1763e241129a43a93d00df60",
+      "bytes": 4036
     },
     "subprojects/libdisplay-info/di-edid-decode/edid.c": {
-      "sha256": "468566fc036afb83a559ff283aa016a8574b1e596e97ed0990f59bdfb1b7910f",
-      "bytes": 29013
+      "sha256": "c815b5c610822c30ff6ddf156bd2bc1b92a758e22a77276e98c4f8b8b0657b52",
+      "bytes": 31506
     },
     "subprojects/libdisplay-info/di-edid-decode/main.c": {
-      "sha256": "2bc879833077dc8bd047ae1ddd38f16413563a306cdc60420c091ae15d577737",
-      "bytes": 4164
+      "sha256": "ce858966475cba8c5184f7ac3362c62fe77a69b8e8a567fdc53bba2e24844dbd",
+      "bytes": 4998
+    },
+    "subprojects/libdisplay-info/di-edid-decode/meson.build": {
+      "sha256": "cf8ffca389b8b7225db1b87a8535a24b7fe77d63ccef397dead72ea52b2da208",
+      "bytes": 200
+    },
+    "subprojects/libdisplay-info/di-edid-decode/timing.c": {
+      "sha256": "f740de1331dbda8341a7d5650dae522e7cf39d147360b287655444f9073d6b0d",
+      "bytes": 4674
+    },
+    "subprojects/libdisplay-info/di-edid-decode/util.c": {
+      "sha256": "f4514cce7b7b76ea02b2921d0b013635ee2328ae4be887fbe55833c185cd2a60",
+      "bytes": 468
     },
     "subprojects/libdisplay-info/displayid.c": {
-      "sha256": "38bcc092b7021fa7c9d2faabd3dacb1d847504f92331c7a686bf76891102885e",
-      "bytes": 12822
+      "sha256": "24abe44f963491ecf5d613952aba324929f9facc42ce9071d3564c01fe87a3dd",
+      "bytes": 27688
+    },
+    "subprojects/libdisplay-info/displayid2.c": {
+      "sha256": "aadacf37a39470374062717b12b9584f3dabe6fa1c23569d739ab01831e80eee",
+      "bytes": 8177
     },
     "subprojects/libdisplay-info/dmt-table.c": {
-      "sha256": "50b2ea92a88c92c29ae0d2536eb2ea1098257f20c5be1bfb08d99ae306a712f9",
-      "bytes": 30557
+      "sha256": "3b1948bfa76cad99a8f9810ecda8b581d3d4ed0e9da5ce77a087cd322289cf26",
+      "bytes": 34248
+    },
+    "subprojects/libdisplay-info/dmt.c": {
+      "sha256": "9bff29daeb0fb5752a49db7a2eb16c306045fbfb12ed5e6f94e5edc8bf331fe9",
+      "bytes": 1951
     },
     "subprojects/libdisplay-info/edid.c": {
-      "sha256": "32fd62a93f372bd7d4ce96a881ac8824565e8452ebfee331701fa251d813ec06",
-      "bytes": 40906
+      "sha256": "2b44b1bb27d77cf85ce7e7434bad389236722a6a802baf65584c64326fc09e47",
+      "bytes": 46317
+    },
+    "subprojects/libdisplay-info/gcovr.cfg": {
+      "sha256": "5b0ac3e7181baf01a1df624bec0ffcafbbcc8215e25eb393ed3dbe0b69d44f33",
+      "bytes": 40
     },
     "subprojects/libdisplay-info/gtf.c": {
-      "sha256": "f2df932a841293136461f2eba8fc8bf09b47f1e2c37cfa85698407d6ca85c865",
-      "bytes": 4617
+      "sha256": "682c53c91529c001470b5815d4da8a5a2df908c394986471d8d99964192e5076",
+      "bytes": 4609
+    },
+    "subprojects/libdisplay-info/hdmi-vic.c": {
+      "sha256": "55ecd1651464aa4a7e7be9b0f1fd6ccca62432c327b52368a36a0dc7df938f89",
+      "bytes": 2239
     },
     "subprojects/libdisplay-info/include/bits.h": {
       "sha256": "fc6c05e455338ffaeb1d29ac803a7471465b23d369dac0599dbc51f77d396da2",
       "bytes": 679
     },
     "subprojects/libdisplay-info/include/cta.h": {
-      "sha256": "869356686ec19191fe068cbcd193facd38b379df92ab7fd2ca936ef1a7dd8eb3",
-      "bytes": 2405
+      "sha256": "e9bb04c79ab5594a6fd48b06dd0ab6d8f9ee7779d113dc9fa6ad324b5c152310",
+      "bytes": 9299
     },
     "subprojects/libdisplay-info/include/di-edid-decode.h": {
-      "sha256": "332b7e44e049be43443b13c96174dea406889a9fc5b51d66af5251fd654ae342",
-      "bytes": 587
+      "sha256": "55ac92329722873da5bc3f55ae9185a5a05def72aaa5bc37b7357994e2e8b2a6",
+      "bytes": 1445
     },
     "subprojects/libdisplay-info/include/displayid.h": {
-      "sha256": "3af9d0e2bbc2c0010f66349f0a435726a07aa164b92b26ebca3ded896a1694db",
-      "bytes": 1550
+      "sha256": "0709fed96802bfb1b910b23c02053b91a6cbd752165d61484cdb5295487c7cc2",
+      "bytes": 2962
     },
-    "subprojects/libdisplay-info/include/dmt.h": {
-      "sha256": "f470e580f302110a6dcb1f065c5a85839746f41c0d37f5ae64b9222a61036ee6",
-      "bytes": 249
+    "subprojects/libdisplay-info/include/displayid2.h": {
+      "sha256": "d5b0df9606f40710f79d6ca94d2925f061667f795a7ed7778797dd2c76eca10e",
+      "bytes": 1631
     },
     "subprojects/libdisplay-info/include/edid.h": {
-      "sha256": "f24e1ef9f4c8ee8b6f5cb80e9f5f2351a2a0aa084e043f365d0e43d024c1a9c0",
-      "bytes": 4603
+      "sha256": "0a336d9d8379937210f736b5f8bf441ec0d7d6c0295150e46994637af06c8858",
+      "bytes": 4933
     },
     "subprojects/libdisplay-info/include/info.h": {
-      "sha256": "9a928c50796f001c01aaf9d607a666a8c4c3b7ba3a6284e61eccafbec54e874f",
-      "bytes": 189
+      "sha256": "4accd7cc5a9d5b501ea63935e44df4e90a621db4e26ccae3f035b325f7425612",
+      "bytes": 679
+    },
+    "subprojects/libdisplay-info/include/libdisplay-info/cta-vic.h": {
+      "sha256": "5976c8d08e9186095cf839e2aeb07be40f0e239d063b8d04e69bbb344c70e075",
+      "bytes": 2040
     },
     "subprojects/libdisplay-info/include/libdisplay-info/cta.h": {
-      "sha256": "b8ab0749e373a37dba26393d3187a8c28af75b5152b404bfd15c846b4de80fdd",
-      "bytes": 9326
+      "sha256": "4b19776e9ca602a74cb2fd4bf3d4dc229d7098befd7fbbe26a6cdcc9732bc9ca",
+      "bytes": 52249
+    },
+    "subprojects/libdisplay-info/include/libdisplay-info/cvt.h": {
+      "sha256": "dd0d43bd02ca3aefbf8f5946235beca0746bbfe9b2ad9f05ce9dc69ce319bf13",
+      "bytes": 2224
     },
     "subprojects/libdisplay-info/include/libdisplay-info/displayid.h": {
-      "sha256": "f6a733d339606f49c2f64ed5194c238f02e796587e679b84f96974a8a66faf8f",
-      "bytes": 7657
+      "sha256": "a640b283c154b868c2e13344fcf8bb7b1d6e7f3d5af1a98a3145fb4a3ed45e8d",
+      "bytes": 13006
+    },
+    "subprojects/libdisplay-info/include/libdisplay-info/displayid2.h": {
+      "sha256": "144673554860416fb5e8ae92137e4f9b5203118935a918392894a5b980a31309",
+      "bytes": 3875
     },
     "subprojects/libdisplay-info/include/libdisplay-info/dmt.h": {
-      "sha256": "dcfa67ffd0462b4401256dfafdd2ac094504615edeed1bba918009a77e961198",
-      "bytes": 969
+      "sha256": "2c411aea64f28f883755255bf415e86acccc355913715aae7ffe5812ccb32ae1",
+      "bytes": 1926
     },
     "subprojects/libdisplay-info/include/libdisplay-info/edid.h": {
-      "sha256": "263ed413fcf4ccf5f26a29e1de5ec1feca72bc723b08d0a1212fc8787c38b09f",
-      "bytes": 22633
+      "sha256": "3cc7c93247fbb5affdbf8fd03c7b551bc95ada4e1e5bb6c67b60ff065e92dc56",
+      "bytes": 24394
     },
     "subprojects/libdisplay-info/include/libdisplay-info/gtf.h": {
       "sha256": "0e7fd036e5c48ce2dbc5be68948738faea1cf22731bd6bc184d16a5b0be1efa4",
       "bytes": 1699
     },
+    "subprojects/libdisplay-info/include/libdisplay-info/hdmi-vic.h": {
+      "sha256": "1dc5978279bf9140bae4c5bfb373a0d0c993ff59353ccd37ecdadadd47f7240a",
+      "bytes": 1217
+    },
     "subprojects/libdisplay-info/include/libdisplay-info/info.h": {
-      "sha256": "ec7e3bdb5c3b507f986977d5a3acf432ae32d958898eec743960f5e2982753a1",
-      "bytes": 2854
+      "sha256": "adf593a8eeb650baf3810fb03e94fa29433e6703a9cc08750fc84abc5b1b80f0",
+      "bytes": 8818
     },
     "subprojects/libdisplay-info/include/log.h": {
-      "sha256": "226b332bc676c4bf9ed98ca4389028c37bbd5de50aa04cc4e2e6765a28dbcf1a",
-      "bytes": 301
+      "sha256": "3d3306b12d15073f72bd39141d3b2286536bdc683b7d460406503f3389971595",
+      "bytes": 380
     },
     "subprojects/libdisplay-info/include/memory-stream.h": {
-      "sha256": "d3e44cdc1414e507e53000608be5a41d9ebde879aad67f709ec476b8b008d5a5",
-      "bytes": 447
+      "sha256": "b1cef5a1a8e58e7bcb47daebc5dff5bf4084791abd6ae564758335b57e0f359c",
+      "bytes": 542
     },
     "subprojects/libdisplay-info/info.c": {
-      "sha256": "003fdb985ec2e831e60d65a8c4eff562c8906443be2ec648c13eaa8a41efc5de",
-      "bytes": 3778
+      "sha256": "f3a7cba57a6927568e5d620c0eca9444e46c435b33f90964eee81102c72a197a",
+      "bytes": 14409
     },
     "subprojects/libdisplay-info/libdisplay-info.map": {
       "sha256": "b272f50d70a800388ef7fec6057e3c0570a418cee4a4dd58486b3dfc52f702d4",
@@ -4680,24 +4768,32 @@
       "bytes": 1089
     },
     "subprojects/libdisplay-info/log.c": {
-      "sha256": "f697fa790c165d03f4bac263e05bed2c4759159f2337019427d10562f4c4a388",
-      "bytes": 372
+      "sha256": "b980276fc222db6ac01e2b6f575aa75eb689351bbabea61f1bd962041072fd60",
+      "bytes": 840
     },
     "subprojects/libdisplay-info/memory-stream.c": {
-      "sha256": "d6ec8e5c930784310a176bd8b51bf059ec5bfe1b321da4e40d3a25361ff5aaaa",
-      "bytes": 1451
+      "sha256": "8d13cd1a413234fdc9ca9fc917cbc8ddb2fecbceedd3095bb5aa79b87d97212f",
+      "bytes": 1565
+    },
+    "subprojects/libdisplay-info/meson_options.txt": {
+      "sha256": "b40e449b1df3f18db176c06516730bfa3acdc2d20cb77298a1d3fd9ed7d85d2b",
+      "bytes": 216
     },
     "subprojects/libdisplay-info/meson.build": {
-      "sha256": "e0734c1f130c1ad20888367b484c5f8d0fe4619c85e110000c32e84aea59ce72",
-      "bytes": 1834
-    },
-    "subprojects/libdisplay-info/pnp.ids": {
-      "sha256": "a0dbf28dd17acf07eeec143e4233b128cd698d9dc3469cfd87178f8a25c7fd92",
-      "bytes": 62334
+      "sha256": "8892a6cb9e8c724121554136eea1a2efb42eabcf9d3d5eff923282b0afd8f285",
+      "bytes": 3507
     },
     "subprojects/libdisplay-info/README.md": {
-      "sha256": "f6ea96f50238359c9c84068bc76ed735ce463f70eb75982573671edd9af8863a",
-      "bytes": 3004
+      "sha256": "0e1a36e56ccf51b61738eeeedffd71e3ca56a785a4724204081042c929b5342a",
+      "bytes": 6041
+    },
+    "subprojects/libdisplay-info/release.sh": {
+      "sha256": "6ca9cf3e27ba9b94e7a8186747acbfdc1d98aa84ec68dd82026f97f480ac5c62",
+      "bytes": 1983
+    },
+    "subprojects/libdisplay-info/releasing.md": {
+      "sha256": "a093080d851b657a1a07152495c3f5ac90b76c5a88c8861d85358fb5c722e7ff",
+      "bytes": 1483
     },
     "subprojects/libdisplay-info/test/data/acer-p1276.diff": {
       "sha256": "d947b3978c255bbee9c4dd0060e0982e5d83bfd2f8524081299e3af8b8699ee6",
@@ -4708,80 +4804,320 @@
       "bytes": 256
     },
     "subprojects/libdisplay-info/test/data/acer-p1276.print": {
-      "sha256": "b7b0dab61bf851c6f1666720787bbbecf7640bec385291da67f4bd6955dacf0e",
-      "bytes": 58
+      "sha256": "f0eb194788c804abcefd287c3988a92a9ce7b58491e4dfa4a48b8bfd3cf06390",
+      "bytes": 340
+    },
+    "subprojects/libdisplay-info/test/data/acer-p1276.ref": {
+      "sha256": "bcced32ac138ad0a3863af7c6fa162a7ef601500ec7ea8ab6c8269b9251f1454",
+      "bytes": 3893
+    },
+    "subprojects/libdisplay-info/test/data/amazon-fire-tv-48.diff": {
+      "sha256": "79f8ad5551e48c30d9b4b5d85fae109a582e572d82bd76e3fc0c34ffe3d3ca04",
+      "bytes": 6580
+    },
+    "subprojects/libdisplay-info/test/data/amazon-fire-tv-48.edid": {
+      "sha256": "117344ce4d767f0f3863d92a8e002ba101a1a7c651284cbb7c601fc7d3f4caef",
+      "bytes": 512
+    },
+    "subprojects/libdisplay-info/test/data/amazon-fire-tv-48.print": {
+      "sha256": "c1870d9b650627cc7df90c5f018a507af3c9e849ad66ee231838d594852624a9",
+      "bytes": 368
+    },
+    "subprojects/libdisplay-info/test/data/amazon-fire-tv-48.ref": {
+      "sha256": "747c4296c03b98da0ba529a62db48da8a20647ae07cf7e73fbe3b58c584fc683",
+      "bytes": 9821
+    },
+    "subprojects/libdisplay-info/test/data/apple-studio-xdr.displayid": {
+      "sha256": "07db3db3cd3d7b38ce14dffa94cf5cb03870330a90f9ad94319c95d78746efbe",
+      "bytes": 512
+    },
+    "subprojects/libdisplay-info/test/data/apple-studio-xdr.print": {
+      "sha256": "b181662e21e2811496e45e613efcd31122219bbfb03ef48fd201b057549414b2",
+      "bytes": 342
     },
     "subprojects/libdisplay-info/test/data/apple-xdr-dp.diff": {
-      "sha256": "c4b345d57aed153e548e62e23b4b23ec22c82e2a7e60beb78fafbf689fd63372",
-      "bytes": 5755
+      "sha256": "d3a0e0fe49c4332d5918d2668433e39273ce533991a587c014f144c7f3bbca56",
+      "bytes": 5512
     },
     "subprojects/libdisplay-info/test/data/apple-xdr-dp.edid": {
       "sha256": "272dab96a48cc8d3b02cff93e946e92cc5131eadb99ecd918043ece09b0ed093",
       "bytes": 896
     },
     "subprojects/libdisplay-info/test/data/apple-xdr-dp.print": {
-      "sha256": "81c667d539032d8922299c2127385670b0b447c4c289339abd2659f2430fc4f0",
-      "bytes": 65
+      "sha256": "27700dee866f0a59bbbf3a737ebe9802552e90470610fa7163d9c02ddd5a38ab",
+      "bytes": 366
+    },
+    "subprojects/libdisplay-info/test/data/apple-xdr-dp.ref": {
+      "sha256": "af4743f95a8bc3e0b9f0eff848a98dbd7ebc4a8f445c4ff2d734de05ede0411a",
+      "bytes": 10768
+    },
+    "subprojects/libdisplay-info/test/data/asus-ux3405.diff": {
+      "sha256": "2251d944b3e84050e9f4d9c34133b92aaa7da9032d9fe2382a16e2b8df1636ef",
+      "bytes": 3525
+    },
+    "subprojects/libdisplay-info/test/data/asus-ux3405.edid": {
+      "sha256": "c277c86b04e5b09b5e347adc485a3f7f9271bad6121f6a28ae00a4eb842150ac",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/asus-ux3405.print": {
+      "sha256": "edf0cf9d8e7cd17fad1d14667610687013c302530fa76a687163e694863acd4d",
+      "bytes": 356
+    },
+    "subprojects/libdisplay-info/test/data/asus-ux3405.ref": {
+      "sha256": "fb31b53e780425f4e5be9453f01092b458fea5d721f465ca54397c395503258c",
+      "bytes": 4389
+    },
+    "subprojects/libdisplay-info/test/data/ayaneo-wxga.diff": {
+      "sha256": "a2dc6ff039cca5898b5dcbb1c4992326db38c6bc16e4d206d44407bba9b392f7",
+      "bytes": 3149
+    },
+    "subprojects/libdisplay-info/test/data/ayaneo-wxga.edid": {
+      "sha256": "847db288c70f197534a581b5807540df09273150e7577d650d42db935385a44b",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/ayaneo-wxga.print": {
+      "sha256": "9ebd112d2fc97060efdf18f848b1893d1499305eac0262993800410e55bff74f",
+      "bytes": 334
+    },
+    "subprojects/libdisplay-info/test/data/ayaneo-wxga.ref": {
+      "sha256": "5985413fb27cd1cdef9e003297ac51122f29c0ef9eb4a84109588d8c271dde7a",
+      "bytes": 4739
+    },
+    "subprojects/libdisplay-info/test/data/cta-timings.diff": {
+      "sha256": "609a9c53f6395ddaaf692c39262bf69df61165f43e256850dc6585c3aeedae42",
+      "bytes": 2409
+    },
+    "subprojects/libdisplay-info/test/data/cta-timings.edid": {
+      "sha256": "b6539dfb8567818d5a199277d68bf3b6f75a8058013bd7b8ff75670cb3aa347e",
+      "bytes": 512
+    },
+    "subprojects/libdisplay-info/test/data/cta-timings.print": {
+      "sha256": "1639cc7616f8bc34707b676328e2187841c4a23caf7fad82080b2dc7623f3196",
+      "bytes": 343
+    },
+    "subprojects/libdisplay-info/test/data/cta-timings.ref": {
+      "sha256": "8dcd4ed4c0d03749e9812cbff0c0f8b04e0eb8c7c372ab32dfe72c8025e72182",
+      "bytes": 7514
+    },
+    "subprojects/libdisplay-info/test/data/cta-vfpdb.diff": {
+      "sha256": "8ca766ba24ec52bc460eba7029fe14dce65f2c0ee0474c2400e4e41058414640",
+      "bytes": 999
+    },
+    "subprojects/libdisplay-info/test/data/cta-vfpdb.edid": {
+      "sha256": "88eadcb6e2fe7d7e20cef09a3b7e5ee1260a8aa2ef6dcd887e395c8f796922de",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/cta-vfpdb.print": {
+      "sha256": "bd83b2e1dfc4e2be172fc159d4bfac566701d9e1f14f31b9aa25b57a043e3120",
+      "bytes": 342
+    },
+    "subprojects/libdisplay-info/test/data/cta-vfpdb.ref": {
+      "sha256": "91c3d6378217953648d6ce5cc4f3e27ba1d8704df093d32b5343979a2a40a60b",
+      "bytes": 4070
     },
     "subprojects/libdisplay-info/test/data/custom-uncommon-cta-vesa.diff": {
-      "sha256": "bca5414d13ff15a563900d3bbe80fe64db4dbdd4081c2b37ee4f58299f1a8c05",
-      "bytes": 2743
+      "sha256": "0fb8e630820503c13402880501933071e37cf49f727859e73edf97c178dfaa85",
+      "bytes": 895
     },
     "subprojects/libdisplay-info/test/data/custom-uncommon-cta-vesa.edid": {
       "sha256": "fba45d4a42c93a08922e281fb9cd4961fcfebba2d69f3525e1b6b72abd81859a",
       "bytes": 256
     },
     "subprojects/libdisplay-info/test/data/custom-uncommon-cta-vesa.print": {
-      "sha256": "f88bd8a6275b44f613efceeccf901cd35cffe3e38944e2661a576138bc7db062",
-      "bytes": 61
+      "sha256": "1639cc7616f8bc34707b676328e2187841c4a23caf7fad82080b2dc7623f3196",
+      "bytes": 343
+    },
+    "subprojects/libdisplay-info/test/data/custom-uncommon-cta-vesa.ref": {
+      "sha256": "33f5bb0fce9eadf85ff8a5b9b3520bb8c2773a6ff16390c2917cffd5d8b43c63",
+      "bytes": 5382
+    },
+    "subprojects/libdisplay-info/test/data/cvt.edid": {
+      "sha256": "0404509f054fe108608c423ab6a917f8735e7937d344e2600b5739b8e130f623",
+      "bytes": 128
+    },
+    "subprojects/libdisplay-info/test/data/cvt.print": {
+      "sha256": "bd20a9da9400664f401959d563b7dcc2406ab264e7e2d52fb538266507a428af",
+      "bytes": 342
+    },
+    "subprojects/libdisplay-info/test/data/cvt.ref": {
+      "sha256": "e77ff8e409e9ed48eb7c4b4a4c2943ea5f5cdc97d54b149c9dcde32373959cee",
+      "bytes": 2918
     },
     "subprojects/libdisplay-info/test/data/dell-2408wfp-dp.edid": {
       "sha256": "f2e56b1da384377adb9b0639696e8dc60add5829e767cb1ae6879df6e3e8cebd",
       "bytes": 128
     },
     "subprojects/libdisplay-info/test/data/dell-2408wfp-dp.print": {
-      "sha256": "21c2587a6ba5c4bb071d81d0d08a2250cfd0dc889f9220f31089e0cdcda250c9",
-      "bytes": 57
+      "sha256": "1ab15f3e50d37beddc8f1ce49ed7c9f5ec285327ac7e37c18f9cc47f5e2089d0",
+      "bytes": 339
+    },
+    "subprojects/libdisplay-info/test/data/dell-2408wfp-dp.ref": {
+      "sha256": "b7e6a13e338ea8f036d897c101df0ebdf185c03945a6fe5cc4c753e868fa98cf",
+      "bytes": 2077
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-37lg5000.diff": {
+      "sha256": "cdb05c1527f3136da43b23f382cf562ea9a53a69c696727728f4d10753946bb4",
+      "bytes": 3238
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-37lg5000.edid": {
+      "sha256": "ea1b3168a59a212777218068961ae52e06eb7929e7142574afbe00099f0ad352",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-37lg5000.print": {
+      "sha256": "20e00c9a0033fe3d04668bc1f0733306a6f8a4c990d640c0a8e502d20ebee986",
+      "bytes": 338
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-37lg5000.ref": {
+      "sha256": "7ca6a26a7798f94d1410666d2583b2a4b75d97faf8bfcd93afadfe9706243b6d",
+      "bytes": 6848
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-e2441.diff": {
+      "sha256": "d256bfc2322303edd7d6fe6b20726e74da8906081b5d3cb16e50b67ad30ec445",
+      "bytes": 2032
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-e2441.edid": {
+      "sha256": "005f65510ff67daa47b4469758db67d471bb466ad01aac3f98587b70c49cf1df",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-e2441.print": {
+      "sha256": "d19a536372420050a2373e00b815263fba001f61a9ad12d5dfba963d1880958e",
+      "bytes": 335
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-e2441.ref": {
+      "sha256": "023cc7ca733736f6b91ee2974fbf29130fb582b32b64926f60c3cc33390e01c8",
+      "bytes": 5346
     },
     "subprojects/libdisplay-info/test/data/goldstar-ite6604-hdmi.diff": {
-      "sha256": "7db64edd36ad83715bae306838de63bf0cda7d6abc352d30a64b590d5e2055a3",
-      "bytes": 5457
+      "sha256": "56c52d584170931206f4ed484c18a3083255adc1199cf4216b9a1d2929e0adbb",
+      "bytes": 2685
     },
     "subprojects/libdisplay-info/test/data/goldstar-ite6604-hdmi.edid": {
       "sha256": "1d7bcd6af3a9ed1aef2d92f382245ecf907c65540741e9b9b4edc81fa952ea41",
       "bytes": 256
     },
     "subprojects/libdisplay-info/test/data/goldstar-ite6604-hdmi.print": {
-      "sha256": "b39259be8b525f313dea5d4f180f91414e2dda00adcb344bb5de0508205e8d49",
-      "bytes": 55
+      "sha256": "c89d39e41d848467a85c38e511462b0acffe9d0f4c2efb07be7c6d45035cd9dc",
+      "bytes": 337
+    },
+    "subprojects/libdisplay-info/test/data/goldstar-ite6604-hdmi.ref": {
+      "sha256": "613406652e583f92ce0c78dcddfac720ddf43769aa62d705f245e5b4fcc73807",
+      "bytes": 6623
+    },
+    "subprojects/libdisplay-info/test/data/hisense-55u8k.diff": {
+      "sha256": "83f2865a83c2a509b4d53f36e0ffaf29a52ff2965bd6d972985d146516d9d30e",
+      "bytes": 2962
+    },
+    "subprojects/libdisplay-info/test/data/hisense-55u8k.edid": {
+      "sha256": "868a5ea969931438bead5ae8f8b3f555946f282e6b24e690b875dd36a66d650d",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/hisense-55u8k.print": {
+      "sha256": "b93166b03f4c92dc122aab93ef026179e81e86bf4e09d991a5263b0695d0184a",
+      "bytes": 386
+    },
+    "subprojects/libdisplay-info/test/data/hisense-55u8k.ref": {
+      "sha256": "de6031962a2f889ae32fff1764cd06ec27aba903cff8189dcda6dbad914f24a5",
+      "bytes": 8587
+    },
+    "subprojects/libdisplay-info/test/data/hitachi-55r6+.diff": {
+      "sha256": "67aa2031a378361a3f06a8a65fc7bba0a1a848ddd21d51336e800ff138e828ca",
+      "bytes": 1850
+    },
+    "subprojects/libdisplay-info/test/data/hitachi-55r6+.edid": {
+      "sha256": "1f4d71081c26cdd88561ba721de7a993eebffd8d86634a46d25d82772cb5c8fc",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/hitachi-55r6+.print": {
+      "sha256": "e159f76fe4f7ff651a94fa85c2dd8645124ad1b5541966cfdcdc9000bca790a5",
+      "bytes": 372
+    },
+    "subprojects/libdisplay-info/test/data/hitachi-55r6+.ref": {
+      "sha256": "e63ae28c855bd74b0bc88854d2e7923da693c1dc9e99eb3cf99a6c93f8f9752c",
+      "bytes": 7834
     },
     "subprojects/libdisplay-info/test/data/hp-5dq99aa-hdmi.diff": {
-      "sha256": "866bef51b9d7a387972d7d1c11ed57d38009e17a1950fcc49ebfea7234f64476",
-      "bytes": 2969
+      "sha256": "f6d56aad403b2a7bea04513695abcf2c8108b4139fc5d83ffd5434baa8446b6e",
+      "bytes": 1449
     },
     "subprojects/libdisplay-info/test/data/hp-5dq99aa-hdmi.edid": {
       "sha256": "b9fc6837e8b5cc96d6e76ed13a3663ec2cd2a763390e4ba99b380668af2aada5",
       "bytes": 256
     },
     "subprojects/libdisplay-info/test/data/hp-5dq99aa-hdmi.print": {
-      "sha256": "829eda4f127ee919ef6aedb746f219a2ade1937968ae0008c8f79313875ae0e1",
-      "bytes": 49
+      "sha256": "7e609e21f8268da1f7959711efeb802d8cdf304f29d0c75609562e05d8ac255f",
+      "bytes": 372
+    },
+    "subprojects/libdisplay-info/test/data/hp-5dq99aa-hdmi.ref": {
+      "sha256": "09640d47091f9bc3b15005c08499b24a126dd5f80a775ccd3cf7ca75cd06e78c",
+      "bytes": 5605
+    },
+    "subprojects/libdisplay-info/test/data/jdi-lpm135m467-edp.diff": {
+      "sha256": "e083aad154347c7ed39b7632942ed0b7c29709fb8ae448b53c7a0e57bf26c45a",
+      "bytes": 1161
+    },
+    "subprojects/libdisplay-info/test/data/jdi-lpm135m467-edp.edid": {
+      "sha256": "cd1ecb025559fd46d56c35da7563ee51b2ed47f5ddc74a515b5f4c22fbe80db2",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/jdi-lpm135m467-edp.print": {
+      "sha256": "81d325bda9b1d667ea0d09a65a77ddbdc1b853a4e336d2bbc2f7ac2f410280f6",
+      "bytes": 336
+    },
+    "subprojects/libdisplay-info/test/data/jdi-lpm135m467-edp.ref": {
+      "sha256": "265b78c775d0e243fbfe1be1661c30d399a6db43fc488bdfd2cda04d3c8e23c3",
+      "bytes": 2282
+    },
+    "subprojects/libdisplay-info/test/data/lenovo-t24s28.diff": {
+      "sha256": "285863307cb3888a2b495fc1533eade62fa55787dc3bbf13cc1876bad27c40ea",
+      "bytes": 5600
+    },
+    "subprojects/libdisplay-info/test/data/lenovo-t24s28.edid": {
+      "sha256": "1104e9447610e3220b18d263e5b8b755d0382db59e21ed97df3ac846f9a4770f",
+      "bytes": 512
+    },
+    "subprojects/libdisplay-info/test/data/lenovo-t24s28.print": {
+      "sha256": "37aff1779a5ca537f2c9e14a885e9a7efe50b980f1b83ff22bfaae70eef8ff03",
+      "bytes": 341
+    },
+    "subprojects/libdisplay-info/test/data/lenovo-t24s28.ref": {
+      "sha256": "c48562b8aa0d345d2c6ae82177ffafbc39166907bbf2388204d120e45d904b9d",
+      "bytes": 8637
+    },
+    "subprojects/libdisplay-info/test/data/lenovo-t27p10.diff": {
+      "sha256": "d729cb5ec1dda516945272ec52cd8ee14d940b28aa790f15d11f20963087472d",
+      "bytes": 934
+    },
+    "subprojects/libdisplay-info/test/data/lenovo-t27p10.edid": {
+      "sha256": "4bab97351bad2b1697919cf54b3b4054798248f200ce1165b94954ec5f3f0b4e",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/lenovo-t27p10.print": {
+      "sha256": "72aa3a7ec5917a56bd314d4affc0225944c0cfa597b569df36d1194cdccc0acc",
+      "bytes": 347
+    },
+    "subprojects/libdisplay-info/test/data/lenovo-t27p10.ref": {
+      "sha256": "61b4d1c02dfb362b8fe5074466e70d4416e0ad5ab2250c4cea571eee5ccbe184",
+      "bytes": 5353
     },
     "subprojects/libdisplay-info/test/data/LICENSE.CC-BY-4.0": {
       "sha256": "4014722237c90b6f8effc35b6e04a47815c03ef14ee24683d6c1dfd0b9b644d0",
       "bytes": 18656
     },
     "subprojects/libdisplay-info/test/data/msi-mag321curv-dp.diff": {
-      "sha256": "d49adb45d9518d98c1add5bd3d38e070019c640ea2f00cb9f6acceff07fee91b",
-      "bytes": 4775
+      "sha256": "494af82319e844b0cb647235b1d005b09fb69d21c06656ab2f72b90e0788c09e",
+      "bytes": 2237
     },
     "subprojects/libdisplay-info/test/data/msi-mag321curv-dp.edid": {
       "sha256": "164413a5721f1909511f4384655d7506c1b104c88145fb4a2ae418a0af6aa8b6",
       "bytes": 256
     },
     "subprojects/libdisplay-info/test/data/msi-mag321curv-dp.print": {
-      "sha256": "964fb05847f016569b6aa121d89062f653326e238031ce6f4f8a3f9ef1f8eb64",
-      "bytes": 56
+      "sha256": "36ebdfa88934e906c75733743fe4576268e1671c0f93f2873fdacabf83f61433",
+      "bytes": 379
+    },
+    "subprojects/libdisplay-info/test/data/msi-mag321curv-dp.ref": {
+      "sha256": "1de194d832c1f9e2b8e06a07aa9d304258015b90e5c372132ed644691e46ea81",
+      "bytes": 8346
     },
     "subprojects/libdisplay-info/test/data/panasonic-mei96a2-dp.diff": {
       "sha256": "53093c144ff3a98150ccfd16516fe1bf1e1228f99beb1c7e39e7571da0c64948",
@@ -4792,24 +5128,144 @@
       "bytes": 128
     },
     "subprojects/libdisplay-info/test/data/panasonic-mei96a2-dp.print": {
-      "sha256": "720cc91c3572fa3bc9cf13d8a066a2b84bc366762102f11a50e862b125f76520",
-      "bytes": 62
+      "sha256": "11c288c8e688dbe88ea0c2e89c13cfa33dec2b59cdf8a369afbb68aa4cc8f82b",
+      "bytes": 344
+    },
+    "subprojects/libdisplay-info/test/data/panasonic-mei96a2-dp.ref": {
+      "sha256": "cc065473d7f8af6e298a7f268946c1238d381d9d6b12a8ed7b0dbc7303219270",
+      "bytes": 1373
+    },
+    "subprojects/libdisplay-info/test/data/philips-4k-2023.diff": {
+      "sha256": "57bb2a194c8286732cc6fe3e80d642ca83f30ce46a25ff092b58bcd0ec8dbed0",
+      "bytes": 2081
+    },
+    "subprojects/libdisplay-info/test/data/philips-4k-2023.edid": {
+      "sha256": "a03d6dcc1a3befefb1e97667ed5fd3886a1fb5912b6f113a09fe961e09a72048",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/philips-4k-2023.print": {
+      "sha256": "c99f8d1d7e9b163a4bc19f53f8e4cd7c3801518bc58ebb3356312b62f4c7858d",
+      "bytes": 390
+    },
+    "subprojects/libdisplay-info/test/data/philips-4k-2023.ref": {
+      "sha256": "db9afe333935a525ce9cc88c75d7514d47e9bb8c8164401f3ba6de172fec0ccc",
+      "bytes": 8249
+    },
+    "subprojects/libdisplay-info/test/data/philips-ftv-2017.diff": {
+      "sha256": "53cc485ccffc444def399f3033dd34a7a9e2ba5c94bf5361c866d4d487bce409",
+      "bytes": 2784
+    },
+    "subprojects/libdisplay-info/test/data/philips-ftv-2017.edid": {
+      "sha256": "98f5f25647eddc83a22af6855adc1ec43c9bc8c2f7cd92aa3744d44171b39618",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/philips-ftv-2017.print": {
+      "sha256": "63dfa31d3e599b285944bf861aec21801f4a5c07e83fdd86bbab05124b244498",
+      "bytes": 359
+    },
+    "subprojects/libdisplay-info/test/data/philips-ftv-2017.ref": {
+      "sha256": "086f7b2214f51cf9bb3c4246d015c23420d40834789388bf5f29358957efd1e8",
+      "bytes": 6079
+    },
+    "subprojects/libdisplay-info/test/data/philips-ftv-490.diff": {
+      "sha256": "88dec7e35db23dee564a5149eb30fa28316b592dc5999afcb2ccdfc8408cb029",
+      "bytes": 1885
+    },
+    "subprojects/libdisplay-info/test/data/philips-ftv-490.edid": {
+      "sha256": "fd1664cf24d003acff2d2ef2d50fb679beca6649b77a3d9291ad0dd91ad24311",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/philips-ftv-490.print": {
+      "sha256": "03ceac47e04ab6a0d19241d3459e940c79b0d7e28be1076f5790ee2cc09623ea",
+      "bytes": 388
+    },
+    "subprojects/libdisplay-info/test/data/philips-ftv-490.ref": {
+      "sha256": "2fe1014c9861330c6f88a5b770a6ac54835f1e630629d780c868c558c323e972",
+      "bytes": 8299
+    },
+    "subprojects/libdisplay-info/test/data/qemu.diff": {
+      "sha256": "8a395f1e890b8102f20f90a18711bb40d5de66c9de32825b3f00929fe8ea8ac4",
+      "bytes": 957
+    },
+    "subprojects/libdisplay-info/test/data/qemu.edid": {
+      "sha256": "e2020bcce3f0c2edfbd7be364150dd7d45e737f75df86433308bcba84f9079c1",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/qemu.print": {
+      "sha256": "22b511a7870b2db76c4e29df2b99365a173e06a3acd7bb9beb7a77bda39e11b6",
+      "bytes": 337
+    },
+    "subprojects/libdisplay-info/test/data/qemu.ref": {
+      "sha256": "6f928ad7ef8c9b11a702774d58a21cf11085b36ff03ea384544886919ec956eb",
+      "bytes": 3712
     },
     "subprojects/libdisplay-info/test/data/README.md": {
-      "sha256": "e9f51ace01d2569c8845b82e464361df654e3e08b5708c548ca830c94050fa42",
-      "bytes": 484
+      "sha256": "4df88b7f33ae0a9981f3f53c3d4145dcd7d3b6a826a3081146806ddee647984a",
+      "bytes": 2508
+    },
+    "subprojects/libdisplay-info/test/data/samsung-odyssey-g60sd.diff": {
+      "sha256": "4fdc2f79695dba553ba2a441beee62fce8ac08d1756d66a02b227a03b6aa4fa6",
+      "bytes": 2460
+    },
+    "subprojects/libdisplay-info/test/data/samsung-odyssey-g60sd.edid": {
+      "sha256": "e24eaf0f3b79f65fac92f4beb735cdc3f41019bb2ffc8ebc5ad4c373d5a1fe6f",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/samsung-odyssey-g60sd.print": {
+      "sha256": "c3854e1acd5fb9a39ef25bc037f0f58adecb770824855c3b2879869f0da19134",
+      "bytes": 381
+    },
+    "subprojects/libdisplay-info/test/data/samsung-odyssey-g60sd.ref": {
+      "sha256": "67ba1cbd3a935ec0fa0ffc56052eae34d8d8db00c2275ecd0edfaab0ede6a766",
+      "bytes": 6589
+    },
+    "subprojects/libdisplay-info/test/data/samsung-q800t-hdmi2.0.diff": {
+      "sha256": "047c014774922154e4b78c8dac32e7f5f7b4992e2231b2dd310576e28e6e5664",
+      "bytes": 2239
+    },
+    "subprojects/libdisplay-info/test/data/samsung-q800t-hdmi2.0.edid": {
+      "sha256": "194451a8d90a2ed97089cdfc1cfad4259ac4563328e9ddb04750c61dcb5778a4",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/samsung-q800t-hdmi2.0.print": {
+      "sha256": "52ed6649831b1e1ec4cbce7957f4a5d173dfb463a4108b95c2877a586ffe6d69",
+      "bytes": 350
+    },
+    "subprojects/libdisplay-info/test/data/samsung-q800t-hdmi2.0.ref": {
+      "sha256": "de432de9cf98ae8b56f41fe0279d23630f8cdadda61a7139be09d564a6a60d87",
+      "bytes": 8444
+    },
+    "subprojects/libdisplay-info/test/data/samsung-qn900b-8k.diff": {
+      "sha256": "c9cfd2a95ba6946e6d4396c0aaeb746bc8cdfb18c64bc0c78cd15c1678bc0295",
+      "bytes": 1627
+    },
+    "subprojects/libdisplay-info/test/data/samsung-qn900b-8k.edid": {
+      "sha256": "2f361213355d965776c513f051ed7562deb9daa12e93bc269d2bc58e566258dc",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/samsung-qn900b-8k.print": {
+      "sha256": "ceb33813385abb085567b92edb5e65e8700e070fa866ce7309f8a8f9412d532a",
+      "bytes": 372
+    },
+    "subprojects/libdisplay-info/test/data/samsung-qn900b-8k.ref": {
+      "sha256": "065340fddd78757f20f64e03dcfaf69e9903a6f6ac048fdb55e8fcef10e7a9ba",
+      "bytes": 10818
     },
     "subprojects/libdisplay-info/test/data/samsung-s27a950d-dp.diff": {
-      "sha256": "bef6561dc685c5c8b49fe0a29c6e0547845bb52ae7c186e38be478d88be08993",
-      "bytes": 1417
+      "sha256": "dff270a366f632a713f5f74a89604a93a97b4efeed3935f5c4c1bb49ecdda640",
+      "bytes": 1277
     },
     "subprojects/libdisplay-info/test/data/samsung-s27a950d-dp.edid": {
       "sha256": "fa43bcd6d13a5fe85acec312006f0b593cbc28c3456ea8289be3a24eaecfd418",
       "bytes": 256
     },
     "subprojects/libdisplay-info/test/data/samsung-s27a950d-dp.print": {
-      "sha256": "2cc419f6697f3a75cceb885a30d3125edfbafd524fe58bd6b57a276846117851",
-      "bytes": 62
+      "sha256": "881c2d14b5b2f5af35d1f045ccf6f5eeb1e1594c5a6a42ca309c9416de79442d",
+      "bytes": 344
+    },
+    "subprojects/libdisplay-info/test/data/samsung-s27a950d-dp.ref": {
+      "sha256": "7183807f47c8fab37612bd5359b62bb34cd5ecea2adaa241ee36255695041cb2",
+      "bytes": 2374
     },
     "subprojects/libdisplay-info/test/data/sun-gh19ps-dvi.diff": {
       "sha256": "bb3f1d5994d8cd2366124609327e7f32318c3514e62f42d77900b70fb8e39771",
@@ -4820,48 +5276,100 @@
       "bytes": 128
     },
     "subprojects/libdisplay-info/test/data/sun-gh19ps-dvi.print": {
-      "sha256": "7d7f502c3e489efd0c3048c77090be9b15c0dfbd289465364cb07356d720b0d4",
-      "bytes": 67
+      "sha256": "e25d50a88c2d2190ccd3f08ef07b0c9d247a1bc794dbba4c2903a9200b0c3f9b",
+      "bytes": 349
+    },
+    "subprojects/libdisplay-info/test/data/sun-gh19ps-dvi.ref": {
+      "sha256": "6768ff61c4b271fb43851025df650e4a0e4946ce392fe02cfac92e5f049b0037",
+      "bytes": 3025
+    },
+    "subprojects/libdisplay-info/test/data/tcl-smart-tv-5655.diff": {
+      "sha256": "42fc3df5075fc13c563913f5326753d92cae8e3f3aa31a29283b79c1485e4366",
+      "bytes": 1423
+    },
+    "subprojects/libdisplay-info/test/data/tcl-smart-tv-5655.edid": {
+      "sha256": "463c5bd2b6d25c2f2291c7924d3304dcd41ccf2841d9e83ff7726aabbc81dd3c",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/tcl-smart-tv-5655.print": {
+      "sha256": "24162dd6b8e360ab183dfd98ab1e99139c2b2b017ba41358a6c9d121db37be4b",
+      "bytes": 350
+    },
+    "subprojects/libdisplay-info/test/data/tcl-smart-tv-5655.ref": {
+      "sha256": "ca8cf04125195e7e46df0e0c58e0d20c3d4993935eb0b46eb360b2de9f4bfb2d",
+      "bytes": 6625
     },
     "subprojects/libdisplay-info/test/data/viewsonic-vp2768-dp.diff": {
-      "sha256": "35ca4e8ce7edc41a652fdc74de9e6c8ed309b052d24d03b0e82bd8c116f2754d",
-      "bytes": 4746
+      "sha256": "70d8ad4b3613827d6cea8eee84c46b99c9930274a82ed497facc9c60449608aa",
+      "bytes": 2311
     },
     "subprojects/libdisplay-info/test/data/viewsonic-vp2768-dp.edid": {
       "sha256": "b6312a246957fe92e20b21d64f2171d71a19beddb8534f379d60f97a1a310260",
       "bytes": 256
     },
     "subprojects/libdisplay-info/test/data/viewsonic-vp2768-dp.print": {
-      "sha256": "f77317a06ad33a5dd24859976daf7cb9ef4c7db47291c0f7d9b1da73767bbec4",
-      "bytes": 70
+      "sha256": "6a66214fd3d70e0f0877cdd629e37bc440459c12c346e3beef750d7f42692be5",
+      "bytes": 352
     },
-    "subprojects/libdisplay-info/test/di-edid-print.c": {
-      "sha256": "e014d4ba57520749f009b9b4cabb6b873927f31c21362f9167d5cd18a439e360",
-      "bytes": 1169
+    "subprojects/libdisplay-info/test/data/viewsonic-vp2768-dp.ref": {
+      "sha256": "b96a5f846adb97810311b9f0b26fb02fdf7fea01dac4f5eb695ca7c4a0745921",
+      "bytes": 7346
+    },
+    "subprojects/libdisplay-info/test/data/vizio-d40fj09.diff": {
+      "sha256": "2c27a2076778d13bdb322558b8ad26a9025dbcb8047fa224532d254596db7598",
+      "bytes": 2889
+    },
+    "subprojects/libdisplay-info/test/data/vizio-d40fj09.edid": {
+      "sha256": "27b906f960ae829b8a140181536ae4261c7946e4ff3167a54d405b9b60e060b7",
+      "bytes": 256
+    },
+    "subprojects/libdisplay-info/test/data/vizio-d40fj09.print": {
+      "sha256": "44518cb74b41458fb279b19159ef8bf8805ea40d6e6a438a78ca05e60ca30861",
+      "bytes": 330
+    },
+    "subprojects/libdisplay-info/test/data/vizio-d40fj09.ref": {
+      "sha256": "715dc8cd8f7b516eb9a786ae5847a3fd3e8844857ae34dd47d536aacf8bb9d0b",
+      "bytes": 7124
+    },
+    "subprojects/libdisplay-info/test/di-print-check.sh": {
+      "sha256": "60328d6a43725af5923e7e10c10680668c45f5027d04855d4ac603bfbd33ace8",
+      "bytes": 201
+    },
+    "subprojects/libdisplay-info/test/di-print-gen.sh": {
+      "sha256": "5ffa2f465a5e019d858da158110d09043087a720a4a8d2aa6366e373cdef3773",
+      "bytes": 241
+    },
+    "subprojects/libdisplay-info/test/di-print.c": {
+      "sha256": "3383a91bdab01e5ca6db5121139ab18bff6ee2a71653c848988e5260a10db7d1",
+      "bytes": 2981
     },
     "subprojects/libdisplay-info/test/edid-decode-check.sh": {
-      "sha256": "eeefc85f86fdff89863362b296bfe2229dfbd805dd1909f4186ece34547847ad",
-      "bytes": 375
+      "sha256": "4c2ee5921ce1069f9315e3840fad40e861a4165a21b421d6d06b9a3ce49baad4",
+      "bytes": 330
     },
-    "subprojects/libdisplay-info/test/edid-decode-diff.sh": {
-      "sha256": "e697a23ec23716b51d5e7cc554007933b24416ba1f470754d520ea9f1ed0d17e",
-      "bytes": 705
-    },
-    "subprojects/libdisplay-info/test/edid-print-check.sh": {
-      "sha256": "09df79c2f7a5ba8c2c8811a13caf40e18f0b5c5c0f44b835e4a742fe10459552",
-      "bytes": 209
+    "subprojects/libdisplay-info/test/edid-decode-gen.sh": {
+      "sha256": "ef178273dbd22fe2e731e1c66087b5ccad9d895988a1374ed40543e430f3c754",
+      "bytes": 643
     },
     "subprojects/libdisplay-info/test/meson.build": {
-      "sha256": "04820fa60e92e4ab7099318bc2c0ec99896fbc4a533a978b9696f4652881445e",
-      "bytes": 1148
+      "sha256": "b6025548235c25daa3b08d9170bee13c5b776d461a93db3abc0557f224d5d3a8",
+      "bytes": 3042
+    },
+    "subprojects/libdisplay-info/tool/dump-i2c.sh": {
+      "sha256": "6539d4260924a75275c9be09f26444f71c8cfffc6769d463f5bc93006eb304d6",
+      "bytes": 1089
+    },
+    "subprojects/libdisplay-info/tool/gen-cta-vic.py": {
+      "sha256": "2d216589b5c94ef5238ed79ee6658adf33540a14c7d563ea8fa8321cf2ee30f7",
+      "bytes": 3591
     },
     "subprojects/libdisplay-info/tool/gen-dmt.py": {
-      "sha256": "b1ab4adf70a8ee3d84c37011b4d071eeaf83abc6178d553865b5819f8dcbd855",
-      "bytes": 4730
+      "sha256": "6f020353b722acffdaa0f93f69d65cf74775ee29c1034f7c398feab91c48168b",
+      "bytes": 4902
     },
     "subprojects/libdisplay-info/tool/gen-search-table.py": {
-      "sha256": "a159cfb599b1a60ca32a51d5f3537c4e4a9832dbda19a9bca6267717778b0f93",
-      "bytes": 2433
+      "sha256": "b7cb8f062a331f5857ddf0c86cca98dd8bbc68f328b00dab8c77489b69843827",
+      "bytes": 2508
     },
     "version.h.in": {
       "sha256": "6174a1bb28239f841625d630f675c09f165922cd54f1ff7fe4ccdbbbd5edc3d4",
@@ -4874,32 +5382,32 @@
   },
   "symlinks": {},
   "releases": {
-    "404831267": {
-      "tag": "v3.1.1",
-      "folder": "v3.1.1--404831267",
+    "460623142": {
+      "tag": "v3.2",
+      "folder": "v3.2--460623142",
       "assets": {
-        "649632091": {
-          "sha256": "f0784e37df023bab8b40dd359264612507cbf7e8cdd3aded72143489dbfa8a88",
-          "bytes": 3345440,
-          "id": "649632091",
-          "name": "DXVK-WoW-x86.zip",
-          "url": "https://github.com/Raz0r1337/DXVK/releases/download/v3.1.1/DXVK-WoW-x86.zip",
-          "path": "releases/v3.1.1--404831267/assets/DXVK-WoW-x86.zip"
-        },
-        "649632094": {
-          "sha256": "727eca0871e84e2ac6ecb40c2cc275e68994ec7b03b2c1eeb504eb4833948a37",
-          "bytes": 3111777,
-          "id": "649632094",
+        "800565755": {
+          "sha256": "31b2c914c5bc7deb605f95f3f3a6ecf809dcd6f25ca632e4de772920b9e744fa",
+          "bytes": 3223623,
+          "id": "800565755",
           "name": "DXVK-WoW-x64.zip",
-          "url": "https://github.com/Raz0r1337/DXVK/releases/download/v3.1.1/DXVK-WoW-x64.zip",
-          "path": "releases/v3.1.1--404831267/assets/DXVK-WoW-x64.zip"
+          "url": "https://github.com/Raz0r1337/DXVK/releases/download/v3.2/DXVK-WoW-x64.zip",
+          "path": "releases/v3.2--460623142/assets/DXVK-WoW-x64.zip"
+        },
+        "800565761": {
+          "sha256": "881127c273429b478160e432b0f8150697f15421483380f7c3a5e13061c14a9d",
+          "bytes": 3460824,
+          "id": "800565761",
+          "name": "DXVK-WoW-x86.zip",
+          "url": "https://github.com/Raz0r1337/DXVK/releases/download/v3.2/DXVK-WoW-x86.zip",
+          "path": "releases/v3.2--460623142/assets/DXVK-WoW-x86.zip"
         }
       },
       "source": {
-        "sha256": "b9d0145885240edefb1cf47d3ec4dc706abad1699b5a6814689474f575ec1fcc",
-        "bytes": 1355448,
-        "path": "releases/v3.1.1--404831267/upstream-source.tar.gz",
-        "url": "https://api.github.com/repos/Raz0r1337/DXVK/tarball/v3.1.1"
+        "sha256": "29bd5b66cff0fce7beac222e732dd472377cbce289e9a48aeb5c0980883fdc5c",
+        "bytes": 1368454,
+        "path": "releases/v3.2--460623142/upstream-source.tar.gz",
+        "url": "https://api.github.com/repos/Raz0r1337/DXVK/tarball/v3.2"
       }
     }
   }

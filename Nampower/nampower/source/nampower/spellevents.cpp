@@ -2,14 +2,33 @@
 // Created by pmacc on 9/21/2024.
 //
 
+#include "custom_events.hpp"
 #include "spellevents.hpp"
 #include "offsets.hpp"
 #include "logging.hpp"
 #include "spellcast.hpp"
 #include "helper.hpp"
 #include "cooldown.hpp"
+#include "registration.hpp"
+#include <sstream>
 
 namespace Nampower {
+    PacketHandlerT CastResultHandlerOriginal = nullptr;
+    FastCallPacketHandlerT SpellStartHandlerOriginal = nullptr;
+    FastCallPacketHandlerT PeriodicAuraLogHandlerOriginal = nullptr;
+    FastCallPacketHandlerT SpellNonMeleeDmgLogHandlerOriginal = nullptr;
+    PacketHandlerT SpellHealingLogHandlerOriginal = nullptr;
+    PacketHandlerT SpellEnergizeLogHandlerOriginal = nullptr;
+    PacketHandlerT ProcResistHandlerOriginal = nullptr;
+    PacketHandlerT SpellLogMissHandlerOriginal = nullptr;
+    PacketHandlerT SpellOrDamageImmuneHandlerOriginal = nullptr;
+    UnitCombatLogDispelledT UnitCombatLogDispelledOriginal = nullptr;
+    PacketHandlerT SpellFailedOtherHandlerOriginal = nullptr;
+    Spell_C_SpellFailedT Spell_C_SpellFailedOriginal = nullptr;
+    SpellGoT SpellGoOriginal = nullptr;
+    PacketHandlerT SpellDelayedOriginal = nullptr;
+    LuaScriptT Script_SpellTargetUnitOriginal = nullptr;
+
     uint32_t lastCastResultTimeMs;
     constexpr int MAX_ALLOWED_SPELL_TARGETS = 100;
 
@@ -19,14 +38,8 @@ namespace Nampower {
         SPELL_TYPE_AUTOREPEATING = 2,
     };
 
-
-    void SignalEventHook(hadesmem::PatchDetourBase *detour, game::Events eventId) {
-        auto const signalEvent = detour->GetTrampolineT<SignalEventT>();
-        signalEvent(eventId);
-    }
-
-    uint32_t Script_SpellTargetUnitHook(hadesmem::PatchDetourBase *detour, uintptr_t *luaState) {
-        auto const spellTargetUnit = detour->GetTrampolineT<LuaScriptT>();
+    uint32_t __fastcall Script_SpellTargetUnitHook(uintptr_t *luaState) {
+        auto const spellTargetUnit = Script_SpellTargetUnitOriginal;
 
         // check if valid string
         auto const lua_isstring = reinterpret_cast<lua_isstringT>(Offsets::lua_isstring);
@@ -57,12 +70,8 @@ namespace Nampower {
                                      bool failedByServer) {
         static char format[] = "%d%d%d";
 
-        ((int (__cdecl *)(int eventCode,
-                          char *fmt,
-                          uint32_t spellIdParam,
-                          uint32_t spellResultParam,
-                          uint32_t failedByServerParam)) Offsets::SignalEventParam)(
-            game::SPELL_FAILED_SELF,
+        FireCustomEvent(
+            CustomEvent::SPELL_FAILED_SELF,
             format,
             spellId,
             static_cast<uint32_t>(spellResult),
@@ -75,11 +84,8 @@ namespace Nampower {
 
         char *casterGuidStr = ConvertGuidToString(casterGuid);
 
-        ((int (__cdecl *)(int eventCode,
-                          char *fmt,
-                          char *casterGuidParam,
-                          uint32_t spellIdParam)) Offsets::SignalEventParam)(
-            game::SPELL_FAILED_OTHER,
+        FireCustomEvent(
+            CustomEvent::SPELL_FAILED_OTHER,
             format,
             casterGuidStr,
             spellId);
@@ -102,19 +108,12 @@ namespace Nampower {
         auto const activePlayerGuid = game::ClntObjMgrGetActivePlayerGuid();
 
         // SPELL_HEAL_BY_SELF/SPELL_HEAL_BY_OTHER based on caster
-        auto casterEvent = game::SPELL_HEAL_BY_OTHER;
+        auto casterEvent = CustomEvent::SPELL_HEAL_BY_OTHER;
         if (casterGuid == activePlayerGuid) {
-            casterEvent = game::SPELL_HEAL_BY_SELF;
+            casterEvent = CustomEvent::SPELL_HEAL_BY_SELF;
         }
 
-        ((int (__cdecl *)(int eventCode,
-                          char *format,
-                          char *targetGuid,
-                          char *casterGuid,
-                          uint32_t spellId,
-                          uint32_t amount,
-                          uint32_t critical,
-                          uint32_t periodic)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             casterEvent,
             format,
             targetGuidStr,
@@ -126,15 +125,8 @@ namespace Nampower {
 
         // SPELL_HEAL_ON_SELF based on target
         if (targetGuid == activePlayerGuid) {
-            ((int (__cdecl *)(int eventCode,
-                              char *format,
-                              char *targetGuid,
-                              char *casterGuid,
-                              uint32_t spellId,
-                              uint32_t amount,
-                              uint32_t critical,
-                              uint32_t periodic)) Offsets::SignalEventParam)(
-                game::SPELL_HEAL_ON_SELF,
+            FireCustomEvent(
+                CustomEvent::SPELL_HEAL_ON_SELF,
                 format,
                 targetGuidStr,
                 casterGuidStr,
@@ -163,19 +155,12 @@ namespace Nampower {
         auto const activePlayerGuid = game::ClntObjMgrGetActivePlayerGuid();
 
         // SPELL_ENERGIZE_BY_SELF/SPELL_ENERGIZE_BY_OTHER based on caster
-        auto casterEvent = game::SPELL_ENERGIZE_BY_OTHER;
+        auto casterEvent = CustomEvent::SPELL_ENERGIZE_BY_OTHER;
         if (casterGuid == activePlayerGuid) {
-            casterEvent = game::SPELL_ENERGIZE_BY_SELF;
+            casterEvent = CustomEvent::SPELL_ENERGIZE_BY_SELF;
         }
 
-        ((int (__cdecl *)(int eventCode,
-                          char *format,
-                          char *targetGuid,
-                          char *casterGuid,
-                          uint32_t spellId,
-                          uint32_t powerType,
-                          uint32_t amount,
-                          uint32_t periodic)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             casterEvent,
             format,
             targetGuidStr,
@@ -187,15 +172,8 @@ namespace Nampower {
 
         // SPELL_ENERGIZE_ON_SELF based on target
         if (targetGuid == activePlayerGuid) {
-            ((int (__cdecl *)(int eventCode,
-                              char *format,
-                              char *targetGuid,
-                              char *casterGuid,
-                              uint32_t spellId,
-                              uint32_t powerType,
-                              uint32_t amount,
-                              uint32_t periodic)) Offsets::SignalEventParam)(
-                game::SPELL_ENERGIZE_ON_SELF,
+            FireCustomEvent(
+                CustomEvent::SPELL_ENERGIZE_ON_SELF,
                 format,
                 targetGuidStr,
                 casterGuidStr,
@@ -209,9 +187,9 @@ namespace Nampower {
         FreeGuidString(casterGuidStr);
     }
 
-    void Spell_C_SpellFailedHook(hadesmem::PatchDetourBase *detour, uint32_t spellId,
+    void __fastcall Spell_C_SpellFailedHook(uint32_t spellId,
                                  game::SpellCastResult spellResult, int unk1, int unk2, bool failedByServer) {
-        auto const spellFailed = detour->GetTrampolineT<Spell_C_SpellFailedT>();
+        auto const spellFailed = Spell_C_SpellFailedOriginal;
         spellFailed(spellId, spellResult, unk1, unk2, failedByServer);
 
         // ignore fake failure (used by Unleashed Potential and not sure what else)
@@ -300,8 +278,8 @@ namespace Nampower {
             } else if (spellResult == game::SpellCastResult::SPELL_FAILED_ITEM_NOT_READY) {
                 // check if item is just on cooldown still
                 auto castParams = gCastHistory.findSpellId(spellId);
-                if (castParams && castParams->item) {
-                    auto const itemId = game::GetItemId(castParams->item);
+                if (castParams && castParams->itemId) {
+                    auto const itemId = castParams->itemId;
                     auto const itemCooldown = GetItemCooldownDetail(itemId);
                     if (itemCooldown.cooldownRemainingMs > 0) {
                         // mark as failed so it can be cast again
@@ -403,46 +381,18 @@ namespace Nampower {
         }
     }
 
-    int SpellCooldownHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const spellCooldownHandler = detour->GetTrampolineT<PacketHandlerT>();
-
-        auto const rpos = packet->m_read;
-
-        if (packet->m_size == 16) {
-            uint64_t targetGuid;
-            packet->Get(targetGuid);
-
-            uint32_t spellId;
-            packet->Get(spellId);
-
-            uint32_t cooldown;
-            packet->Get(cooldown);
-
-            packet->m_read = rpos;
-
-            DEBUG_LOG("Spell cooldown opcode:" << opCode << " for " << game::GetSpellName(spellId) << " cooldown "
-                << cooldown);
-        }
-
-        return spellCooldownHandler(opCode, packet);
-    }
-
-
     void TriggerSpellDelayedEvent(uint64_t casterGuid,
                                   uint32_t delayMs) {
         static char format[] = "%s%d";
 
         char *casterGuidStr = ConvertGuidToString(casterGuid);
 
-        auto event = game::SPELL_DELAYED_OTHER;
+        auto event = CustomEvent::SPELL_DELAYED_OTHER;
         if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = game::SPELL_DELAYED_SELF;
+            event = CustomEvent::SPELL_DELAYED_SELF;
         }
 
-        ((int (__cdecl *)(int eventCode,
-                          char *fmt,
-                          char *casterGuidParam,
-                          uint32_t delayParam)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             event,
             format,
             casterGuidStr,
@@ -451,20 +401,8 @@ namespace Nampower {
         FreeGuidString(casterGuidStr);
     }
 
-    void Spell_C_CooldownEventTriggeredHook(hadesmem::PatchDetourBase *detour,
-                                            uint32_t spellId,
-                                            uint64_t *targetGUID,
-                                            int param_3,
-                                            int clearCooldowns) {
-        DEBUG_LOG("Cooldown event triggered for " << game::GetSpellName(spellId) << " " <<
-            targetGUID << " " << param_3 << " " << clearCooldowns);
-
-        auto const cooldownEventTriggered = detour->GetTrampolineT<Spell_C_CooldownEventTriggeredT>();
-        cooldownEventTriggered(spellId, targetGUID, param_3, clearCooldowns);
-    }
-
-    int SpellDelayedHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const spellDelayed = detour->GetTrampolineT<PacketHandlerT>();
+    int __stdcall SpellDelayedHook(uint32_t *opCode, CDataStore *packet) {
+        auto const spellDelayed = SpellDelayedOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -499,8 +437,8 @@ namespace Nampower {
         return spellDelayed(opCode, packet);
     }
 
-    int CastResultHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const castResultHandler = detour->GetTrampolineT<PacketHandlerT>();
+    int __stdcall CastResultHandlerHook(uint32_t *opCode, CDataStore *packet) {
+        auto const castResultHandler = CastResultHandlerOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -592,8 +530,8 @@ namespace Nampower {
         return castResultHandler(opCode, packet);
     }
 
-    int SpellFailedOtherHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const spellFailedOtherHandler = detour->GetTrampolineT<PacketHandlerT>();
+    int __stdcall SpellFailedOtherHandlerHook(uint32_t *opCode, CDataStore *packet) {
+        auto const spellFailedOtherHandler = SpellFailedOtherHandlerOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -642,9 +580,9 @@ namespace Nampower {
                                       uint32_t duration) {
         static char format[] = "%d%s%s%d%d%d%d%d%d";
 
-        auto eventToTrigger = game::AURA_CAST_ON_OTHER;
+        auto eventToTrigger = CustomEvent::AURA_CAST_ON_OTHER;
         if (targetGuid == activePlayerGuid) {
-            eventToTrigger = game::AURA_CAST_ON_SELF;
+            eventToTrigger = CustomEvent::AURA_CAST_ON_SELF;
         }
 
         auto auraName = spell->EffectApplyAuraName[spellEffectIndex];
@@ -668,17 +606,7 @@ namespace Nampower {
         auto auraCapStatus = static_cast<uint32_t>(targetIsBuffCapped) |
                              (static_cast<uint32_t>(targetIsDebuffCapped) << 1);
 
-        reinterpret_cast<int (__cdecl *)(int eventCode,
-                                         char *fmt,
-                                         uint32_t spellIdParam,
-                                         char *casterGuidStrParam,
-                                         char *targetGuidStrParam,
-                                         uint32_t effectParam,
-                                         uint32_t auraNameParam,
-                                         uint32_t effectAmplitudeParam,
-                                         uint32_t effectMiscValueParam,
-                                         uint32_t durationParam,
-                                         uint32_t auraCapStatusParam)>(Offsets::SignalEventParam)(
+        FireCustomEvent(
             eventToTrigger,
             format,
             spell->Id,
@@ -806,22 +734,12 @@ namespace Nampower {
             }
         }
 
-        auto event = game::SPELL_START_OTHER;
+        auto event = CustomEvent::SPELL_START_OTHER;
         if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = game::SPELL_START_SELF;
+            event = CustomEvent::SPELL_START_SELF;
         }
 
-        ((int (__cdecl *)(int eventCode,
-                          char *fmt,
-                          uint32_t itemIdParam,
-                          uint32_t spellIdParam,
-                          char *casterGuidParam,
-                          char *targetGuidParam,
-                          uint32_t castFlagsParam,
-                          uint32_t castTimeParam,
-                          uint32_t durationParam,
-                          uint32_t spellTypeParam,
-                          char *corpseTargetGuidParam)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             event,
             format,
             itemId,
@@ -854,21 +772,12 @@ namespace Nampower {
         char *targetGuidStr = ConvertGuidToString(targetGuid);
         char *corpseOwnerGuidStr = corpseOwnerGuid ? ConvertGuidToString(corpseOwnerGuid) : nullptr;
 
-        auto event = game::SPELL_GO_OTHER;
+        auto event = CustomEvent::SPELL_GO_OTHER;
         if (casterGuidValue == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = game::SPELL_GO_SELF;
+            event = CustomEvent::SPELL_GO_SELF;
         }
 
-        ((int (__cdecl *)(int eventCode,
-                          char *fmt,
-                          uint32_t itemIdParam,
-                          uint32_t spellIdParam,
-                          char *casterGuidParam,
-                          char *targetGuidParam,
-                          uint32_t castFlagsParam,
-                          uint32_t numTargetsHitParam,
-                          uint32_t numTargetsMissedParam,
-                          char *corpseTargetGuidParam)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             event,
             format,
             itemId,
@@ -894,17 +803,12 @@ namespace Nampower {
         char *casterGuidStr = ConvertGuidToString(casterGuid);
         char *targetGuidStr = ConvertGuidToString(targetGuid);
 
-        auto event = game::SPELL_MISS_OTHER;
+        auto event = CustomEvent::SPELL_MISS_OTHER;
         if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = game::SPELL_MISS_SELF;
+            event = CustomEvent::SPELL_MISS_SELF;
         }
 
-        ((int (__cdecl *)(int eventCode,
-                          char *fmt,
-                          char *casterGuidParam,
-                          char *targetGuidParam,
-                          uint32_t spellIdParam,
-                          uint32_t missInfoParam)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             event,
             format,
             casterGuidStr,
@@ -916,7 +820,7 @@ namespace Nampower {
         FreeGuidString(targetGuidStr);
     }
 
-    void SpellGoHook(hadesmem::PatchDetourBase *detour, uint64_t *itemGUID, uint64_t *casterGUID,
+    void __fastcall SpellGoHook(uint64_t *itemGUID, uint64_t *casterGUID,
                      uint32_t spellId, CDataStore *packet) {
         auto const rpos = packet->m_read;
 
@@ -990,7 +894,7 @@ namespace Nampower {
         // reset read pointer
         packet->m_read = rpos;
 
-        auto const spellGo = detour->GetTrampolineT<SpellGoT>();
+        auto const spellGo = SpellGoOriginal;
         // if this wasn't triggered by an item, itemGUID will just be the casterGUID duplicated
         spellGo(itemGUID, casterGUID, spellId, packet);
 
@@ -1019,9 +923,7 @@ namespace Nampower {
                             << game::GetSpellName(gLastOnSwingCastParams.spellId));
 
                         TriggerSpellQueuedEvent(ON_SWING_QUEUE_POPPED, gLastOnSwingCastParams.spellId);
-                        Spell_C_CastSpellHook(castSpellDetour, gLastOnSwingCastParams.casterUnit,
-                                              gLastOnSwingCastParams.spellId,
-                                              gLastOnSwingCastParams.item, gLastOnSwingCastParams.guid);
+                        ReplayCast(gLastOnSwingCastParams);
                         gCastData.onSwingQueued = false;
                     }
                 }
@@ -1034,9 +936,9 @@ namespace Nampower {
         }
     }
 
-    int SpellStartHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t unk, uint32_t opCode, uint32_t unk2,
+    int __fastcall SpellStartHandlerHook(uint32_t unk, uint32_t opCode, uint32_t unk2,
                               CDataStore *packet) {
-        auto const spellStartHandler = detour->GetTrampolineT<FastCallPacketHandlerT>();
+        auto const spellStartHandler = SpellStartHandlerOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -1058,6 +960,7 @@ namespace Nampower {
 
             uint32_t castTime;
             packet->Get(castTime);
+            auto const serverCastTime = castTime; // castTime may be replaced by the gcd below
 
             int16_t spellCastTargetMask;
             packet->Get(spellCastTargetMask);
@@ -1160,17 +1063,19 @@ namespace Nampower {
                 // spell start successful, reset gLastNormalCastParams.numRetries
                 gLastNormalCastParams.numRetries = 0;
 
-                // avoid clearing visual spell id as much as possible as it can cause weird sound/animation issues
-                // only do it for normal gcd spells with a cast time
-                if (castTime > 0 && gLastCastData.wasQueued && gLastCastData.wasOnGcd && !gLastCastData.wasItem) {
-                    auto visualSpellId = reinterpret_cast<uint32_t *>(Offsets::VisualSpellId);
-                    // only clear if the current visual spell id is the same as the spell we are casting
-                    // as that seems to be when cast animation breaks
-                    if (*visualSpellId == spellId) {
-                        *visualSpellId = 0;
-
-                        previousVisualSpellId = spellId;
-                    }
+                // The client plays the precast visual for our own spell start only when the spell is not the
+                // pending cast's (0x6E79AF), which it normally is, because the visual already played when the
+                // cast was sent. When that was skipped (SendCastHook), clear the pending spell id while the
+                // original handler runs so it plays the visual now. The start belongs to the oldest cast of
+                // the spell the server has not finished yet.
+                auto const startedCast = gCastHistory.findOldestWaitingForServerSpellId(spellId);
+                auto const visualSpellId = reinterpret_cast<uint32_t *>(Offsets::VisualSpellId);
+                if (serverCastTime > 0 && !isAutoRepeat && startedCast && startedCast->precastVisualSkipped &&
+                    *visualSpellId == spellId) {
+                    DEBUG_LOG("Playing skipped precast visual for " << game::GetSpellName(spellId));
+                    startedCast->precastVisualSkipped = false;
+                    *visualSpellId = 0;
+                    previousVisualSpellId = spellId;
                 }
             }
         }
@@ -1204,10 +1109,10 @@ namespace Nampower {
 
         char *casterGuidStr = ConvertGuidToString(casterGuid);
 
-        auto event = game::SPELL_DAMAGE_EVENT_OTHER;
+        auto event = CustomEvent::SPELL_DAMAGE_EVENT_OTHER;
 
         if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = game::SPELL_DAMAGE_EVENT_SELF;
+            event = CustomEvent::SPELL_DAMAGE_EVENT_SELF;
 
             if (gCastData.channeling && gCastData.channelSpellId == spellId) {
                 gCastData.channelNumTicks++;
@@ -1228,16 +1133,7 @@ namespace Nampower {
         // add aura type to the end
         effectsAuraTypeStream << "," << auraType;
 
-        ((int (__cdecl *)(int eventCode,
-                          char *format,
-                          char *targetGuid,
-                          char *casterGuid,
-                          uint32_t spellId,
-                          uint32_t amount,
-                          const char *mitigationStr,
-                          uint32_t hitInfo,
-                          uint32_t spellSchool,
-                          const char *effectAuraStr)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             event,
             format,
             targetGuidStr,
@@ -1253,7 +1149,7 @@ namespace Nampower {
         FreeGuidString(casterGuidStr);
     }
 
-    int PeriodicAuraLogHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t unk, uint32_t opCode, uint32_t unk2,
+    int __fastcall PeriodicAuraLogHandlerHook(uint32_t unk, uint32_t opCode, uint32_t unk2,
                                    CDataStore *packet) {
         auto const rpos = packet->m_read;
 
@@ -1326,11 +1222,11 @@ namespace Nampower {
 
         packet->m_read = rpos;
 
-        auto const periodicAuraLogHandler = detour->GetTrampolineT<FastCallPacketHandlerT>();
+        auto const periodicAuraLogHandler = PeriodicAuraLogHandlerOriginal;
         return periodicAuraLogHandler(unk, opCode, unk2, packet);
     }
 
-    int SpellNonMeleeDmgLogHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t unk, uint32_t opCode, uint32_t unk2,
+    int __fastcall SpellNonMeleeDmgLogHandlerHook(uint32_t unk, uint32_t opCode, uint32_t unk2,
                                        CDataStore *packet) {
         auto const rpos = packet->m_read;
 
@@ -1374,32 +1270,12 @@ namespace Nampower {
 
         TriggerSpellDamageEvent(targetGuid, casterGuid, spellId, damage, school, absorb, blocked, resist, 0, hitInfo);
 
-        auto const spellNonMeleeDmgLogHandler = detour->GetTrampolineT<FastCallPacketHandlerT>();
+        auto const spellNonMeleeDmgLogHandler = SpellNonMeleeDmgLogHandlerOriginal;
         return spellNonMeleeDmgLogHandler(unk, opCode, unk2, packet);
     }
 
-    int PlaySpellVisualHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const playSpellVisualHandler = detour->GetTrampolineT<PacketHandlerT>();
-
-        auto const rpos = packet->m_read;
-
-        uint64_t targetGuid;
-        packet->GetPackedGuid(targetGuid);
-
-        uint32_t spellVisualKitIndex;
-        packet->Get(spellVisualKitIndex);
-
-        packet->m_read = rpos;
-
-        DEBUG_LOG("Play spell visual id " << spellVisualKitIndex << " for guid " << targetGuid);
-
-        //        return playSpellVisualHandler(opCode, packet);
-
-        return 1;
-    }
-
-    int SpellHealingLogHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const spellHealingLogHandler = detour->GetTrampolineT<PacketHandlerT>();
+    int __stdcall SpellHealingLogHandlerHook(uint32_t *opCode, CDataStore *packet) {
+        auto const spellHealingLogHandler = SpellHealingLogHandlerOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -1427,8 +1303,8 @@ namespace Nampower {
         return spellHealingLogHandler(opCode, packet);
     }
 
-    int SpellEnergizeLogHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const spellEnergizeLogHandler = detour->GetTrampolineT<PacketHandlerT>();
+    int __stdcall SpellEnergizeLogHandlerHook(uint32_t *opCode, CDataStore *packet) {
+        auto const spellEnergizeLogHandler = SpellEnergizeLogHandlerOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -1456,8 +1332,8 @@ namespace Nampower {
         return spellEnergizeLogHandler(opCode, packet);
     }
 
-    int ProcResistHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const procResistHandler = detour->GetTrampolineT<PacketHandlerT>();
+    int __stdcall ProcResistHandlerHook(uint32_t *opCode, CDataStore *packet) {
+        auto const procResistHandler = ProcResistHandlerOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -1481,8 +1357,8 @@ namespace Nampower {
         return procResistHandler(opCode, packet);
     }
 
-    int SpellLogMissHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const spellLogMissHandler = detour->GetTrampolineT<PacketHandlerT>();
+    int __stdcall SpellLogMissHandlerHook(uint32_t *opCode, CDataStore *packet) {
+        auto const spellLogMissHandler = SpellLogMissHandlerOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -1511,8 +1387,8 @@ namespace Nampower {
         return spellLogMissHandler(opCode, packet);
     }
 
-    int SpellOrDamageImmuneHandlerHook(hadesmem::PatchDetourBase *detour, uint32_t *opCode, CDataStore *packet) {
-        auto const spellOrDamageImmuneHandler = detour->GetTrampolineT<PacketHandlerT>();
+    int __stdcall SpellOrDamageImmuneHandlerHook(uint32_t *opCode, CDataStore *packet) {
+        auto const spellOrDamageImmuneHandler = SpellOrDamageImmuneHandlerOriginal;
 
         auto const rpos = packet->m_read;
 
@@ -1536,9 +1412,9 @@ namespace Nampower {
         return spellOrDamageImmuneHandler(opCode, packet);
     }
 
-    void UnitCombatLogDispelledHook(hadesmem::PatchDetourBase *detour, uint64_t *casterGuid, uint64_t *targetGuid,
+    void __fastcall UnitCombatLogDispelledHook(uint64_t *casterGuid, uint64_t *targetGuid,
                                     uint32_t spellId) {
-        auto const original = detour->GetTrampolineT<UnitCombatLogDispelledT>();
+        auto const original = UnitCombatLogDispelledOriginal;
         original(casterGuid, targetGuid, spellId);
 
         if (!casterGuid || *casterGuid == 0) return;
@@ -1547,11 +1423,11 @@ namespace Nampower {
         char *casterGuidStr = ConvertGuidToString(*casterGuid);
         char *targetGuidStr = targetGuid ? ConvertGuidToString(*targetGuid) : nullptr;
 
-        auto event = game::SPELL_DISPEL_BY_OTHER;
+        auto event = CustomEvent::SPELL_DISPEL_BY_OTHER;
         if (*casterGuid == game::ClntObjMgrGetActivePlayerGuid())
-            event = game::SPELL_DISPEL_BY_SELF;
+            event = CustomEvent::SPELL_DISPEL_BY_SELF;
 
-        ((int (__cdecl *)(int, char *, char *, char *, uint32_t)) Offsets::SignalEventParam)(
+        FireCustomEvent(
             event,
             format,
             casterGuidStr,
@@ -1561,4 +1437,22 @@ namespace Nampower {
         FreeGuidString(casterGuidStr);
         FreeGuidString(targetGuidStr);
     }
+
+    const HookRegistration kHooks[] = {
+        {Offsets::CastResultHandler, &CastResultHandlerHook, &CastResultHandlerOriginal},
+        {Offsets::SpellStartHandler, &SpellStartHandlerHook, &SpellStartHandlerOriginal},
+        {Offsets::PeriodicAuraLogHandler, &PeriodicAuraLogHandlerHook, &PeriodicAuraLogHandlerOriginal},
+        {Offsets::SpellNonMeleeDmgLogHandler, &SpellNonMeleeDmgLogHandlerHook, &SpellNonMeleeDmgLogHandlerOriginal},
+        {Offsets::SpellHealingLogHandler, &SpellHealingLogHandlerHook, &SpellHealingLogHandlerOriginal},
+        {Offsets::SpellEnergizeLogHandler, &SpellEnergizeLogHandlerHook, &SpellEnergizeLogHandlerOriginal},
+        {Offsets::ProcResistHandler, &ProcResistHandlerHook, &ProcResistHandlerOriginal},
+        {Offsets::SpellLogMissHandler, &SpellLogMissHandlerHook, &SpellLogMissHandlerOriginal},
+        {Offsets::SpellOrDamageImmuneHandler, &SpellOrDamageImmuneHandlerHook, &SpellOrDamageImmuneHandlerOriginal},
+        {Offsets::UnitCombatLogDispelled, &UnitCombatLogDispelledHook, &UnitCombatLogDispelledOriginal},
+        {Offsets::SpellFailedOtherHandler, &SpellFailedOtherHandlerHook, &SpellFailedOtherHandlerOriginal},
+        {Offsets::Spell_C_SpellFailed, &Spell_C_SpellFailedHook, &Spell_C_SpellFailedOriginal},
+        {Offsets::SpellGo, &SpellGoHook, &SpellGoOriginal},
+        {Offsets::SpellDelayed, &SpellDelayedHook, &SpellDelayedOriginal},
+        {Offsets::Script_SpellTargetUnit, &Script_SpellTargetUnitHook, &Script_SpellTargetUnitOriginal},
+    };
 }

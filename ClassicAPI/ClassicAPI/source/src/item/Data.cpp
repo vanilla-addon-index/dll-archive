@@ -277,11 +277,14 @@ static void OnWorldTick() {
 
     // Refresh the carried-item set while there is queued work, at most
     // once per kOwnedRefreshMs — the set changes slowly and the walk is
-    // pointer-chasing, not free.
+    // pointer-chasing, not free. The queue decides an id's lane when it is
+    // queued, so a carried item a scan queued earlier moves up here.
     if (Cache::QueryLoad::PendingCount(Cache::QueryLoad::KIND_ITEM) > 0 &&
         (!g_ownedEverBuilt || Time::Clock::Elapsed(g_ownedBuiltMs, now) >= kOwnedRefreshMs)) {
         RebuildOwned();
         g_ownedBuiltMs = now;
+        for (int i = 0; i < g_ownedCount; ++i)
+            Cache::QueryLoad::Prioritize(Cache::QueryLoad::KIND_ITEM, g_owned[i]);
     }
 }
 

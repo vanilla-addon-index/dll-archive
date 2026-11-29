@@ -30,7 +30,6 @@
 #include "game.hpp"
 #include "offsets.hpp"
 
-#include <hadesmem/detail/alias_cast.hpp>
 
 #include <cstdint>
 
@@ -58,8 +57,22 @@ namespace game {
         }
     }
 
+    bool EventHasListeners(uint32_t eventCode) {
+        // The event table holds a 0x10-byte record per event code with its first listener node at +0xC.
+        // A null node or one with the low bit set (the list terminator) means no listeners; this is the
+        // test the client's own SignalEvent (0x703F50) makes before running any handler.
+        auto const table = *reinterpret_cast<uintptr_t *>(Offsets::Framescript_EventObject_Data);
+        auto const count = *reinterpret_cast<uint32_t *>(Offsets::Framescript_EventObject_Count);
+        if (table == 0 || eventCode >= count) {
+            return false;
+        }
+
+        auto const firstNode = *reinterpret_cast<uintptr_t *>(table + eventCode * 0x10 + 0xC);
+        return firstNode != 0 && (firstNode & 1) == 0;
+    }
+
     uintptr_t *GetObjectPtr(std::uint64_t guid) {
-        uintptr_t *(__stdcall *getObjectPtr)(std::uint64_t) = hadesmem::detail::AliasCast<decltype(getObjectPtr)>(
+        uintptr_t *(__stdcall *getObjectPtr)(std::uint64_t) = reinterpret_cast<decltype(getObjectPtr)>(
                 Offsets::GetObjectPtr);
 
         return getObjectPtr(guid);
@@ -164,10 +177,19 @@ namespace game {
     }
 
     std::uint64_t ClntObjMgrGetActivePlayerGuid() {
-        auto const getActivePlayer = hadesmem::detail::AliasCast<decltype(&ClntObjMgrGetActivePlayerGuid)>(
+        auto const getActivePlayer = reinterpret_cast<decltype(&ClntObjMgrGetActivePlayerGuid)>(
                 Offsets::GetActivePlayer);
 
         return getActivePlayer();
+    }
+
+    std::uint64_t GetPlayerGuid() {
+        auto const guid = ClntObjMgrGetActivePlayerGuid();
+        if (guid != 0) {
+            return guid;
+        }
+
+        return *reinterpret_cast<std::uint64_t *>(Offsets::SelectedCharacterGuid);
     }
 
     UnitFields *GetActivePlayerUnitFields() {
@@ -199,6 +221,28 @@ namespace game {
 
         uint64_t guid = *reinterpret_cast<uint64_t *>(unit + 12);
         return guid;
+    }
+
+    uint32_t UnitGetPrecastSpellId(uintptr_t *unit) {
+        if (!unit) {
+            return 0;
+        }
+
+        return *reinterpret_cast<uint32_t *>(reinterpret_cast<uintptr_t>(unit) + 0xC8C);
+    }
+
+    float UnitGetCombatReach(uintptr_t *unit) {
+        if (!unit) {
+            return 0.0f;
+        }
+
+        auto *unitFields = *reinterpret_cast<UnitFields **>(unit + 68);
+
+        if (unitFields == nullptr) {
+            return 0.0f;
+        }
+
+        return unitFields->combatReach;
     }
 
     uint64_t UnitGetTargetGuid(uintptr_t *unit) {

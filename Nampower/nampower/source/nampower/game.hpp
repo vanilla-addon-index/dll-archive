@@ -1609,88 +1609,6 @@ namespace game {
         CHAT_MSG_BATTLEGROUND = 546,
         CHAT_MSG_BATTLEGROUND_LEADER = 547,
         LOTTERY_ITEM_UPDATE = 548,
-
-        // ADDED EVENTS
-        SPELL_QUEUE_EVENT = 369,
-        SPELL_CAST_EVENT = 540,
-        SPELL_DAMAGE_EVENT_SELF = 549,
-        SPELL_DAMAGE_EVENT_OTHER = 550,
-
-        DEBUFF_ADDED_SELF = 551,
-        DEBUFF_REMOVED_SELF = 552,
-        DEBUFF_ADDED_OTHER = 553,
-        DEBUFF_REMOVED_OTHER = 554,
-
-        BUFF_ADDED_SELF = 555,
-        BUFF_REMOVED_SELF = 556,
-        BUFF_ADDED_OTHER = 557,
-        BUFF_REMOVED_OTHER = 558,
-
-        UNIT_DIED = 559,
-
-        AURA_CAST_ON_SELF = 560,
-        AURA_CAST_ON_OTHER = 561,
-
-        AUTO_ATTACK_SELF = 562,
-        AUTO_ATTACK_OTHER = 563,
-
-        SPELL_START_SELF = 564,
-        SPELL_START_OTHER = 565,
-
-        SPELL_GO_SELF = 566,
-        SPELL_GO_OTHER = 567,
-
-        SPELL_FAILED_SELF = 568,
-        SPELL_FAILED_OTHER = 569,
-
-        SPELL_DELAYED_SELF = 570,
-        SPELL_DELAYED_OTHER = 571,
-
-        SPELL_CHANNEL_START = 572,
-        SPELL_CHANNEL_UPDATE = 573,
-
-        SPELL_HEAL_BY_SELF = 574,
-        SPELL_HEAL_BY_OTHER = 575,
-        SPELL_HEAL_ON_SELF = 576,
-
-        SPELL_ENERGIZE_BY_SELF = 577,
-        SPELL_ENERGIZE_BY_OTHER = 578,
-        SPELL_ENERGIZE_ON_SELF = 579,
-
-        BUFF_UPDATE_DURATION_SELF = 580,
-        DEBUFF_UPDATE_DURATION_SELF = 581,
-
-        SPELL_MISS_SELF = 582,
-        SPELL_MISS_OTHER = 583,
-
-        UNIT_COMBAT_GUID = 584,
-        UNIT_NAME_UPDATE_GUID = 585,
-        UNIT_PORTRAIT_UPDATE_GUID = 586,
-        UNIT_MODEL_CHANGED_GUID = 587,
-        UNIT_INVENTORY_CHANGED_GUID = 588,
-
-        UNIT_PET_GUID = 589,
-        UNIT_HEALTH_GUID = 590,
-        UNIT_MANA_GUID = 591,
-        UNIT_RAGE_GUID = 592,
-        UNIT_ENERGY_GUID = 593,
-        UNIT_FLAGS_GUID = 594,
-        UNIT_AURA_GUID = 595,
-        UNIT_DYNAMIC_FLAGS_GUID = 596,
-        PLAYER_GUILD_UPDATE_GUID = 597,
-        KEY_DOWN = 598,
-        KEY_UP = 599,
-
-        UNIT_CASTEVENT = 600, // superwow
-
-        ENVIRONMENTAL_DMG_SELF = 650, // nampower
-        ENVIRONMENTAL_DMG_OTHER = 651, // nampower
-
-        DAMAGE_SHIELD_SELF  = 652, // nampower
-        DAMAGE_SHIELD_OTHER = 653, // nampower
-
-        SPELL_DISPEL_BY_SELF  = 654, // nampower
-        SPELL_DISPEL_BY_OTHER = 655, // nampower
     };
 
     /// Type of environmental damages
@@ -2108,6 +2026,9 @@ namespace game {
 
     uintptr_t *GetObjectPtr(std::uint64_t guid);
 
+    // True when at least one frame is registered for the event
+    bool EventHasListeners(uint32_t eventCode);
+
     std::uint32_t GetCastTime(void *unit, uint32_t spellId);
 
     CDuration *GetDurationObject(uint32_t durationIndex);
@@ -2128,6 +2049,10 @@ namespace game {
 
     std::uint64_t ClntObjMgrGetActivePlayerGuid();
 
+    // The local player's GUID also before the player object loads (addon load on the first login), from the
+    // character being entered; the player object itself may still be missing.
+    std::uint64_t GetPlayerGuid();
+
     UnitFields *GetActivePlayerUnitFields();
 
     std::uint64_t GetCurrentTargetGuid();
@@ -2137,6 +2062,12 @@ namespace game {
     uint64_t UnitGetGuid(uintptr_t *unit);
 
     C3Vector UnitGetPosition(uintptr_t *unit);
+
+    float UnitGetCombatReach(uintptr_t *unit);
+
+    // The spell whose precast visual the unit shows (+0xC8C), 0 for none. The client sets it when it plays a
+    // precast visual (0x60D020) and clears it when that spell ends (0x60D040).
+    uint32_t UnitGetPrecastSpellId(uintptr_t *unit);
 
     char *UnitGetName(uintptr_t *unit);
 

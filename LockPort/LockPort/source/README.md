@@ -1,13 +1,17 @@
 # LockPort
 
+[![LockPort.dll](https://img.shields.io/badge/LockPort.dll-Optional-yellow.svg)](native/README.md)
+[![ClassicAPI](https://img.shields.io/badge/ClassicAPI-Optional-yellow.svg)](https://github.com/brues-code/ClassicAPI)
+[![SuperWoW](https://img.shields.io/badge/SuperWoW-Optional-yellow.svg)](https://github.com/balakethelock/SuperWoW)
+[![Nampower](https://img.shields.io/badge/Nampower-Optional-yellow.svg)](https://github.com/brues-code/nampower)
+[![UnitXP SP3](https://img.shields.io/badge/UnitXP_SP3-Optional-yellow.svg)](https://github.com/brues-code/UnitXP_SP3)
+
 Warlock summoning for World of Warcraft 1.12 / Turtle WoW 1.18.
 This fork adds Auto Summon, raid-group assignments, and multi-warlock coordination.
 
-**Addon:** 3.9.3 · **Optional client mod:** LockPort.dll 1.2.1
+**Addon:** 3.9.6 · **Optional client mod:** LockPort.dll 1.2.1
 
 [Changelog](CHANGELOG.md)
-
-**3.9.3:** Fixed invalid chat escape errors when joining a group.
 
 ## Installation
 
@@ -54,7 +58,15 @@ selected raid groups, or claimed by another warlock.
 
 Chat Off keeps requests, summoning, and hidden addon coordination working.
 Its setting survives reloads. The window can be moved or locked; Classic and
-pfUI styles are available in Options.
+pfUI styles are available in Options. Classic window borders and header art
+follow ShaguTweaks' Golden UI or Darkened UI palette when active.
+
+Under **Options → Requests**, **Already here within** sets how close a player
+can be before LockPort skips summoning them. The outside and inside distances
+default to 30 yards and are saved per character. LockPort switches between them
+based on the warlock's location. Custom yardages use UnitXP SP3 or SuperWoW
+when they can measure the target. Otherwise LockPort uses the client's built-in
+interaction range of about 28 yards. Portal helpers keep their own range check.
 
 ## Auto Summon
 
@@ -64,8 +76,9 @@ hotkey. It waits for two nearby helpers, Soul Shards, and a ready target.
 ClassicAPI supplies movement and active-cast checks when available.
 
 Helpers still click the portal, and the target still accepts the summon.
-Auto turns off when you leave the group or reload. Enabling it also enables
-availability announcements; disabling it turns those announcements off.
+Auto turns off when you leave the group or reload. Enabling Auto turns Chat
+on before posting the availability announcement. Turning Auto off while
+still grouped posts **[LockPort] Summons are no longer available.**
 
 ## Group summoning
 
@@ -102,7 +115,7 @@ live multi-client validation is still pending. See the [test report](tests/COORD
 
 ## Messages and announcements
 
-All outgoing chat starts with **[LockPort]**. Summon announcements and whispers
+Outgoing chat starts with **[LockPort]** or **[LockPort Trivia]**. Summon announcements and whispers
 are sent after the ritual starts. Confirmed failures explain what prevented
 the summon; an interrupted channel alone is treated as an uncertain result.
 Status whispers explain repeat requests and queue position.
@@ -111,6 +124,12 @@ Options also control requests for nearby helpers and periodic
 **Summons are available — type 123** announcements. Availability announcements
 start off after login or reload, including when previously enabled manually.
 Use **Chat: Off** to silence outgoing chat while travelling.
+
+Auto Summon cycles through the **[LockPort Trivia]** reminders in order in
+raid chat outside combat, using your configured request word. Under
+**Options → Whispers & announcements**, set the minutes beside **Post
+LockPort Trivia in raid every** or uncheck it to turn trivia off. Trivia
+defaults to on with a one-minute interval. Both settings are saved per character.
 
 Raid instance checks use English zone names from the raid roster; that check
 is unavailable in parties. Repeated failures are throttled to reduce spam.
@@ -147,7 +166,7 @@ Bind **Summon Next** in Options or WoW's Key Bindings menu.
 | Nampower | Additional server-confirmed spell-failure events |
 | UnitXP SP3 | Precise distances and taskbar flashing |
 
-The DLL targets the inspected **32-bit OctoWoW 1.18.1** client signatures and
+Auto Summon requires **LockPort.dll 1.2.1**. The DLL targets the inspected **32-bit OctoWoW 1.18.1** client signatures and
 requires Lua-registration support from Nampower, SuperWoW, or ClassicAPI. Load
 LockPort.dll after those mods. See [client compatibility and build details](native/README.md).
 

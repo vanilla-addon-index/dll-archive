@@ -90,12 +90,15 @@ enum CastResult {
 };
 
 struct CastSpellParams {
-    /* Original cast spell function arguments */
     uint64_t castId;
 
-    uint32_t *casterUnit;
+    /* Original cast spell function arguments.
+     * Caster and item are stored by guid: the client can free their objects (e.g. on a loading screen)
+     * before a queued cast is replayed. */
+    uint64_t casterGuid;
     uint32_t spellId;
-    game::CGItem_C *item;
+    uint64_t itemGuid;
+    uint32_t itemId;
     uint64_t guid;
     /* *********************** */
 
@@ -106,6 +109,7 @@ struct CastSpellParams {
     CastType castType;
     uint32_t numRetries;
     CastResult castResult;
+    bool precastVisualSkipped = false; // the client did not play the precast visual when sending this cast
 };
 
 struct LastCastData {
@@ -118,9 +122,7 @@ struct LastCastData {
     uint32_t channelStartTimeMs; // event time in ms
     uint32_t onSwingStartTimeMs; // event time in ms
 
-    bool wasItem;
     bool wasOnGcd;
-    bool wasQueued;
 };
 
 struct CastData {

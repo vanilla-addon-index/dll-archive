@@ -2,12 +2,26 @@
 // Created by pmacc on 9/21/2024.
 //
 
+#include "custom_events.hpp"
 #include "spellcast.hpp"
 #include "helper.hpp"
 #include "offsets.hpp"
 #include "logging.hpp"
+#include "registration.hpp"
 
 namespace Nampower {
+    CGSpellBook_CastSpellT CGSpellBook_CastSpellOriginal = nullptr;
+    CGActionBar_UseActionT CGActionBar_UseActionOriginal = nullptr;
+    Spell_C_CastSpellT Spell_C_CastSpellOriginal = nullptr;
+    SendCastT SendCastOriginal = nullptr;
+    CancelSpellT CancelSpellOriginal = nullptr;
+    Spell_C_TargetSpellT Spell_C_TargetSpellOriginal = nullptr;
+    Spell_C_HandleTerrainClickT Spell_C_HandleTerrainClickOriginal = nullptr;
+    CGWorldFrame_OnLayerTrackTerrainT CGWorldFrame_OnLayerTrackTerrainOriginal = nullptr;
+
+    bool __fastcall Spell_C_CastSpellHook(uint32_t *casterUnit, uint32_t spellId, game::CGItem_C *item,
+                                          std::uint64_t guid);
+
     auto const APPLY_BUFFER_TO_GCD = false; // gcd issue seems fixed for now
     void SetReleaseAction(uint32_t input) {
         uint32_t activeControl = *reinterpret_cast<uint32_t *>(Offsets::CGInputControlGetActive);
@@ -47,15 +61,15 @@ namespace Nampower {
         CursorModelSetSequence(2); // CAST_CURSOR
     }
 
-    uint32_t Spell_C_HandleTerrainClickHook(hadesmem::PatchDetourBase *detour, game::CTerrainClickEvent *event) {
+    uint32_t __fastcall Spell_C_HandleTerrainClickHook(game::CTerrainClickEvent *event) {
         if (!gCastData.targetingSpellQueued) {
-            auto const handleTerrainClick = detour->GetTrampolineT<Spell_C_HandleTerrainClickT>();
+            auto const handleTerrainClick = Spell_C_HandleTerrainClickOriginal;
             return handleTerrainClick(event);
         }
         return 0;
     }
 
-    void CGWorldFrame_OnLayerTrackTerrainHook(hadesmem::PatchDetourBase *detour, void *thisptr, int dummy_edx,
+    void __fastcall CGWorldFrame_OnLayerTrackTerrainHook(void *thisptr, int dummy_edx,
                                               int param_1) {
         auto originalSpellId = *reinterpret_cast<uint32_t *>(Offsets::VisualSpellId);
         auto originalCasterGuid = *reinterpret_cast<uint64_t *>(Offsets::CasterGuid);
@@ -67,7 +81,7 @@ namespace Nampower {
             *reinterpret_cast<uint64_t *>(Offsets::CasterGuid) = game::ClntObjMgrGetActivePlayerGuid();
         }
 
-        auto const onLayerTrackTerrain = detour->GetTrampolineT<CGWorldFrame_OnLayerTrackTerrainT>();
+        auto const onLayerTrackTerrain = CGWorldFrame_OnLayerTrackTerrainOriginal;
         onLayerTrackTerrain(thisptr, dummy_edx, param_1);
 
         if (gCastData.targetingSpellQueued) {
@@ -76,19 +90,6 @@ namespace Nampower {
             // restore original caster guid
             *reinterpret_cast<uint64_t *>(Offsets::CasterGuid) = originalCasterGuid;
         }
-    }
-
-    float Spell_C_GetSpellRadiusHook(hadesmem::PatchDetourBase *detour) {
-        auto originalSpellId = *reinterpret_cast<uint32_t *>(Offsets::VisualSpellId);
-        if (gCastData.targetingSpellQueued) {
-            // switch out visual spellid to the queued spell so that we get the correct radius
-            *reinterpret_cast<uint32_t *>(Offsets::VisualSpellId) = gCastData.targetingSpellId;
-        }
-
-        auto const getSpellRadius = detour->GetTrampolineT<Spell_C_GetSpellRadiusT>();
-        auto radius = getSpellRadius();
-
-        return radius;
     }
 
     void TriggerQuickcast() {
@@ -106,12 +107,11 @@ namespace Nampower {
         }
     }
 
-    bool Spell_C_TargetSpellHook(hadesmem::PatchDetourBase *detour,
-                                 uint32_t *player,
+    bool __fastcall Spell_C_TargetSpellHook(uint32_t *player,
                                  uint32_t *spellId,
                                  uint32_t unk3,
                                  float unk4) {
-        auto const spellTarget = detour->GetTrampolineT<Spell_C_TargetSpellT>();
+        auto const spellTarget = Spell_C_TargetSpellOriginal;
         auto result = spellTarget(player, spellId, unk3, unk4);
 
         if (!result) {
@@ -156,7 +156,6 @@ namespace Nampower {
         gLastCastData.castTimeMs = castTime;
 
         gCastData.channeling = SpellIsChanneling(spell);
-        gLastCastData.wasQueued = false; // reset the last spell queued flag
 
         if (gCastData.channeling) {
             gCastData.channelDuration = GetChannelBaseDuration(spell);
@@ -169,7 +168,6 @@ namespace Nampower {
         auto lastCastParams = gCastHistory.peek();
         uint64_t lastCastId = 0;
         if (lastCastParams != nullptr) {
-            gLastCastData.wasItem = lastCastParams->item != nullptr;
             lastCastParams->castResult = CastResult::WAITING_FOR_SERVER;
             lastCastId = lastCastParams->castId;
         }
@@ -237,6 +235,26 @@ namespace Nampower {
         gLastCastData.startTimeMs = currentTime;
     }
 
+    void ReplayCast(const CastSpellParams &params) {
+        // look the caster and item up again, their objects may have been freed since the cast was saved
+        auto const casterUnit = params.casterGuid ? game::GetObjectPtr(params.casterGuid) : nullptr;
+        if (!casterUnit) {
+            DEBUG_LOG("Dropping queued cast of " << game::GetSpellName(params.spellId) << ", caster no longer exists");
+            return;
+        }
+
+        game::CGItem_C *item = nullptr;
+        if (params.itemGuid) {
+            item = reinterpret_cast<game::CGItem_C *>(game::ClntObjMgrObjectPtr(game::TYPEMASK_ITEM, params.itemGuid));
+            if (!item) {
+                DEBUG_LOG("Dropping queued cast of " << game::GetSpellName(params.spellId) << ", item no longer exists");
+                return;
+            }
+        }
+
+        Spell_C_CastSpellHook(casterUnit, params.spellId, item, params.guid);
+    }
+
     void CastQueuedNonGcdSpell() {
         if (gCastData.nonGcdSpellQueued) {
             auto nonGcdCastParams = gNonGcdCastQueue.pop();
@@ -247,12 +265,9 @@ namespace Nampower {
                 gCastData.targetingSpellQueued = false; // make sure this is off so SendCast is allowed
                 gCastData.targetingSpellId = 0;
                 gCastData.numRetries = nonGcdCastParams.numRetries;
-                Spell_C_CastSpellHook(castSpellDetour, nonGcdCastParams.casterUnit, nonGcdCastParams.spellId,
-                                      nonGcdCastParams.item, nonGcdCastParams.guid);
-                gLastCastData.wasQueued = true;
+                ReplayCast(nonGcdCastParams);
             } else {
                 DEBUG_LOG("Ignoring queued non gcd cast, no spell id");
-                gLastCastData.wasQueued = false;
             }
             TriggerSpellQueuedEvent(NON_GCD_QUEUE_POPPED, nonGcdCastParams.spellId);
             gCastData.nonGcdSpellQueued = !gNonGcdCastQueue.isEmpty();
@@ -271,12 +286,9 @@ namespace Nampower {
                 gCastData.targetingSpellQueued = false; // make sure this is off so SendCast is allowed
                 gCastData.targetingSpellId = 0;
                 gCastData.numRetries = gLastNormalCastParams.numRetries;
-                Spell_C_CastSpellHook(castSpellDetour, gLastNormalCastParams.casterUnit, gLastNormalCastParams.spellId,
-                                               gLastNormalCastParams.item, gLastNormalCastParams.guid);
-                gLastCastData.wasQueued = true;
+                ReplayCast(gLastNormalCastParams);
             } else {
                 DEBUG_LOG("Ignoring queued cast, no spell id");
-                gLastCastData.wasQueued = false;
             }
             TriggerSpellQueuedEvent(NORMAL_QUEUE_POPPED, gLastNormalCastParams.spellId);
             gCastData.normalSpellQueued = false;
@@ -296,18 +308,20 @@ namespace Nampower {
     }
 
     void SaveCastParams(CastSpellParams *params,
-                        uint32_t *casterUnit,
+                        uint64_t casterGuid,
                         uint32_t spellId,
-                        game::CGItem_C *item,
+                        uint64_t itemGuid,
+                        uint32_t itemId,
                         std::uint64_t guid,
                         uint32_t gcDCategory,
                         uint32_t castTimeMs,
                         uint32_t castStartTimeMs,
                         CastType castType,
                         uint32_t numRetries) {
-        params->casterUnit = casterUnit;
+        params->casterGuid = casterGuid;
         params->spellId = spellId;
-        params->item = item;
+        params->itemGuid = itemGuid;
+        params->itemId = itemId;
         params->guid = guid;
 
         params->gcdCategory = gcDCategory;
@@ -318,8 +332,8 @@ namespace Nampower {
     }
 
     void TriggerSpellQueuedEvent(QueueEvents queueEventCode, uint32_t spellId) {
-        ((int (__cdecl *)(int, char *, uint32_t, uint32_t)) Offsets::SignalEventParam)(
-            game::SPELL_QUEUE_EVENT, // SPELL_QUEUE_EVENT event we are adding
+        FireCustomEvent(
+            CustomEvent::SPELL_QUEUE_EVENT, // SPELL_QUEUE_EVENT event we are adding
             (char *) Offsets::IntIntParamFormat,
             queueEventCode,
             spellId);
@@ -335,8 +349,8 @@ namespace Nampower {
         }
         char *guidStr = ConvertGuidToString(guid);
 
-        ((int (__cdecl *)(int, char *, uint32_t, uint32_t, uint32_t, char *, uint32_t)) Offsets::SignalEventParam)(
-            game::SPELL_CAST_EVENT, // SPELL_CAST_EVENT event we are adding
+        FireCustomEvent(
+            CustomEvent::SPELL_CAST_EVENT, // SPELL_CAST_EVENT event we are adding
             format,
             result,
             spellId,
@@ -357,9 +371,9 @@ namespace Nampower {
         }
     }
 
-    void CGSpellBook_CastSpellHook(hadesmem::PatchDetourBase *detour, uint32_t spellSlot, int bookType,
+    void __fastcall CGSpellBook_CastSpellHook(uint32_t spellSlot, int bookType,
                                    uint64_t target) {
-        auto const cgSpellBookCastSpell = detour->GetTrampolineT<CGSpellBook_CastSpellT>();
+        auto const cgSpellBookCastSpell = CGSpellBook_CastSpellOriginal;
 
         // check for double cast to trigger quickcast on targeting spells
         if (gUserSettings.quickcastOnDoubleCast) {
@@ -403,7 +417,7 @@ namespace Nampower {
         cgSpellBookCastSpell(spellSlot, bookType, target);
     }
 
-    void CGActionBar_UseActionHook(hadesmem::PatchDetourBase *detour, uint32_t actionSlot, int param_2, int param_3) {
+    void __fastcall CGActionBar_UseActionHook(uint32_t actionSlot, int param_2, int param_3) {
         if (-1 > actionSlot && actionSlot < 120) {
             uint32_t refValue = 0;
 
@@ -441,17 +455,14 @@ namespace Nampower {
             }
         }
 
-        auto const useAction = detour->GetTrampolineT<CGActionBar_UseActionT>();
+        auto const useAction = CGActionBar_UseActionOriginal;
         return useAction(actionSlot, param_2, param_3);
     }
 
     bool
-    Spell_C_CastSpellHook(hadesmem::PatchDetourBase *detour, uint32_t *casterUnit, uint32_t spellId,
+    __fastcall Spell_C_CastSpellHook(uint32_t *casterUnit, uint32_t spellId,
                           game::CGItem_C *item,
                           std::uint64_t guid) {
-        // save the detour to allow quickly calling this hook
-        castSpellDetour = detour;
-
         // it is possible when spamming to attempt to cast before queues are processed
         processQueues();
 
@@ -465,14 +476,14 @@ namespace Nampower {
             DEBUG_LOG("Ignoring non active player cast of spell " << game::GetSpellName(spellId) << " " << spellId);
             // just call original function if caster is not the active player
             // happens with Doomguard rain of fire
-            auto const castSpell = detour->GetTrampolineT<Spell_C_CastSpellT>();
+            auto const castSpell = Spell_C_CastSpellOriginal;
             return castSpell(casterUnit, spellId, item, guid);
         }
 
         auto const spell = game::GetSpellInfo(spellId);
         if (!spell) {
             DEBUG_LOG("Spell info not found for spell id " << spellId);
-            auto const castSpell = detour->GetTrampolineT<Spell_C_CastSpellT>();
+            auto const castSpell = Spell_C_CastSpellOriginal;
             return castSpell(casterUnit, spellId, item, guid);
         }
         auto const spellIsOnSwing = SpellIsOnSwing(spell);
@@ -537,9 +548,12 @@ namespace Nampower {
         gLastCastData.attemptTimeMs = currentTime;
         gLastCastData.attemptSpellId = spellId;
 
+        auto const casterGuid = game::UnitGetGuid(casterUnit);
+        uint64_t itemGuid = 0;
         uint32_t itemId = 0;
         if (item) {
-            itemId = game::GetItemId(reinterpret_cast<game::CGItem_C *>(item));
+            itemGuid = item->object.m_obj->m_guid;
+            itemId = game::GetItemId(item);
         }
 
         DEBUG_LOG("Attempt cast " << spellName << " itemId " << itemId << " on guid " << guid << " target "
@@ -559,12 +573,12 @@ namespace Nampower {
 
         // on swing spells are independent of cast bar / gcd, handle them separately
         if (spellIsOnSwing) {
-            SaveCastParams(&gLastOnSwingCastParams, casterUnit, spellId, item, guid, spell->StartRecoveryCategory,
+            SaveCastParams(&gLastOnSwingCastParams, casterGuid, spellId, itemGuid, itemId, guid, spell->StartRecoveryCategory,
                            castTime,
                            currentTime, ON_SWING, 0);
 
             gCastHistory.pushFront({
-                gNextCastId, casterUnit, spellId, item, guidForHistory,
+                gNextCastId, casterGuid, spellId, itemGuid, itemId, guidForHistory,
                 spell->StartRecoveryCategory,
                 castTime,
                 currentTime,
@@ -575,7 +589,7 @@ namespace Nampower {
             gNextCastId++;
 
             // try to cast the spell
-            auto const castSpell = detour->GetTrampolineT<Spell_C_CastSpellT>();
+            auto const castSpell = Spell_C_CastSpellOriginal;
             auto ret = castSpell(casterUnit, spellId, item, guid);
 
             TriggerSpellCastEvent(ret, spellId, ON_SWING, guid, itemId);
@@ -600,7 +614,7 @@ namespace Nampower {
             return ret;
         }
 
-        auto const castSpell = detour->GetTrampolineT<Spell_C_CastSpellT>();
+        auto const castSpell = Spell_C_CastSpellOriginal;
 
         auto effectiveCastEndMs = EffectiveCastEndMs();
         auto remainingEffectiveCastTime = (effectiveCastEndMs > currentTime) ? effectiveCastEndMs - currentTime : 0;
@@ -623,7 +637,7 @@ namespace Nampower {
                 castType = CHANNEL;
             }
 
-            SaveCastParams(&gLastNormalCastParams, casterUnit, spellId, item, guid,
+            SaveCastParams(&gLastNormalCastParams, casterGuid, spellId, itemGuid, itemId, guid,
                            spell->StartRecoveryCategory,
                            castTime,
                            currentTime, castType, 0);
@@ -677,7 +691,7 @@ namespace Nampower {
                                         << spell->StartRecoveryCategory);
 
                                     gNonGcdCastQueue.push({
-                                                              0, casterUnit, spellId, item, guid,
+                                                              0, casterGuid, spellId, itemGuid, itemId, guid,
                                                               spell->StartRecoveryCategory,
                                                               castTime,
                                                               0,
@@ -713,7 +727,7 @@ namespace Nampower {
                                 << spell->StartRecoveryCategory);
 
                             gNonGcdCastQueue.push({
-                                                      0, casterUnit, spellId, item, guid,
+                                                      0, casterGuid, spellId, itemGuid, itemId, guid,
                                                       spell->StartRecoveryCategory,
                                                       castTime,
                                                       0,
@@ -752,7 +766,7 @@ namespace Nampower {
                                 << spell->StartRecoveryCategory);
 
                             gNonGcdCastQueue.push({
-                                                      0, casterUnit, spellId, item, guid,
+                                                      0, casterGuid, spellId, itemGuid, itemId, guid,
                                                       spell->StartRecoveryCategory,
                                                       castTime,
                                                       0,
@@ -834,7 +848,7 @@ namespace Nampower {
         }
 
         gCastHistory.pushFront({
-            gNextCastId, casterUnit, spellId, item, guidForHistory,
+            gNextCastId, casterGuid, spellId, itemGuid, itemId, guidForHistory,
             spell->StartRecoveryCategory,
             castTime,
             currentTime,
@@ -864,8 +878,6 @@ namespace Nampower {
                 DEBUG_LOG("Canceling spell cast due to previous spell having cast time of "
                     << gLastCastData.castTimeMs);
 
-                //JT: Suggest replacing CancelSpell with InterruptSpell (the API called when moving during casting).
-                // The address of InterruptSpell needs to be dug out. It could possibly fix the sometimes broken animations.
                 gCastData.cancellingSpell = true;
 
                 auto const cancelSpell = reinterpret_cast<CancelSpellT>(Offsets::CancelSpell);
@@ -895,7 +907,7 @@ namespace Nampower {
     }
 
     void
-    CancelSpellHook(hadesmem::PatchDetourBase *detour, bool failed, bool notifyServer,
+    __fastcall CancelSpellHook(bool failed, bool notifyServer,
                     game::SpellCastResult reason) {
         // avoid canceling spell cast if it failed due to cooldown
         if (gCastData.ignoreCancelDueToCooldown &&
@@ -913,15 +925,39 @@ namespace Nampower {
                 " notifyServer:" << notifyServer << " reason:" << int(reason));
         }
 
-        auto const cancelSpell = detour->GetTrampolineT<CancelSpellT>();
+        auto const cancelSpell = CancelSpellOriginal;
         return cancelSpell(failed, notifyServer, reason);
     }
 
-    void SendCastHook(hadesmem::PatchDetourBase *detour, game::SpellCast *cast, char unk) {
-        auto const sendCast = detour->GetTrampolineT<SendCastT>();
+    void __fastcall SendCastHook(game::SpellCast *cast, char unk) {
+        // After sending, the client plays the player's precast visual only when the spell differs from the
+        // one the player unit still shows. Chaining the same spell before the previous cast's SMSG_SPELL_GO
+        // clears it skips the visual; SpellStartHandlerHook repairs it.
+        auto const playerGuid = game::ClntObjMgrGetActivePlayerGuid();
+        auto const precastVisualSkipped = unk == 0 && cast->caster == playerGuid &&
+                                          game::UnitGetPrecastSpellId(game::GetObjectPtr(playerGuid)) ==
+                                          static_cast<uint32_t>(cast->spellId);
+
+        auto const sendCast = SendCastOriginal;
         sendCast(cast, unk);
 
         auto const spell = game::GetSpellInfo(cast->spellId);
         BeginCast(gCastData.attemptedCastTimeMs, spell, cast);
+
+        auto const castParams = gCastHistory.peek();
+        if (castParams && castParams->spellId == static_cast<uint32_t>(cast->spellId)) {
+            castParams->precastVisualSkipped = precastVisualSkipped;
+        }
     }
+
+    const HookRegistration kHooks[] = {
+        {Offsets::CGSpellBook_CastSpell, &CGSpellBook_CastSpellHook, &CGSpellBook_CastSpellOriginal},
+        {Offsets::CGActionBar_UseAction, &CGActionBar_UseActionHook, &CGActionBar_UseActionOriginal},
+        {Offsets::Spell_C_CastSpell, &Spell_C_CastSpellHook, &Spell_C_CastSpellOriginal},
+        {Offsets::SendCast, &SendCastHook, &SendCastOriginal},
+        {Offsets::CancelSpell, &CancelSpellHook, &CancelSpellOriginal},
+        {Offsets::Spell_C_TargetSpell, &Spell_C_TargetSpellHook, &Spell_C_TargetSpellOriginal},
+        {Offsets::Spell_C_HandleTerrainClick, &Spell_C_HandleTerrainClickHook, &Spell_C_HandleTerrainClickOriginal},
+        {Offsets::CGWorldFrame_OnLayerTrackTerrain, &CGWorldFrame_OnLayerTrackTerrainHook, &CGWorldFrame_OnLayerTrackTerrainOriginal},
+    };
 }
