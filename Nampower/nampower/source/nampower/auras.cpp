@@ -5,7 +5,6 @@
 #include "custom_events.hpp"
 #include "auras.hpp"
 #include "offsets.hpp"
-#include "logging.hpp"
 #include "game.hpp"
 #include "helper.hpp"
 #include "registration.hpp"
@@ -17,26 +16,8 @@ namespace Nampower {
     UnitCombatLogUnitDeadT UnitCombatLogUnitDeadOriginal = nullptr;
     CGBuffBar_UpdateDurationT CGBuffBar_UpdateDurationOriginal = nullptr;
 
-    constexpr uint32_t SPELL_AURA_TRACK_CREATURES = 44;
-    constexpr uint32_t SPELL_AURA_TRACK_RESOURCES = 45;
-    constexpr uint32_t SPELL_AURA_TRACK_STEALTHED = 151;
-
-    uint32_t gAuraExpirationTime[MAX_AURA_SLOTS] = {};
-
-    static bool IsTrackingAura(const game::SpellRec *spellRec) {
-        if (!spellRec) {
-            return false;
-        }
-
-        for (uint32_t auraName: spellRec->EffectApplyAuraName) {
-            if (auraName == SPELL_AURA_TRACK_CREATURES ||
-                auraName == SPELL_AURA_TRACK_RESOURCES ||
-                auraName == SPELL_AURA_TRACK_STEALTHED) {
-                return true;
-            }
-        }
-
-        return false;
+    uint32_t *AuraExpiryTimes() {
+        return reinterpret_cast<uint32_t *>(Offsets::AuraExpiryTimes);
     }
 
     bool IsAuraHiddenForLua(uint32_t spellId) {
@@ -44,37 +25,18 @@ namespace Nampower {
             return true;
         }
 
+        // UnitBuff and UnitDebuff skip a spell with no row, and one the client's display test refuses: the hidden
+        // attributes, a tracking aura, or an aura vision the player lacks
         auto const *spellRec = game::GetSpellInfo(spellId);
-        if (!spellRec) {
-            return false;
-        }
-
-        if ((spellRec->Attributes & game::SPELL_ATTR_HIDDEN_CLIENTSIDE) != 0) {
-            return true;
-        }
-
-        if ((spellRec->AttributesEx & game::SPELL_ATTR_EX_NO_AURA_ICON) != 0) {
-            return true;
-        }
-
-        if (IsTrackingAura(spellRec)) {
-            return true;
-        }
-
-        return false;
+        auto const isAuraDisplayable = reinterpret_cast<IsAuraDisplayableT>(Offsets::IsAuraDisplayable);
+        return !spellRec || !isAuraDisplayable(spellRec);
     }
 
-    static bool IsAuraVisibleInPackedFlags(const game::UnitFields *unitFields, uint32_t slot, uint8_t *packedOut = nullptr,
-                                    uint8_t *nibbleOut = nullptr) {
+    static bool IsAuraVisibleInPackedFlags(const game::UnitFields *unitFields, uint32_t slot) {
+        // a nibble of flags per slot
         auto *auraFlags = reinterpret_cast<const uint8_t *>(unitFields->auraFlags);
         uint8_t packedSlotFlags = auraFlags[slot / 2];
         uint8_t nibble = (slot & 1u) != 0 ? (packedSlotFlags >> 4) : packedSlotFlags;
-        if (packedOut) {
-            *packedOut = packedSlotFlags;
-        }
-        if (nibbleOut) {
-            *nibbleOut = nibble;
-        }
         return (nibble & 0x0Eu) != 0; // (flags & (NEGATIVE | PASSIVE | PERMANENT)) != 0
     }
 
@@ -88,10 +50,7 @@ namespace Nampower {
             return true;
         }
 
-        uint8_t packedSlotFlags = 0;
-        uint8_t nibble = 0;
-        bool isVisible = IsAuraVisibleInPackedFlags(unitFields, slot, &packedSlotFlags, &nibble);
-        return !isVisible;
+        return !IsAuraVisibleInPackedFlags(unitFields, slot);
     }
 
     static bool IsHiddenAura(const game::UnitFields *unitFields, uint32_t slot, uint32_t spellId, uint32_t state) {
@@ -138,15 +97,6 @@ namespace Nampower {
         // Trigger the appropriate event based on buff/debuff, add/remove, and self/other
         CustomEvent eventToTrigger;
 
-        auto *unitFields = *reinterpret_cast<game::UnitFields **>(unit + 68);
-
-        auto auraLevels = unitFields->auraLevels;
-        auto auraStacks = unitFields->auraApplications;
-        int luaUnitSlot = CalculateLuaUnitSlotFromAuraSlot(unitFields, slot);
-
-        auto luaStacks = (state == 1) ? auraStacks[slot] : auraStacks[slot] + 1;
-        // for some crazy reason the stack count is 0 indexed but also 0 instead of -1 when removed
-
         if (isBuff) {
             if (wasAdded) {
                 // Buff added
@@ -165,16 +115,26 @@ namespace Nampower {
             }
         }
 
+        auto *unitFields = game::GetUnitFields(unit);
+        if (!unitFields || !CustomEventHasListeners(eventToTrigger)) {
+            return;
+        }
+
+        auto auraLevels = unitFields->auraLevels;
+        auto auraStacks = unitFields->auraApplications;
+
+        // for some crazy reason the stack count is 0 indexed but also 0 instead of -1 when removed
+        auto luaStacks = (state == 1) ? auraStacks[slot] : auraStacks[slot] + 1;
+
         bool isHidden = IsHiddenAura(unitFields, slot, spellId, state);
-        static char format[] = "%s%d%d%d%d%d%d";
-        char *guidStr = ConvertGuidToString(isSelf ? playerGuid : unitGuid);
-        int eventLuaSlot = isHidden ? 0 : luaUnitSlot;
+        GuidString const guidStr{unitGuid};
+        // a hidden aura has no slot in the client's aura list
+        int eventLuaSlot = isHidden ? 0 : CalculateLuaUnitSlotFromAuraSlot(unitFields, slot);
 
         // Trigger the event with spellId as parameter
         FireCustomEvent(
             eventToTrigger,
-            format,
-            guidStr,
+            guidStr.c_str(),
             eventLuaSlot,
             spellId,
             luaStacks,
@@ -182,7 +142,6 @@ namespace Nampower {
             slot,
             state);
 
-        FreeGuidString(guidStr);
     }
 
     void __fastcall CGUnit_C_OnAuraRemovedHook(uintptr_t *unit, void *dummy_edx, uint32_t slot,
@@ -209,18 +168,22 @@ namespace Nampower {
                                           uint8_t stackCount) {
         auto const onAuraStacksChanged = CGUnit_C_OnAuraStacksChangedOriginal;
 
-        // Get spell ID from the aura slot
-        auto *unitFields = *reinterpret_cast<game::UnitFields **>(unit + 68);
-        auto auras = unitFields->aura;
-        uint32_t spellId = auras[slot];
-
-        // Check if stacks increased or decreased (auraApplications is 0-indexed, convert to 1-indexed)
-        uint8_t currentStacks = unitFields->auraApplications[slot];
-
         // Call the original function
         onAuraStacksChanged(unit, dummy_edx, slot, stackCount);
 
-        bool wasAdded = stackCount < currentStacks;
+        // The fields hold the new values by now; stackCount is the old count
+        auto *unitFields = game::GetUnitFields(unit);
+        if (!unitFields) {
+            return;
+        }
+        uint32_t spellId = unitFields->aura[slot];
+
+        // the count falls to 0 when the aura goes, which its removal event already reports
+        if (spellId == 0) {
+            return;
+        }
+
+        bool wasAdded = stackCount < unitFields->auraApplications[slot];
 
         TriggerAuraEvent(unit, slot, spellId, wasAdded, 2);
     }
@@ -231,11 +194,9 @@ namespace Nampower {
         // Call the original function
         updateDuration(auraSlot, durationMs);
 
-        // Store expiration time indexed by aura slot
+        // the original stored the expiry for a slot below 48
         if (auraSlot < MAX_AURA_SLOTS) {
-            auto now = static_cast<uint32_t>(GetWowTimeMs() & 0xFFFFFFFF);
-            uint32_t expirationTime = durationMs > 0 ? now + durationMs : 0;
-            gAuraExpirationTime[auraSlot] = expirationTime;
+            uint32_t expirationTime = durationMs > 0 ? AuraExpiryTimes()[auraSlot] : 0;
 
             bool isBuff = auraSlot < 32;
             CustomEvent eventToTrigger = isBuff ? CustomEvent::BUFF_UPDATE_DURATION_SELF : CustomEvent::DEBUFF_UPDATE_DURATION_SELF;
@@ -246,10 +207,8 @@ namespace Nampower {
                 spellId = unitFields->aura[auraSlot];
             }
 
-            static char format[] = "%d%d%d%d";
             FireCustomEvent(
                 eventToTrigger,
-                format,
                 auraSlot,
                 durationMs,
                 expirationTime,
@@ -264,15 +223,12 @@ namespace Nampower {
         unitCombatLogUnitDead(guid);
 
         // Trigger UNIT_DIED event
-        static char format[] = "%s";
-        char *guidStr = ConvertGuidToString(guid);
+        GuidString const guidStr{guid};
 
         FireCustomEvent(
             CustomEvent::UNIT_DIED,
-            format,
-            guidStr);
+            guidStr.c_str());
 
-        FreeGuidString(guidStr);
     }
 
     const HookRegistration kHooks[] = {

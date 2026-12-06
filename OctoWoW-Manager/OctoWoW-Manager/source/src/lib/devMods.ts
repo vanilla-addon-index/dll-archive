@@ -69,5 +69,12 @@ export const MOD_CATALOG = [
     "category": "Audio",
     "description": "Silenced the annoying duck quack loop.",
     "file": "Data/patch-X.mpq"
+  },
+  {
+    "id": "mute-repair-bot",
+    "title": "Mute Field Repair Bot 75B",
+    "category": "Audio",
+    "description": "Silences the Field Repair Bot 75B’s footsteps.",
+    "file": "Data/patch-u.mpq"
   }
 ];

@@ -153,7 +153,7 @@ export const api = {
     checkModUpdates: (online = true) => invoke<ModStatus[]>('check_mod_updates', { online }),
     catalogModInstall: (id: string) => invoke<JobId>('catalog_mod_install', { id }),
     catalogModToggle: (id: string, enabled: boolean) => invoke<void>('catalog_mod_toggle', { id, enabled }),
-    checkPluginUpdates: (sources: Settings['pluginSources']) => invoke<PluginUpstreamCheck>('check_plugin_updates', { sources }),
+    checkPluginUpdates: () => invoke<PluginUpstreamCheck>('check_plugin_updates'),
 	getSettings: () => invoke<Settings>('get_settings'),
 	saveSettings: (settings: Settings) => invoke<void>('save_settings', { settings }),
 	validateGameDir: (path: string) => invoke<ClientInfo>('validate_game_dir', { path }),

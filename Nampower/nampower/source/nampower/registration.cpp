@@ -5,6 +5,8 @@
 #include <MinHook.h>
 
 namespace Nampower {
+    using FrameScript_RegisterFunctionT = void (__fastcall *)(char *name, uintptr_t *func);
+
     bool QueueHook(Offsets target, void *hook, void **original) {
         auto const address = reinterpret_cast<LPVOID>(static_cast<uintptr_t>(target));
 
@@ -36,7 +38,6 @@ namespace Nampower {
 
         for (auto *function = LuaFunctionRegistration::Head(); function; function = function->Next()) {
             if (function->scope == scope || function->scope == LuaScope::GameAndGlue) {
-                DEBUG_LOG("Registering " << function->name);
                 // the client copies the name
                 registerFunction(const_cast<char *>(function->name), reinterpret_cast<uintptr_t *>(function->function));
             }

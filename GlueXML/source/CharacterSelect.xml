@@ -1,6 +1,23 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
 ..\FrameXML\UI.xsd">
 	<Script file="CharacterSelect.lua"/>
+	<Button name="CharSelectMoveButtonTemplate" virtual="true" hidden="true">
+		<Size>
+			<AbsDimension x="24" y="24"/>
+		</Size>
+		<!-- insets to stop a flickering bug when mousing right on the edge -->
+		<HitRectInsets>
+			<AbsInset left="1" right="1" top="1" bottom="1"/>
+		</HitRectInsets>
+		<Scripts>
+			<OnEnter>
+				CharacterSelectMoveButton_OnEnter();
+			</OnEnter>
+			<OnLeave>
+				CharacterSelectMoveButton_OnLeave();
+			</OnLeave>
+		</Scripts>
+	</Button>
 	<Button name="CharSelectCharacterButtonTemplate" virtual="true" hidden="true">
 		<Size>
 			<AbsDimension x="256" y="70"/>
@@ -48,8 +65,98 @@
 					</Layer>
 				</Layers>
 			</Frame>
+			<Button name="$parentMoveUp" inherits="CharSelectMoveButtonTemplate">
+				<Anchors>
+					<Anchor point="TOPRIGHT">
+						<Offset>
+							<AbsDimension x="-35" y="-4"/>
+						</Offset>
+					</Anchor>
+				</Anchors>
+				<Scripts>
+					<OnClick>
+						CharacterSelectMoveButton_OnClick(-1);
+					</OnClick>
+				</Scripts>
+				<NormalTexture file="Interface\GlueXML\Art\Glue-Char-Up">
+					<Size>
+						<AbsDimension x="32" y="32"/>
+					</Size>
+					<Anchors>
+						<Anchor point="CENTER"/>
+					</Anchors>
+				</NormalTexture>
+				<PushedTexture file="Interface\GlueXML\Art\Glue-Char-Up">
+					<Size>
+						<AbsDimension x="32" y="32"/>
+					</Size>
+					<Anchors>
+						<Anchor point="CENTER">
+							<Offset>
+								<AbsDimension x="1" y="-1"/>
+							</Offset>
+						</Anchor>
+					</Anchors>
+				</PushedTexture>
+				<HighlightTexture file="Interface\GlueXML\Art\Glue-Char-Up-Glow">
+					<Size>
+						<AbsDimension x="32" y="32"/>
+					</Size>
+					<Anchors>
+						<Anchor point="CENTER"/>
+					</Anchors>
+				</HighlightTexture>
+			</Button>
+			<Button name="$parentMoveDown" inherits="CharSelectMoveButtonTemplate">
+				<Anchors>
+					<Anchor point="BOTTOMRIGHT">
+						<Offset>
+							<AbsDimension x="-35" y="18"/>
+						</Offset>
+					</Anchor>
+				</Anchors>
+				<Scripts>
+					<OnClick>
+						CharacterSelectMoveButton_OnClick(1);
+					</OnClick>
+				</Scripts>
+				<NormalTexture file="Interface\GlueXML\Art\Glue-Char-Down">
+					<Size>
+						<AbsDimension x="32" y="32"/>
+					</Size>
+					<Anchors>
+						<Anchor point="CENTER"/>
+					</Anchors>
+				</NormalTexture>
+				<PushedTexture file="Interface\GlueXML\Art\Glue-Char-Down">
+					<Size>
+						<AbsDimension x="32" y="32"/>
+					</Size>
+					<Anchors>
+						<Anchor point="CENTER">
+							<Offset>
+								<AbsDimension x="1" y="-1"/>
+							</Offset>
+						</Anchor>
+					</Anchors>
+				</PushedTexture>
+				<HighlightTexture file="Interface\GlueXML\Art\Glue-Char-Down-Glow">
+					<Size>
+						<AbsDimension x="32" y="32"/>
+					</Size>
+					<Anchors>
+						<Anchor point="CENTER"/>
+					</Anchors>
+				</HighlightTexture>
+			</Button>
 		</Frames>
 		<Scripts>
+			<OnEnter>
+				CharacterSelectButton_OnEnter();
+			</OnEnter>
+			<OnLeave>
+				CharacterSelectButton_OnLeave();
+			</OnLeave>
 			<OnClick>
 				CharacterSelectButton_OnClick();
 			</OnClick>

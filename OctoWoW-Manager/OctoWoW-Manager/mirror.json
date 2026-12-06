@@ -9,7 +9,7 @@
     "url": "https://octowow.st/git/OEVG/OctoWoW-Manager",
     "api": "https://octowow.st/git/api/v1/repos/OEVG/OctoWoW-Manager"
   },
-  "commit": "f6b96c8bb029ad0db9120803c748a14cabc0f34e",
+  "commit": "f02f6fc5f2b87e99590c0a37e6924f4059c20abb",
   "sourceFiles": {
     ".gitattributes.upstream": {
       "sha256": "c384ed8d784f15c839ef9c43198a6a95bba94d2440631a854a650dcf2e60721e",
@@ -24,8 +24,8 @@
       "bytes": 65
     },
     "CHANGELOG.md": {
-      "sha256": "0837aee7d0cf0e78b80859d316a598d0b1a738281fcfc4f065238090e325bba8",
-      "bytes": 5222
+      "sha256": "f5b744300c28356fad52e12f9e02d960a1945d579e6b5971fc3665bf4833d22f",
+      "bytes": 6109
     },
     "DESIGN.md": {
       "sha256": "3e60150d19b3f118340eac525cef28897b11e281ec03467074805bf5cccfd55b",
@@ -84,16 +84,16 @@
       "bytes": 34570
     },
     "package-lock.json": {
-      "sha256": "22d2c13888450f3005cbf34199614ca76b38a6bf6006dfe3e81385ad58ce6e1e",
+      "sha256": "54ce991fb32d892aaa43a64b37a148947c2cab386fa97ae72c36bae5c82c1777",
       "bytes": 90453
     },
     "package.json": {
-      "sha256": "75c42e3ca98ee2fd5b66a73c2146b7f70a8815d85551134579a7d84583c8d741",
+      "sha256": "37ad909d2c44b24d09d8ad5d86d0540ab09030595812f5f1d762699414c7f785",
       "bytes": 778
     },
     "README.md": {
-      "sha256": "c7b3f8e0dd4cc076f86d68eb2d8d025772fee69d66b895f64569480685a3ba4d",
-      "bytes": 4903
+      "sha256": "c67c9a87091844ce064568e122a54488373a4092b5bbf8d9cff4c0875843ce5d",
+      "bytes": 5101
     },
     "run-dev.bat": {
       "sha256": "8b5cb2cad78e4a0cd6252f06d0e85c0e33128bba98c755ea7fafb19172708a29",
@@ -136,24 +136,24 @@
       "bytes": 1055
     },
     "src/lib/devCatalog.ts": {
-      "sha256": "82d0fc8cc1fb371c2de81feb6654d2650ce0f07b358803f4e9ac973839920055",
-      "bytes": 2757
+      "sha256": "573c5ae244507643f55cb87bbe2b5d4bdcfdbf4888789503f88128ac86719721",
+      "bytes": 2788
     },
     "src/lib/devMock.ts": {
-      "sha256": "80767710a5a4dbd79e8f0a9e1943bb360b5fe949bab52b0d65d9cd5852a7cff9",
-      "bytes": 11486
+      "sha256": "e4247172ae2d41edf5c921822b02ba5f9f7c370a3b6de653fcc0f9434e1705e8",
+      "bytes": 11416
     },
     "src/lib/devMods.ts": {
-      "sha256": "0f27483c85a1661d76e8b9d13c2cee7f9079cfd8da24cac9950b89e493c54178",
-      "bytes": 2939
+      "sha256": "b68c9a80b635636d1f49c91c2732198b86a187f72591e11249c5ae15c26015e3",
+      "bytes": 3146
     },
     "src/lib/dialog.tsx": {
       "sha256": "11716c30e5efe7c484ff88fd788ff0af8fc71e66d9153dab8ab8fd0d4c377ee1",
       "bytes": 2802
     },
     "src/lib/ipc.ts": {
-      "sha256": "7516797b74daa35714104889cc0e2b24c93d22071b43947a098e8d01e92d5fad",
-      "bytes": 7560
+      "sha256": "6ea840213323b5ebcb6dc37dd6bcb38a9821549edf21a820401f4c526450072b",
+      "bytes": 7513
     },
     "src/lib/jobs.tsx": {
       "sha256": "686ec7eff9e3dc72f308220e7623b6a8d3e0cd0265d46d8fb2010ef2f871f70e",
@@ -176,12 +176,12 @@
       "bytes": 18524
     },
     "src/pages/ClientTweaks.tsx": {
-      "sha256": "c02fbd5f24cd986d369b3d6af1c01954556e52d40e30e38c93ccb411cb61bfac",
-      "bytes": 11504
+      "sha256": "65cdbba51ee68767da0cdcf49d5bb896ce49e2bff75e0f93d6957162cce7c72b",
+      "bytes": 11575
     },
     "src/pages/GameMods.tsx": {
-      "sha256": "3711caa9518f6345b07ee7b9909a23262fd899e6fc757dbcf5d921dc6ee92758",
-      "bytes": 14280
+      "sha256": "ff1ad4182eef6abeb0f7b56592ae433adfcffaf71fa58e06b2d4a9e47fadbb04",
+      "bytes": 14381
     },
     "src/pages/GameSettings.tsx": {
       "sha256": "18261f751384fd8d2bb3f8b0f0244afef62b8bdd65226c8f17b4ab28f742711f",
@@ -203,21 +203,17 @@
       "sha256": "487059eaf8a947b80f20a9aacac038a5047b2ad69d2401b827376c67d6fe847f",
       "bytes": 39
     },
-    "src-tauri/bundled-plugin-versions.json": {
-      "sha256": "7181a0ffd330522e57308a739a1637f6d2c7e269dadd69fbc6bf5318366ff338",
-      "bytes": 53
-    },
     "src-tauri/capabilities/default.json": {
       "sha256": "d97eee459af65708dc53961b7b9766eb86c2b6040aa88d5218a357f8a0f27385",
       "bytes": 357
     },
     "src-tauri/Cargo.lock": {
-      "sha256": "5829edd74492198ad051ec4a0081d03683dd28f3f653e6965b3dc96ca391b84c",
-      "bytes": 165002
+      "sha256": "9a97dc8d18547dc657925e595f84103da39924f17550a814aa85a9fbd60c11b3",
+      "bytes": 178392
     },
     "src-tauri/Cargo.toml": {
-      "sha256": "dc303e85431be8d8251d951da3f3a9e45e62c96a4883c8e7286933a72b581e04",
-      "bytes": 1240
+      "sha256": "c9be245b10d6d94f2af6c90520b76a120bc40d0dea8f486d2077ee279d203aec",
+      "bytes": 1298
     },
     "src-tauri/icons/128x128.png": {
       "sha256": "ee250fa15f0242b5b2680f395121215beb330849b2b1f2e9014266018b37a18e",
@@ -266,82 +262,6 @@
     "src-tauri/payload/dxvk.conf": {
       "sha256": "acba21bf22e14e2861974aedd3be6ba96211eff8e089deaf1a088f9141b6db21",
       "bytes": 3891
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/helper.lua": {
-      "sha256": "ab959f0c06406c16e337ba18360ffa6c5a6abdd14a6d84f726d473657e1518f5",
-      "bytes": 33706
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/img.png": {
-      "sha256": "291ae52aa2d9a703bf34a95085ca1377669fc2f30904c0ed2cfa8f8b79500d52",
-      "bytes": 18926
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceAddon-2.0/AceAddon-2.0.lua": {
-      "sha256": "6561a1a96465f5276c784989a2c989e21b1b8f666391fccf4b64ab87a0a63d54",
-      "bytes": 34783
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceConsole-2.0/AceConsole-2.0.lua": {
-      "sha256": "e79a393e9ec88e1f2618e4768dd61b8c81e09fb9457b97f00266cdb9d652f1b0",
-      "bytes": 67656
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceDB-2.0/AceDB-2.0.lua": {
-      "sha256": "a57404bbff9dab8d53ff5e1752219a8c8e7042c0ebcb2edd6b5a7eaf8b9d39c8",
-      "bytes": 45257
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceDebug-2.0/AceDebug-2.0.lua": {
-      "sha256": "2b2eea5d384b15264cce5883a170815f558ccadb72b0343d9dcbf0a3cbd2baac",
-      "bytes": 8049
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceEvent-2.0/AceEvent-2.0.lua": {
-      "sha256": "1a2c79dd8db1f2fcf290297bdb5e731b013f94eef4cbc1e7213872ea60e90b43",
-      "bytes": 28954
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceHook-2.1/AceHook-2.1.lua": {
-      "sha256": "1a837a24dd8af5b4ee51011fe99e8fde7e39b1af3ba908535a4cb445174eb79e",
-      "bytes": 16946
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceLibrary/AceLibrary.lua": {
-      "sha256": "09cfc0b69a0feb644fa1a9e5fc6715a4e76e0b2f6c7c04a3a0ea693d633770cd",
-      "bytes": 23114
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceLocale-2.2/AceLocale-2.2.lua": {
-      "sha256": "f751df94f961870d2e35818a6f5774f7441786958ee6fd8adf227479f896a385",
-      "bytes": 15957
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceModuleCore-2.0/AceModuleCore-2.0.lua": {
-      "sha256": "a3de67878b122a9f6c937462b9641f7a029b55605107f2db03953fe7a1d412ff",
-      "bytes": 13981
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/AceOO-2.0/AceOO-2.0.lua": {
-      "sha256": "0447ac520cae9b5f9544f9619c23a89c0e192bc7891763e2a0269a5d664f79df",
-      "bytes": 30469
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/Dewdrop/Dewdrop-2.0.lua": {
-      "sha256": "c51aa331b91d1bc7f8023f8c02814a0556e39a39d392f5029b06bf0aee266664",
-      "bytes": 82495
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/FuBarPlugin/FuBarPlugin-2.0.lua": {
-      "sha256": "9102d327901e72e0523f7d21c989c32cd698a7b6d66e5cb0bf5cdff3eef5f73b",
-      "bytes": 44995
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/libs/Tablet/Tablet-2.0.lua": {
-      "sha256": "2456e593be577cdd8340cd0edc1fce94926a1f9e7dee7f26798bf8b3128dbf06",
-      "bytes": 83748
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/Localization.lua": {
-      "sha256": "b09941a3d613871e39d074aa76c0174aa834a68c1f272259f04555aabc9fff21",
-      "bytes": 30612
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/NampowerSettings.toc": {
-      "sha256": "09496e19aa3eed644fa3c46e5080d716e6abe5a7f4ce7d1ad843efce4b6634fd",
-      "bytes": 953
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/README.md": {
-      "sha256": "0fe4f0926262b2daef4c6e035bdebbf58e04179a7b2a83e4f7be777d5e953d7b",
-      "bytes": 978
-    },
-    "src-tauri/payload/Interface/Addons/nampowersettings/settings.lua": {
-      "sha256": "625bad674a820070f1bc956d7bc5f031a5feecbf47c4cb67d4555f975057b758",
-      "bytes": 41282
     },
     "src-tauri/payload/Interface/Addons/perfboostsettings/.gitignore.upstream": {
       "sha256": "0a44bd2b8e7c35cfad385b8f440c3ec6ebcf8bd10248cf5925d2ceacc92f8078",
@@ -535,10 +455,6 @@
       "sha256": "4077e5714dba8d32862f89e455c07bfa75b9eec87bcd9b0539ba6218315561ad",
       "bytes": 26640
     },
-    "src-tauri/payload/nampower.dll": {
-      "sha256": "867ee7334fb50041548d37c5dffcb5b292a6a2d07332e8e11c5851c4842e78a9",
-      "bytes": 1033216
-    },
     "src-tauri/payload/VanillaFixes.exe": {
       "sha256": "228d7bb5e3b5b0c2062d6c5f40c38c2a173e4c80d8a5d9e4077be800431b48a3",
       "bytes": 88576
@@ -556,16 +472,16 @@
       "bytes": 7170
     },
     "src-tauri/src/commands/game.rs": {
-      "sha256": "c4430fe184938acc03d691758d4496f3b354ab955536cc9a07bbc22c7b5f287d",
-      "bytes": 3836
+      "sha256": "53214d4ee6e833038131a201bd442e9cc0bbaf2c51bdd198cdc68ee1e525cbbb",
+      "bytes": 3927
     },
     "src-tauri/src/commands/mod.rs": {
       "sha256": "e81eadafa3a6a990e7545a031d0ba44d24e910ad24f5d7f132e0159934853037",
       "bytes": 1479
     },
     "src-tauri/src/commands/mods.rs": {
-      "sha256": "09f373a6aef5bf1abf8a5863b6640be923411835b2819175f96dfef98ccb2679",
-      "bytes": 4845
+      "sha256": "7c14ab5f0a6aa85dd8494d96d1a0492928afef962a798ffd8ae4d11c09ee55e8",
+      "bytes": 4437
     },
     "src-tauri/src/config.rs": {
       "sha256": "03538e5bfd0f90adec969fc76bc9085064d4ff60bd69df9acf6e2c3351cb5bae",
@@ -580,8 +496,8 @@
       "bytes": 1759
     },
     "src-tauri/src/core/apply.rs": {
-      "sha256": "4f1bc7ab4aae4ed66044b319b8c0de04964376ea2234b6652f90bb40e44dd854",
-      "bytes": 24156
+      "sha256": "b8c9d4368e36c4da26c56b4a1f9740d5c21c6a6270992d16f674d5c8e9c0a641",
+      "bytes": 27045
     },
     "src-tauri/src/core/client.rs": {
       "sha256": "08a5d4ad69b93d203a0945464114f7b921c0256ff3f03539dc95b19e7fbbb2f0",
@@ -604,12 +520,12 @@
       "bytes": 6113
     },
     "src-tauri/src/core/mod_catalog.rs": {
-      "sha256": "33f060e399a76e6eb5d2704afaca0b8cd9b93a006f275af81cfe11c44216e211",
-      "bytes": 32437
+      "sha256": "8f329e617ae6d14dac479ad1c182f5034c0687818a845bd4e50b4f7cbd2f7fe3",
+      "bytes": 37246
     },
     "src-tauri/src/core/mod.rs": {
-      "sha256": "9a5ab50a4fc92da557cf34ea2c234ee47c453e3cc856968516a1b4e12e112099",
-      "bytes": 346
+      "sha256": "2d041104a4c77f8a56c3ff6c53c6f99797b9065292869408a26d95144ae6d80c",
+      "bytes": 362
     },
     "src-tauri/src/core/mpq.rs": {
       "sha256": "05b72208a75338c6329849591d426ca29e5788c73931c8c2ccb10d60425a12b6",
@@ -620,20 +536,24 @@
       "bytes": 15283
     },
     "src-tauri/src/core/payload.rs": {
-      "sha256": "87016f749be785c1d63d4a57788875766b579dcbf7e1480f90b6941dd4c4a728",
-      "bytes": 4131
+      "sha256": "81cc8f8b2097c155137af67630e5f51f34215e2cad891b93c062d896ca34abfa",
+      "bytes": 4177
     },
     "src-tauri/src/core/platform.rs": {
       "sha256": "618a77df796dd1ed421bdfba65a084e188c4f82199edeffbdf2039d3f59724f7",
       "bytes": 5069
     },
     "src-tauri/src/core/plugin_versions.rs": {
-      "sha256": "b0fc23c879903e4fcc2ce4e5cecfb7341580c13d592e4f11b9869b012e6e6865",
-      "bytes": 5376
+      "sha256": "bb416e660c3316b9dcaf8b69cc5f22161016516c97b43daf9746dfacb825ee08",
+      "bytes": 5119
     },
     "src-tauri/src/core/plugins.rs": {
-      "sha256": "c52ab3c81fae2afd80ae41f225e126400c3f391e4f8a5af5add615d6e73e98c9",
-      "bytes": 12364
+      "sha256": "5664d346e7db399189f66740d7da1e5d90309bce8de753392e70b8358dc30d06",
+      "bytes": 12249
+    },
+    "src-tauri/src/core/repair_bot.rs": {
+      "sha256": "e621fd7af67e96bc834d30a46d8b13874325756b82febd32ca5d44f30825c377",
+      "bytes": 3904
     },
     "src-tauri/src/core/torrent.rs": {
       "sha256": "540cfe374bb737e6ced5e2f96747a7f4abfb0dabaf39fdc8bbfe64cead4a7e78",
@@ -672,12 +592,12 @@
       "bytes": 1748
     },
     "src-tauri/tauri.conf.json": {
-      "sha256": "d73307b222df377f25971d92a943e8b571444317ae504e434d7072d046dccc84",
+      "sha256": "f00609472127b164e70eeae909b6d4ad87d99bade8baa7e246359b155703659f",
       "bytes": 1261
     },
     "THIRD_PARTY_NOTICES.md": {
-      "sha256": "9717a937ab375a340d4551d3db6ffd9219b7967e0fb0b382f5d58940d1a4a2e0",
-      "bytes": 3045
+      "sha256": "92e175fb2cace606a68442d24e4b6da43cd8ba1131b7752241c408c7d5e15800",
+      "bytes": 3039
     },
     "tsconfig.json": {
       "sha256": "841fb6f94cbb12f5fc787053c24bdd254601b9690fc70fc52838a2e0cab4fab7",
@@ -690,24 +610,24 @@
   },
   "symlinks": {},
   "releases": {
-    "982": {
-      "tag": "v3.0.4",
-      "folder": "v3.0.4--982",
+    "1023": {
+      "tag": "v3.0.5",
+      "folder": "v3.0.5--1023",
       "assets": {
-        "134": {
-          "sha256": "4ace8420289b556c4b04d3e255215b778447fd2cbd6a7c6ab43c6373b600586a",
-          "bytes": 21638144,
-          "id": "134",
-          "name": "OctoWoW_Manager_v3.0.4_windows_x64.exe",
-          "url": "https://octowow.st/git/OEVG/OctoWoW-Manager/releases/download/v3.0.4/OctoWoW_Manager_v3.0.4_windows_x64.exe",
-          "path": "releases/v3.0.4--982/assets/OctoWoW_Manager_v3.0.4_windows_x64.exe"
+        "175": {
+          "sha256": "0d1e43c6ab0f1df440e6caa14a920ef5b98d73bc5c01e82a80a2844cfa51c406",
+          "bytes": 20776960,
+          "id": "175",
+          "name": "OctoWoW_Manager_v3.0.5_windows_x64.exe",
+          "url": "https://octowow.st/git/OEVG/OctoWoW-Manager/releases/download/v3.0.5/OctoWoW_Manager_v3.0.5_windows_x64.exe",
+          "path": "releases/v3.0.5--1023/assets/OctoWoW_Manager_v3.0.5_windows_x64.exe"
         }
       },
       "source": {
-        "sha256": "c2e7ea65283ae3dfaaaf81334b6f809ebb9312bd21b9a51bbd9309e35d6f5927",
-        "bytes": 8190220,
-        "path": "releases/v3.0.4--982/upstream-source.tar.gz",
-        "url": "https://octowow.st/git/api/v1/repos/OEVG/OctoWoW-Manager/archive/v3.0.4.tar.gz"
+        "sha256": "21e041ad4a84fcc924c047f49b46d707af0875e9fc0e0c4fa213bc9953c13b04",
+        "bytes": 7680542,
+        "path": "releases/v3.0.5--1023/upstream-source.tar.gz",
+        "url": "https://octowow.st/git/api/v1/repos/OEVG/OctoWoW-Manager/archive/v3.0.5.tar.gz"
       }
     }
   }

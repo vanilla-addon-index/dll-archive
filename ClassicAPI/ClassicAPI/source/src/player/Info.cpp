@@ -17,29 +17,31 @@
 // 1.12 has the cache (populated by SMSG_NAME_QUERY_RESPONSE) but
 // doesn't expose it to Lua.
 //
-// Cache lookup path: call `FUN_0055F080` on the cache instance at
-// `VAR_PLAYER_NAME_CACHE` (0x00C0E228) with a NULL callback. The
-// engine returns a pointer to the entry's data block if the GUID is
-// loaded; NULL otherwise (miss, or pending request from prior
-// engine-initiated query). We never call with a non-NULL callback
-// from this read path — that would trigger CMSG_NAME_QUERY (opcode
-// 0x50), which is the right behavior for an explicit
-// `RequestLoadPlayerInfo` API but not for a passive getter that may
-// be called many times per frame from tooltips/raid frames.
+// Cache lookup path: `FUN_PLAYER_INFO_LOOKUP` (0x0055F080) on the cache
+// instance at `VAR_PLAYER_NAME_CACHE` (0x00C0E228). The engine returns
+// a pointer to the entry's data block if the GUID is loaded; NULL
+// otherwise (miss, or a query still pending).
 //
-// Cache coverage: the engine populates entries for any GUID it
-// receives a SMSG_NAME_QUERY_RESPONSE for, which is triggered by
-// chat (whispers, says, etc.), raid/group events, guild updates,
-// and visible-object resolution. So a friend you've never seen in
-// chat won't be in the cache; once they whisper you (or you target
-// them, or they appear in guild login spam), they will be.
+// `GetPlayerInfoByGUID` asks the server on a miss, as 3.80.2's does
+// (see `RequestPlayerInfo`): the call that misses returns nothing and
+// a later call returns the player once SMSG_NAME_QUERY_RESPONSE has
+// filled the record. `UnitNameFromGUID` asks the same way;
+// `C_PlayerCache.GetPlayerInfoByName` stays a passive read (a name
+// gives no GUID to ask for).
+//
+// `C_PlayerInfo.RequestLoadPlayerDataByGUID` / `IsPlayerDataCachedByGUID`
+// and `PLAYER_DATA_LOAD_RESULT` are ClassicAPI's, shaped like
+// `C_CreatureInfo.RequestLoadCreatureByID`; retail has no request API or
+// event for players.
 
 #include "FullName.h"
 #include "Game.h"
 #include "Info.h"
 #include "NameCache.h"
 #include "Offsets.h"
+#include "cache/QueryLoad.h"
 #include "dbc/Names.h"
+#include "event/Custom.h"
 #include "friendlist/FriendList.h"
 #include "guid/Guid.h"
 #include "object/Resolve.h"
@@ -72,6 +74,60 @@ bool ParseGUID(const char *str, uint32_t &outHi, uint32_t &outLo) {
     outHi = static_cast<uint32_t>(value >> 32);
     outLo = static_cast<uint32_t>(value);
     return true;
+}
+
+// The name cache's Cache::QueryLoad id for `guid`: its low dword, since a
+// 1.12 player GUID's high dword is 0 (HIGHGUID_PLAYER). 0 for anything that
+// is not a player GUID.
+uint32_t LoadId(uint64_t guid) {
+    return Guid::IsPlayer(guid) && (guid >> 32) == 0 ? static_cast<uint32_t>(guid) : 0;
+}
+
+// Completion event for C_PlayerInfo.RequestLoadPlayerDataByGUID: once per
+// request, when the name query is answered or every send went unanswered.
+// The getters' own queries (RequestPlayerInfo) fire nothing; retail has no
+// event for them.
+constexpr const char *kPlayerDataLoadResult = "PLAYER_DATA_LOAD_RESULT";
+const Game::Doc::Field kLoadResultPayload[] = {
+    Game::Doc::Req("guid", "WOWGUID"),
+    Game::Doc::Req("success", "bool", "False when the server did not send the player."),
+};
+const Game::Doc::Event kLoadResultDoc{
+    "PlayerInfo",
+    "Fires when a player asked for with C_PlayerInfo.RequestLoadPlayerDataByGUID loads or "
+    "fails to load.",
+    kLoadResultPayload};
+const Event::Custom::AutoReserve _reserveLoadResult{kPlayerDataLoadResult, &kLoadResultDoc};
+
+void FireLoadResult(uint32_t id, bool success) {
+    const int slot = _reserveLoadResult.Slot();
+    void *L = Game::Lua::State();
+    if (L == nullptr || !Event::Custom::HasListeners(slot))
+        return;
+    char buf[Guid::STRING_SIZE];
+    const int top = Game::Lua::GetTop(L);
+    Game::Lua::PushString(L, Guid::FormatAsString(id, buf, sizeof buf));
+    Game::Lua::PushBool(L, success);
+    Event::Custom::FireValues(slot, L, top + 1, 2);
+    Game::Lua::SetTop(L, top);
+}
+
+void OnLoadDone(uint32_t id, bool success, int requests, bool /*implicit*/) {
+    for (int i = 0; i < requests; ++i)
+        FireLoadResult(id, success);
+}
+const Cache::QueryLoad::Client _queryClient{Cache::QueryLoad::KIND_PLAYER, &OnLoadDone};
+
+// Asks the server for a player the engine's name cache does not hold, as
+// 3.80.2's GetPlayerInfoByGUID (0x140D77540) does: its lookup (0x14136B900)
+// queues a name query for a player GUID with no record and no pending query,
+// and its batch send (0x14136B250) is rate limited. Here the query goes
+// through Cache::QueryLoad as a warm-up: the world gate (CMSG_NAME_QUERY is
+// STATUS_LOGGEDIN, so one sent behind a loading screen is dropped and the
+// engine's pending node never resends), the shared rate floor, and the resend.
+// A pending id is tracked once, so per-frame callers cost one query per GUID.
+void RequestPlayerInfo(uint64_t guid) {
+    Cache::QueryLoad::Track(Cache::QueryLoad::KIND_PLAYER, LoadId(guid), false);
 }
 
 // Pushes `(localizedClass, englishClass, localizedRace, englishRace, sex,
@@ -136,7 +192,9 @@ int __fastcall Script_GetPlayerInfoByGUID(void *L) {
     uint32_t hi, lo;
     if (!ParseGUID(Game::Lua::ToString(L, 1), hi, lo))
         return 0;
-    return PushPlayerInfo(L, (static_cast<uint64_t>(hi) << 32) | lo);
+    const uint64_t guid = (static_cast<uint64_t>(hi) << 32) | lo;
+    RequestPlayerInfo(guid);
+    return PushPlayerInfo(L, guid);
 }
 
 // `UnitNameFromGUID(guid)` → `(name, realm)`. Modern WoW backport;
@@ -176,9 +234,13 @@ int __fastcall Script_GetPlayerInfoByGUID(void *L) {
 //     list, not in the engine's name cache, AND not in the persistent
 //     NameCache (never seen this unit).
 //
-// Doesn't trigger a network query on miss — passive read, same as
-// `GetPlayerInfoByGUID`. Use `C_PlayerCache.RememberPlayer` or let
-// the engine populate via normal interaction.
+// A player the engine's name cache does not hold is asked for, as
+// `GetPlayerInfoByGUID` does (`RequestPlayerInfo`): neither 3.80.2 nor
+// 4.3.4 has this function, and retail's code is encrypted, but its
+// callers handle a name that is not loaded yet rather than a nil
+// (Blizzard_CustomAuraButton tests `~= UNKNOWNOBJECT`, CastingBarFrame
+// `#unitName > 0`). `NameFromGuid` itself stays passive for its
+// internal callers.
 int __fastcall Script_UnitNameFromGUID(void *L) {
     if (!Game::Lua::IsString(L, 1)) {
         Game::Lua::Error(L, "Usage: UnitNameFromGUID(\"0x...\")");
@@ -187,9 +249,11 @@ int __fastcall Script_UnitNameFromGUID(void *L) {
     uint32_t hi, lo;
     if (!ParseGUID(Game::Lua::ToString(L, 1), hi, lo))
         return 0;
+    const uint64_t guid = (static_cast<uint64_t>(hi) << 32) | lo;
+    RequestPlayerInfo(guid);
     char name[64];
     const char *realm = "";
-    if (!NameFromGuid((static_cast<uint64_t>(hi) << 32) | lo, name, sizeof name, &realm))
+    if (!NameFromGuid(guid, name, sizeof name, &realm))
         return 0;
     Game::Lua::PushString(L, name);
     Game::Lua::PushString(L, realm);
@@ -221,6 +285,35 @@ int __fastcall Script_C_PlayerCache_GetPlayerInfoByName(void *L) {
     return 8;
 }
 
+// The player GUID at stack index 1 as its QueryLoad id, or 0 for a missing,
+// unparseable or non-player GUID.
+uint32_t LoadIdArg(void *L) {
+    uint64_t guid = 0;
+    if (!Game::Lua::IsString(L, 1) || !Guid::Parse(Game::Lua::ToString(L, 1), &guid))
+        return 0;
+    return LoadId(guid);
+}
+
+// `C_PlayerInfo.RequestLoadPlayerDataByGUID(guid)` -> accepted. Queues a name
+// query for the player through Cache::QueryLoad and fires
+// PLAYER_DATA_LOAD_RESULT(guid, success) when it resolves; at once, inside
+// the call, when the player is already cached. False for a non-player GUID.
+int __fastcall Script_RequestLoadPlayerDataByGUID(void *L) {
+    const uint32_t id = LoadIdArg(L);
+    Game::Lua::PushBool(L, id != 0 &&
+                               Cache::QueryLoad::Track(Cache::QueryLoad::KIND_PLAYER, id, true));
+    return 1;
+}
+
+// `C_PlayerInfo.IsPlayerDataCachedByGUID(guid)` -> isCached. Never sends a
+// query.
+int __fastcall Script_IsPlayerDataCachedByGUID(void *L) {
+    const uint32_t id = LoadIdArg(L);
+    Game::Lua::PushBool(L, id != 0 &&
+                               Cache::QueryLoad::IsCached(Cache::QueryLoad::KIND_PLAYER, id));
+    return 1;
+}
+
 const Game::Doc::Field kGuidArgs[] = {
     Game::Doc::Req("guid", "WOWGUID"),
 };
@@ -236,7 +329,8 @@ const Game::Doc::Field kPlayerInfoRets[] = {
                    "Empty for a player whose name came with no realm."),
 };
 const Game::Doc::Function kGetPlayerInfoByGUID{
-    "Returns the class, race, sex, name and realm of a player the client has seen.",
+    "Returns the class, race, sex, name and realm of a player. When the client does not know "
+    "the player, it asks the server and returns nothing; call again after the answer arrives.",
     kGuidArgs, kPlayerInfoRets, "PlayerGlobals"};
 
 const Game::Doc::Field kUnitNameFromGUIDArgs[] = {
@@ -249,7 +343,8 @@ const Game::Doc::Field kUnitNameFromGUIDRets[] = {
                    "Empty when the name came with no realm or from the friends list."),
 };
 const Game::Doc::Function kUnitNameFromGUID{
-    "Returns the name and realm of a unit the client has seen.",
+    "Returns the name and realm of a unit. When the client does not know the player, it asks "
+    "the server and returns nothing; call again after the answer arrives.",
     kUnitNameFromGUIDArgs, kUnitNameFromGUIDRets, "UnitGlobals"};
 
 const Game::Doc::Field kNameArgs[] = {
@@ -270,6 +365,22 @@ const Game::Doc::Field kPlayerInfoByNameRets[] = {
 const Game::Doc::Function kGetPlayerInfoByName{
     "Returns the class, race, sex, name, realm and GUID of a player the client knows by name.",
     kNameArgs, kPlayerInfoByNameRets, nullptr, true};
+
+const Game::Doc::Field kRequestRets[] = {
+    Game::Doc::Req("accepted", "bool", "False for a GUID that is not a player's."),
+};
+const Game::Doc::Function kRequestLoadPlayerDataByGUID{
+    "Asks the server for a player that is not cached; PLAYER_DATA_LOAD_RESULT fires with the "
+    "answer.",
+    kGuidArgs, kRequestRets, nullptr, true};
+
+const Game::Doc::Field kIsCachedRets[] = {
+    Game::Doc::Req("isCached", "bool"),
+};
+const Game::Doc::Function kIsPlayerDataCachedByGUID{
+    "Returns whether the client holds a player's name, class, race and sex; it never asks the "
+    "server.",
+    kGuidArgs, kIsCachedRets, nullptr, true};
 
 } // namespace
 
@@ -380,6 +491,12 @@ static void RegisterLuaFunctions() {
     Game::Lua::RegisterTableFunction("C_PlayerCache", "GetPlayerInfoByName",
                                      &Script_C_PlayerCache_GetPlayerInfoByName,
                                      &kGetPlayerInfoByName);
+    Game::Lua::RegisterTableFunction("C_PlayerInfo", "RequestLoadPlayerDataByGUID",
+                                     &Script_RequestLoadPlayerDataByGUID,
+                                     &kRequestLoadPlayerDataByGUID);
+    Game::Lua::RegisterTableFunction("C_PlayerInfo", "IsPlayerDataCachedByGUID",
+                                     &Script_IsPlayerDataCachedByGUID,
+                                     &kIsPlayerDataCachedByGUID);
 }
 
 static const Game::ModuleAutoRegister _autoreg{&RegisterLuaFunctions};

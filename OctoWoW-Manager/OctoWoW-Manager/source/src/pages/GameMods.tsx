@@ -12,7 +12,7 @@ import { CreditsPanel, type Credit } from '../components/CreditsPanel';
 
 const PATCH_CREDITS: Credit[] = [
 	['OctoWoW Patch-O', 'https://dl.octowow.st/client/latest/Data/patch-O.mpq'],
-	['Darker Nights — Project Reforged', 'https://projectreforged.github.io/vanilla/downloads/turtle/'],
+	['Darker Nights — Project Reforged', 'https://projectreforged.github.io/vanilla/downloads'],
 	['Pretty Night Sky — RetroCro archive', 'https://github.com/RetroCro/TurtleWoW-Mods'],
 	['Epoch Water — RetroCro archive', 'https://github.com/RetroCro/TurtleWoW-Mods'],
 	['Fog Pushback — RetroCro archive', 'https://github.com/RetroCro/TurtleWoW-Mods'],
@@ -21,6 +21,7 @@ const PATCH_CREDITS: Credit[] = [
 	['FishPing', 'https://github.com/notsureawake/FishPing'],
 	['Warlock Muted Demons', 'https://github.com/spzilyk/Warlock-Muted-Demons'],
 	['Mute Billy — RaidVisuals reference', 'https://octowow.st/git/Rook/RaidVisuals-OctoWoW'],
+	['Mute Field Repair Bot 75B — RaidVisuals reference', 'https://octowow.st/git/Rook/RaidVisuals-OctoWoW'],
 ];
 
 const AUDIO_FILES: Record<string, string> = {

@@ -1,9 +1,8 @@
 set(DLL_NAME nampower)
 
-include_directories(Include ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR})
-
 set(SOURCE_FILES
         types.h
+        clock.hpp
         logging.hpp
         logging.cpp
         cdatastore.hpp
@@ -28,7 +27,6 @@ set(SOURCE_FILES
         spellcast.hpp
         spellcast.cpp
         spellchannel.cpp
-        spellevents.hpp
         spellevents.cpp
         misc_scripts.hpp
         misc_scripts.cpp
@@ -48,21 +46,27 @@ set(SOURCE_FILES
         auras.cpp
         lua_refs.hpp
         lua_refs.cpp
-        autoattack.hpp
         autoattack.cpp
         player_scripts.hpp
         player_scripts.cpp
         unit_scripts.cpp
-        pet.hpp
         pet.cpp
-        unit.hpp
         unit.cpp
-        tooltip.hpp
         tooltip.cpp
         quest.cpp
+        embedded_addon.cpp
 )
 
 add_library(${DLL_NAME} SHARED ${SOURCE_FILES})
+
+# The NampowerSettings addon (embed/NampowerSettings) goes into the DLL as an RCDATA resource,
+# which embedded_addon.cpp serves to the client in place of any copy in Interface\AddOns.
+include("${CMAKE_SOURCE_DIR}/cmake/embed_addon.cmake")
+embed_addon(
+        TARGET ${DLL_NAME}
+        ADDON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/embed/NampowerSettings"
+        RESOURCE_ID 101
+        OUT_DIR "${CMAKE_BINARY_DIR}/generated")
 
 # The version comes from the release tag CI builds (-DNAMPOWER_TAG=vX.Y.Z). Any other build reports 9999.99.99,
 # newer than every release, so addons that check GetNampowerVersion() for a feature accept it.
@@ -84,7 +88,7 @@ target_compile_definitions(${DLL_NAME} PRIVATE
         NAMPOWER_VERSION_MINOR=${NAMPOWER_VERSION_MINOR}
         NAMPOWER_VERSION_PATCH=${NAMPOWER_VERSION_PATCH}
         NAMPOWER_DEVELOPMENT_BUILD=${NAMPOWER_DEVELOPMENT_BUILD})
-target_link_libraries(${DLL_NAME} shlwapi.lib minhook)
+target_link_libraries(${DLL_NAME} minhook)
 
 # Compile every source file as its own parallel job (MSBuild's MultiToolTask); without it MSBuild
 # compiles a project's files one after another.

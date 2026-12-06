@@ -94,18 +94,12 @@ pub async fn get_plugin_inventory(state: State<'_, AppState>) -> CmdResult<crate
 #[tauri::command]
 pub async fn check_plugin_updates(
     state: State<'_, AppState>,
-    sources: std::collections::BTreeMap<String, crate::config::PluginSource>,
 ) -> CmdResult<crate::core::plugin_versions::UpstreamCheck> {
     let dir=state.wow_dir()?;
     let mut out = crate::core::plugin_versions::UpstreamCheck::default();
     for p in plugins::catalog(){
-        let choice = sources.get(p.file).copied().unwrap_or_default();
         let Some(repo) = p.source else { continue };
         let Ok(local)=std::fs::read(dir.join(p.file))else{continue;};
-        // The pinned nampower build is ahead of the GitHub release.
-        if choice != crate::config::PluginSource::Latest && p.file == "nampower.dll" && crate::core::payload::bundled_dll(p.file) == Some(local.as_slice()) {
-            continue;
-        }
         match plugins::download_latest(repo,p.file).await {
             Ok((remote, tag)) => {
                 if local == remote {

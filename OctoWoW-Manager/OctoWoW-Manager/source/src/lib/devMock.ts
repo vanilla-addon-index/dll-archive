@@ -146,7 +146,7 @@ mockIPC(
             case 'check_plugin_updates':
                 return { installed: { 'SuperWoWhook.dll': '2.2' }, updates: {} };
             case 'get_plugin_inventory':
-                return { bundled: { 'nampower.dll': '4.6.1 99d8d36 brues-code fix' }, installed: { 'nampower.dll': '4.6.1 99d8d36 brues-code fix' } };
+                return { bundled: {}, installed: { 'nampower.dll': 'v5.0.0' } };
             case 'get_settings':
 				return settings;
 			case 'save_settings':
@@ -158,7 +158,7 @@ mockIPC(
 				return (await import('./devCatalog')).CATALOG;
 			case 'get_plugin_latest_versions':
 				await sleep(300);
-				return { 'ClassicAPI.dll': 'v1.9.11', 'nampower.dll': 'v4.6.1', 'SuperWoWhook.dll': '2.2', 'UnitXP_SP3.dll': 'v69', 'VanillaHelpers.dll': 'v1.0.0' };
+				return { 'ClassicAPI.dll': 'v1.9.11', 'nampower.dll': 'v5.0.0', 'SuperWoWhook.dll': '2.2', 'UnitXP_SP3.dll': 'v69', 'VanillaHelpers.dll': 'v1.0.0' };
 			case 'scan_game_mods':
 				await sleep(80);
 				return MODS;

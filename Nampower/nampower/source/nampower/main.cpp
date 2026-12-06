@@ -35,24 +35,32 @@
 #include "misc_scripts.hpp"
 #include "chat.hpp"
 #include "player_scripts.hpp"
-#include "helper.hpp"
 #include "items.hpp"
 #include "lua_refs.hpp"
 #include "custom_events.hpp"
 #include "settings.hpp"
 #include "registration.hpp"
 
-#include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <mutex>
 #include <string>
 #include <windows.h>
 #include <MinHook.h>
 
 namespace Nampower {
+    using UIRenderRootT = void (__stdcall *)(const float *bounds, float elapsed);
+    using OnSpriteRightClickT = int (__fastcall *)(uint64_t objectGUID);
+    using GetClientConnectionT = uintptr_t *(__stdcall *)();
+    using GetNetStatsT = void (__thiscall *)(uintptr_t *connection, float *param_1, float *param_2, uint32_t *param_3);
+    using LoadScriptFunctionsT = void (__stdcall *)();
+    using FrameScript_Object_RegisterScriptEventT = uint32_t (__fastcall *)(void *thisPtr, void *dummy_edx, char *param_1);
+    using FrameScript_CreateEventsT = void (__fastcall *)(int param_1, uint32_t maxEventId);
+    using FramescriptSetEventCountT = void (__fastcall *)(void *thisPtr, void *dummy_edx, uint32_t count);
+    using WowSysMessageOutputInitializeT = void (__fastcall *)(void);
+    using InvalidFunctionPtrCheckT = void (__fastcall *)(uint32_t param_1);
+
     OnSpriteRightClickT OnSpriteRightClickOriginal = nullptr;
-    ISceneEndT ISceneEndOriginal = nullptr;
+    UIRenderRootT UIRenderRootOriginal = nullptr;
     InvalidFunctionPtrCheckT InvalidFunctionPtrCheckOriginal = nullptr;
     LoadScriptFunctionsT Player_LoadScriptFunctionsOriginal = nullptr;
     LoadScriptFunctionsT Glue_LoadScriptFunctionsOriginal = nullptr;
@@ -61,9 +69,6 @@ namespace Nampower {
     FramescriptSetEventCountT Framescript_SetEventCountOriginal = nullptr;
     WowSysMessageOutputInitializeT SysMsgInitializeOriginal = nullptr;
 
-    uint32_t gLastErrorTimeMs;
-    uint32_t gLastBufferIncreaseTimeMs;
-    uint32_t gLastBufferDecreaseTimeMs;
 
     uint32_t gBufferTimeMs; // adjusts dynamically depending on errors
 
@@ -74,13 +79,9 @@ namespace Nampower {
 
     bool gForceQueueCast;
     bool gNoQueueCast;
-    bool gQueuesProcessed;
 
-    bool lastCastUsedServerDelay;
+    static bool lastCastUsedServerDelay;
 
-    uint64_t gNextCastId = 1;
-
-    uint32_t gRunningAverageLatencyMs;
     uint32_t gLastServerSpellDelayMs;
 
     UserSettings gUserSettings;
@@ -90,6 +91,7 @@ namespace Nampower {
 
     CastSpellParams gLastNormalCastParams;
     CastSpellParams gLastOnSwingCastParams;
+    CastSpellParams gCooldownNonGcdCastParams;
 
     CastQueue gNonGcdCastQueue = CastQueue(6);
 
@@ -99,49 +101,6 @@ namespace Nampower {
     // Flags for one-time initialization
     std::once_flag initHooksFlag;
 
-    uint32_t GetTime() {
-        return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                   std::chrono::high_resolution_clock::now().time_since_epoch()).count()) - gStartTime;
-    }
-
-    uint64_t GetWowTimeMs() {
-        auto const osGetAsyncTimeMs = reinterpret_cast<GetTimeMsT>(Offsets::OsGetAsyncTimeMs);
-        return osGetAsyncTimeMs();
-    }
-
-    void LuaCall(const char *code) {
-        auto function = (LuaCallT) Offsets::lua_call;
-        function(code, "Unused");
-    }
-    void SetTarget(uint64_t target) {
-        auto setTargetFn = reinterpret_cast<TargetUnitT>(Offsets::ScriptTargetUnit);
-        setTargetFn(&target);
-    }
-
-    void SetSelectionTarget(uint64_t target) {
-        auto dataStore = CDataStore();
-        uint32_t opcode = 317; // CMSG_SET_SELECTION
-        dataStore.Put(opcode);
-        dataStore.Put(target);
-
-        dataStore.Finalize();
-
-        auto const clientServicesSend = reinterpret_cast<ClientServices_SendT>(Offsets::ClientServices_Send);
-        clientServicesSend(&dataStore);
-    }
-
-    void SetAttackTarget(uint64_t target) {
-        auto dataStore = CDataStore();
-        uint32_t opcode = 0x141; // CMSG_ATTACKSWING
-        dataStore.Put(opcode);
-        dataStore.Put(target);
-
-        dataStore.Finalize();
-
-        auto const clientServicesSend = reinterpret_cast<ClientServices_SendT>(Offsets::ClientServices_Send);
-        clientServicesSend(&dataStore);
-    }
-
     // when the game first launches there won't be a cached latency value for 10-20 seconds and this will return 0
     uint32_t GetLatencyMs() {
         auto const getConnection = reinterpret_cast<GetClientConnectionT>(Offsets::GetClientConnection);
@@ -150,22 +109,12 @@ namespace Nampower {
         auto connectionPtr = getConnection();
 
         float bytesIn, bytesOut;
-        uint32_t latency;
+        uint32_t latency = 0;
 
+        // the latency is already the mean of the client's last 15 round trips
         getNetStats(connectionPtr, &bytesIn, &bytesOut, &latency);
 
-        // update running average
-        if (latency > 0) {
-            if (gRunningAverageLatencyMs == 0) {
-                // first time
-                gRunningAverageLatencyMs = latency;
-                // ignore big spikes
-            } else if (latency < gRunningAverageLatencyMs * 2) {
-                gRunningAverageLatencyMs = (gRunningAverageLatencyMs * 9 + latency) / 10;
-            }
-        }
-
-        return gRunningAverageLatencyMs;
+        return latency;
     }
 
     uint32_t GetServerDelayMs() {
@@ -195,10 +144,7 @@ namespace Nampower {
                     return true;
                 }
 
-                auto const remainingChannelTime = (gCastData.channelEndMs > currentTime)
-                                                      ? gCastData.channelEndMs -
-                                                        currentTime
-                                                      : 0;
+                auto const remainingChannelTime = RemainingMs(gCastData.channelEndMs, currentTime);
                 return remainingChannelTime < gUserSettings.channelQueueWindowMs;
             }
         } else if (spellIsTargeting) {
@@ -219,17 +165,14 @@ namespace Nampower {
     }
 
     bool IsNonSwingSpellQueued() {
-        return gCastData.nonGcdSpellQueued || gCastData.normalSpellQueued;
+        return !gNonGcdCastQueue.isEmpty() || gCastData.normalSpellQueued;
     }
 
     uint32_t EffectiveCastEndMs() {
         if (gCastData.channeling && gUserSettings.queueChannelingSpells) {
             if (gUserSettings.interruptChannelsOutsideQueueWindow) {
                 auto currentTime = GetTime();
-                auto const remainingChannelTime = (gCastData.channelEndMs > currentTime)
-                                                      ? gCastData.channelEndMs -
-                                                        currentTime
-                                                      : 0;
+                auto const remainingChannelTime = RemainingMs(gCastData.channelEndMs, currentTime);
                 if (remainingChannelTime < gUserSettings.channelQueueWindowMs) {
                     return gCastData.channelEndMs;
                 }
@@ -238,7 +181,7 @@ namespace Nampower {
             }
         }
 
-        return max(gCastData.castEndMs, gCastData.delayEndMs);
+        return LaterMs(gCastData.castEndMs, gCastData.delayEndMs);
     }
 
     void ResetChannelingFlags() {
@@ -250,20 +193,19 @@ namespace Nampower {
         gCastData.channelSpellId = 0;
 
         gCastData.channelTickTimeMs = 0;
-        gCastData.channelNumTicks = 0;
     }
 
     void ResetCastFlags() {
-        // don't reset delayEndMs
+        // don't reset delayEndMs, nor gcdEndMs: a cancel leaves the client's global cooldown running
         gCastData.castEndMs = 0;
         gCastData.castSpellId = 0;
-        gCastData.gcdEndMs = 0;
         ResetChannelingFlags();
     }
 
     void ResetOnSwingFlags() {
         gCastData.onSwingQueued = false;
         gCastData.onSwingSpellId = 0;
+        gCastData.pendingOnSwingCast = false;
     }
 
     void ClearQueuedSpells() {
@@ -273,16 +215,15 @@ namespace Nampower {
             gCastData.cooldownNormalSpellQueued = false;
         }
 
-        if (gCastData.nonGcdSpellQueued || gCastData.cooldownNonGcdSpellQueued) {
-            while (!gNonGcdCastQueue.isEmpty()) {
-                auto castParams = gNonGcdCastQueue.pop();
-                TriggerSpellQueuedEvent(NON_GCD_QUEUE_POPPED, castParams.spellId);
-            }
-            gCastData.nonGcdSpellQueued = false;
+        while (!gNonGcdCastQueue.isEmpty()) {
+            TriggerSpellQueuedEvent(NON_GCD_QUEUE_POPPED, gNonGcdCastQueue.pop().spellId);
+        }
+
+        if (gCastData.cooldownNonGcdSpellQueued) {
+            TriggerSpellQueuedEvent(NON_GCD_QUEUE_POPPED, gCooldownNonGcdCastParams.spellId);
             gCastData.cooldownNonGcdSpellQueued = false;
         }
         gCastData.targetingSpellQueued = false;
-        gCastData.targetingSpellId = 0;
     }
 
     void ResetDisenchantState() {
@@ -292,138 +233,100 @@ namespace Nampower {
         gNextDisenchantTimeMs = 0;
     }
 
+    // Ends a channel early for a queued spell: when the channel's remaining time is within a share of the
+    // latency, or with cancelChannelNextTick at its next tick, ended a share of the latency or else gBufferTimeMs
+    // early
     void checkForStopChanneling() {
-        if (gUserSettings.queueChannelingSpells && IsNonSwingSpellQueued()) {
-            // for channels just end channeling
-            auto const currentTime = GetTime();
-            auto const elapsed = currentTime - gLastCastData.channelStartTimeMs;
+        if (!gUserSettings.queueChannelingSpells || !IsNonSwingSpellQueued()) {
+            return;
+        }
 
-            auto remainingChannelTime = (gCastData.channelEndMs > currentTime)
-                                            ? gCastData.channelEndMs - currentTime
-                                            : 0;
+        auto const currentTime = GetTime();
+        auto const currentLatency = GetLatencyMs();
+        auto const reduceByLatency = currentLatency > 0 && gUserSettings.channelLatencyReductionPercentage != 0;
+        auto const latencyReduction =
+            reduceByLatency ? currentLatency * gUserSettings.channelLatencyReductionPercentage / 100 : 0;
 
-            auto const currentLatency = GetLatencyMs();
-            uint32_t latencyReduction = 0;
-            if (currentLatency > 0 && gUserSettings.channelLatencyReductionPercentage != 0) {
-                latencyReduction = ((uint32_t) currentLatency * gUserSettings.channelLatencyReductionPercentage) / 100;
+        if (RemainingMs(gCastData.channelEndMs, currentTime) <= latencyReduction) {
+            DEBUG_LOG("Ending channel [" << currentTime - gCastData.channelStartMs << " elapsed, latency reduction "
+                << latencyReduction << "] triggering queued spells");
+            ResetChannelingFlags();
+        } else if (gCastData.cancelChannelNextTick &&
+                   gCastData.channelStartMs > 0 &&
+                   currentTime - gCastData.channelStartMs < 60000) {
+            auto nextTickTimeMs = gCastData.channelStartMs;
 
-                if (remainingChannelTime > latencyReduction) {
-                    remainingChannelTime -= latencyReduction;
-                } else {
-                    remainingChannelTime = 0;
-                }
+            // find the next tick time but don't choose the next tick until gBufferTimeMs has passed after a tick
+            while (static_cast<int32_t>(nextTickTimeMs - (currentTime - gBufferTimeMs)) < 0) {
+                nextTickTimeMs += gCastData.channelTickTimeMs;
             }
 
-
-            if (remainingChannelTime <= 0) {
-                DEBUG_LOG("Ending channel [" << elapsed << " elapsed > "
-                    << gCastData.channelDuration << " original duration "
-                    << " latency reduction " << latencyReduction << "]"
-                    << " triggering queued spells");
-
+            if (RemainingMs(nextTickTimeMs, currentTime) <= (reduceByLatency ? latencyReduction : gBufferTimeMs)) {
+                DEBUG_LOG("Ending channel due to cancelChannelNextTick. "
+                    << "Remaining tick time: " << nextTickTimeMs - currentTime
+                    << " latency reduction: " << latencyReduction);
                 ResetChannelingFlags();
-            } else if (gCastData.cancelChannelNextTick &&
-                       gCastData.channelStartMs > 0 &&
-                       currentTime - gCastData.channelStartMs < 60000) {
-                auto nextTickTimeMs = gCastData.channelStartMs;
-
-                // find the next tick time but don't choose the next tick until gBufferTimeMs has passed after a tick
-                while (nextTickTimeMs < currentTime - gBufferTimeMs) {
-                    nextTickTimeMs += gCastData.channelTickTimeMs;
-                }
-
-                uint32_t remainingTickTime = 0;
-                if (nextTickTimeMs > currentTime) {
-                    remainingTickTime = nextTickTimeMs - currentTime;
-                }
-
-                if (remainingTickTime > 0) {
-                    if (currentLatency > 0 && gUserSettings.channelLatencyReductionPercentage != 0) {
-                        if (remainingTickTime > latencyReduction) {
-                            remainingTickTime -= latencyReduction;
-                        } else {
-                            remainingTickTime = 0;
-                        }
-                    } else {
-                        // default to reducing by gBufferTimeMs
-                        if (remainingTickTime > gBufferTimeMs) {
-                            remainingTickTime -= gBufferTimeMs;
-                        } else {
-                            remainingTickTime = 0;
-                        }
-                    }
-                }
-
-                if (remainingTickTime <= 0) {
-                    DEBUG_LOG("Ending channel due to cancelChannelNextTick. "
-                        << "Remaining tick time: " << nextTickTimeMs - currentTime
-                        << " latency reduction: " << latencyReduction);
-                    ResetChannelingFlags();
-                }
             }
         }
     }
 
-    bool processQueues() {
-        if (!gCastData.channeling && !gQueuesProcessed) {
-            gQueuesProcessed = true;
+    // Set while the queues have run this frame. Casting a queued spell goes back through Spell_C_CastSpellHook,
+    // which runs the queues too, so without this the queued cast would replay itself until the stack overflows.
+    bool gQueuesProcessed = false;
 
+    void processQueues() {
+        if (gQueuesProcessed) {
+            return;
+        }
+        gQueuesProcessed = true;
+
+        if (!gCastData.channeling) {
             // check for high priority script
             if (RunQueuedScript(1)) {
                 // script ran, stop processing
-                return true;
+                return;
+            }
+
+            // a non gcd spell retried for its cooldown joins the non gcd queue once the cooldown is up
+            if (gCastData.cooldownNonGcdSpellQueued && Reached(gCastData.cooldownNonGcdEndMs, GetTime())) {
+                DEBUG_LOG("Non gcd spell cooldown up, queuing " << game::GetSpellName(gCooldownNonGcdCastParams.spellId));
+                gCastData.cooldownNonGcdSpellQueued = false;
+                QueueNonGcd(gCooldownNonGcdCastParams);
             }
 
             // check for non gcd spell
-            if (gCastData.nonGcdSpellQueued) {
+            if (!gNonGcdCastQueue.isEmpty()) {
                 auto currentTime = GetTime();
 
-                if (EffectiveCastEndMs() <= currentTime) {
+                if (Reached(EffectiveCastEndMs(), currentTime)) {
                     CastQueuedNonGcdSpell();
-                    return true;
-                }
-            }
-
-            // check for cooldown non gcd spell
-            if (gCastData.cooldownNonGcdSpellQueued) {
-                auto currentTime = GetTime();
-
-                if (gCastData.cooldownNonGcdEndMs <= currentTime) {
-                    DEBUG_LOG("Non gcd spell cooldown up, casting queued spell");
-                    // trigger the regular non gcd queuing and turn off cooldownNonGcdSpellQueued
-                    gCastData.cooldownNonGcdSpellQueued = false;
-                    gCastData.nonGcdSpellQueued = true;
-                    CastQueuedNonGcdSpell();
-                    return true;
+                    return;
                 }
             }
 
             // check for medium priority script
             if (RunQueuedScript(2)) {
                 // script ran, stop processing
-                return true;
+                return;
             }
 
             // check for normal spell
             if (gCastData.normalSpellQueued) {
                 auto currentTime = GetTime();
 
-                auto effectiveCastEndMs = EffectiveCastEndMs();
-                // get max of cooldown and gcd
-                auto delay = effectiveCastEndMs > gCastData.gcdEndMs ? effectiveCastEndMs : gCastData.gcdEndMs;
-
-                if (delay <= currentTime) {
-                    // if more than MAX_TIME_SINCE_LAST_CAST_FOR_QUEUE seconds have passed since the last cast, ignore
-                    if (currentTime - gLastCastData.startTimeMs < MAX_TIME_SINCE_LAST_CAST_FOR_QUEUE) {
+                // once both the cast and the gcd are over
+                if (Reached(LaterMs(EffectiveCastEndMs(), gCastData.gcdEndMs), currentTime)) {
+                    // drop a spell queued more than MAX_TIME_SINCE_LAST_CAST_FOR_QUEUE ago; measuring from the
+                    // queueing, not the cast, keeps a spell queued at the end of a long channel
+                    if (currentTime - gLastNormalCastParams.castStartTimeMs < MAX_TIME_SINCE_LAST_CAST_FOR_QUEUE) {
                         CastQueuedNormalSpell();
-                        return true;
+                        return;
                     } else {
                         DEBUG_LOG("Ignoring queued cast of " << game::GetSpellName(gLastNormalCastParams.spellId)
                             << " due to max time since last cast");
                         TriggerSpellQueuedEvent(NORMAL_QUEUE_POPPED, gLastNormalCastParams.spellId);
                         gCastData.normalSpellQueued = false;
                         gCastData.targetingSpellQueued = false;
-                        gCastData.targetingSpellId = 0;
                     }
                 }
             }
@@ -432,19 +335,18 @@ namespace Nampower {
             if (gCastData.cooldownNormalSpellQueued) {
                 auto currentTime = GetTime();
 
-                if (gCastData.cooldownNormalEndMs <= currentTime) {
+                if (Reached(gCastData.cooldownNormalEndMs, currentTime)) {
                     DEBUG_LOG("Spell cooldown up, casting queued spell");
-                    // trigger the regular non gcd queuing and turn off cooldownNonGcdSpellQueued
                     gCastData.cooldownNormalSpellQueued = false;
                     gCastData.normalSpellQueued = true;
                     CastQueuedNormalSpell();
-                    return true;
+                    return;
                 }
             }
 
             if (RunQueuedScript(3)) {
                 // script ran, stop processing
-                return true;
+                return;
             }
 
             // Check for disenchant all
@@ -452,20 +354,13 @@ namespace Nampower {
                 auto currentTime = GetTime();
 
                 // Try to disenchant when timer has elapsed
-                if (gNextDisenchantTimeMs <= currentTime) {
+                if (Reached(gNextDisenchantTimeMs, currentTime)) {
                     if (TryDisenchant()) {
-                        return true;
+                        return;
                     }
                 }
             }
         }
-
-        gQueuesProcessed = true;
-
-        // Process item export if active (low priority, runs when nothing else is queued)
-        // ProcessItemExport();
-
-        return false;
     }
 
     int __fastcall OnSpriteRightClickHook(uint64_t objectGUID) {
@@ -481,8 +376,7 @@ namespace Nampower {
 
             // only prevent right click if guid is a unit/player
             if (unitOrPlayer) {
-                auto GetUnitFromName = reinterpret_cast<GetUnitFromNameT>(Offsets::GetUnitFromName);
-                auto const unit = GetUnitFromName("player");
+                auto const unit = game::GetActivePlayerUnit();
 
                 // combat check from Script_UnitAffectingCombat
                 // only prevent right click if in combat
@@ -496,7 +390,7 @@ namespace Nampower {
             // check if clicking player
             auto playerUnit = game::ClntObjMgrObjectPtr(game::TYPEMASK_PLAYER, objectGUID);
 
-            if (playerUnit && game::UnitIsPvpFlagged(playerUnit)) {
+            if (game::UnitIsPvpUi(playerUnit)) {
                 // check if they have pvp enabled
                 return 1;
             }
@@ -505,95 +399,44 @@ namespace Nampower {
         return onSpriteRightClick(objectGUID);
     }
 
-    int *__fastcall ISceneEndHook(uintptr_t *ptr) {
-        auto const iSceneEnd = ISceneEndOriginal;
+    // The UI root's render callback runs once a frame under either graphics backend, on the glue screens too.
+    // The queues run after the UI has drawn, so no frame is mid-draw when a queued script changes one.
+    void __stdcall UIRenderRootHook(const float *bounds, float elapsed) {
+        auto const uiRenderRoot = UIRenderRootOriginal;
+        uiRenderRoot(bounds, elapsed);
 
-        // check if it's time to end channeling
+        // the NoQueue/Queue Lua functions clear these after their cast, but a Lua error inside the cast longjmps
+        // past that, so they would stay set and change every later cast
+        gNoQueueCast = false;
+        gForceQueueCast = false;
+
         if (gCastData.channeling) {
             checkForStopChanneling();
         }
 
-        // process any queued spells/scripts
         processQueues();
-
         gQueuesProcessed = false;
 
         FlushLog();
-
-        return iSceneEnd(ptr);
     }
 
     void __fastcall InvalidFunctionPtrCheckHook(uint32_t param_1) {
         // remove original call to allow registering lua functions at any address range
     }
 
-    const char *GetStringCvar(const char *cvar) {
-        auto const cvarLookup = reinterpret_cast<CVarLookupT>(Offsets::CVarLookup);
-        auto *cvarPtr = cvarLookup(cvar);
-        if (!cvarPtr) {
-            return nullptr;
-        }
-
-        return cvarPtr->m_stringValue;
-    }
-
-    bool isFileInUse(const char *filename) {
-        HANDLE file = CreateFileA(filename, GENERIC_READ | GENERIC_WRITE,
-                                  0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file == INVALID_HANDLE_VALUE) {
-            DWORD error = GetLastError();
-            if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) {
-                return true;
-            }
-            return false;
-        }
-        CloseHandle(file);
-        return false;
-    }
-
-    bool safeRemove(const char *filename) {
-        // If file doesn't exist, consider it successfully removed
-        if (GetFileAttributesA(filename) == INVALID_FILE_ATTRIBUTES) {
-            return true;
-        }
-
-        // Clear read-only attribute if set
-        SetFileAttributesA(filename, FILE_ATTRIBUTE_NORMAL);
-
-        // Try to delete with retries
-        for (int i = 0; i < 3; i++) {
-            if (DeleteFileA(filename)) {
-                return true;
-            }
-            Sleep(10);
-        }
-
-        return false;
-    }
-
-    bool safeRename(const char *oldname, const char *newname) {
-        if (isFileInUse(oldname) || isFileInUse(newname)) {
-            return false;
-        }
-        return rename(oldname, newname) == 0;
-    }
-
-    // Starts the clock GetTime counts from and opens the debug log, rotating the previous logs
+    // Opens the debug log, rotating the previous logs
     void initLogging() {
-        gStartTime = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::high_resolution_clock::now().time_since_epoch()).count());
-
         CreateDirectoryA("Logs", NULL);
 
-        // keep the last three sessions' logs: nampower_debug.log.1 is the previous one
+        // keep the last three sessions' logs: nampower_debug.log.1 is the previous one. A log another client
+        // still has open does not move.
         auto const logName = [](int age) {
             std::string name = "Logs\\nampower_debug.log";
             return age == 0 ? name : name + "." + std::to_string(age);
         };
         constexpr int kKeptLogs = 3;
-        safeRemove(logName(kKeptLogs).c_str());
         for (int age = kKeptLogs - 1; age >= 0; --age) {
-            safeRename(logName(age).c_str(), logName(age + 1).c_str());
+            MoveFileExA(logName(age).c_str(), logName(age + 1).c_str(), MOVEFILE_REPLACE_EXISTING);
         }
 
         debugLogFile.open(logName(0));
@@ -642,65 +485,13 @@ namespace Nampower {
         ForgetCustomEventSlots();
     }
 
-    void EnableEvents(void *thisPtr, const char *eventName) {
-        if (!eventName || !*eventName) {
-            return;
-        }
-
-        auto const addonOrFrameName = GetAddonOrFrameName(thisPtr);
-
-        if (_stricmp(eventName, "AURA_CAST_ON_SELF") == 0 || _stricmp(eventName, "AURA_CAST_ON_OTHER") == 0) {
-            if (!gUserSettings.enableAuraCastEvents) {
-                gUserSettings.enableAuraCastEvents = true;
-                DEBUG_LOG("RegisterScriptEvent enabled " << eventName << " for " << addonOrFrameName);
-            }
-        } else if (_stricmp(eventName, "AUTO_ATTACK_SELF") == 0 || _stricmp(eventName, "AUTO_ATTACK_OTHER") == 0) {
-            if (!gUserSettings.enableAutoAttackEvents) {
-                gUserSettings.enableAutoAttackEvents = true;
-                DEBUG_LOG("RegisterScriptEvent enabled " << eventName << " for " << addonOrFrameName);
-            }
-        } else if (_stricmp(eventName, "SPELL_START_SELF") == 0 || _stricmp(eventName, "SPELL_START_OTHER") == 0) {
-            if (!gUserSettings.enableSpellStartEvents) {
-                gUserSettings.enableSpellStartEvents = true;
-                DEBUG_LOG("RegisterScriptEvent enabled " << eventName << " for " << addonOrFrameName);
-            }
-        } else if (_stricmp(eventName, "SPELL_GO_SELF") == 0 || _stricmp(eventName, "SPELL_GO_OTHER") == 0) {
-            if (!gUserSettings.enableSpellGoEvents) {
-                gUserSettings.enableSpellGoEvents = true;
-                DEBUG_LOG("RegisterScriptEvent enabled " << eventName << " for " << addonOrFrameName);
-            }
-        } else if (_stricmp(eventName, "SPELL_HEAL_BY_SELF") == 0 ||
-                   _stricmp(eventName, "SPELL_HEAL_BY_OTHER") == 0 ||
-                   _stricmp(eventName, "SPELL_HEAL_ON_SELF") == 0) {
-            if (!gUserSettings.enableSpellHealEvents) {
-                gUserSettings.enableSpellHealEvents = true;
-                DEBUG_LOG("RegisterScriptEvent enabled " << eventName << " for " << addonOrFrameName);
-            }
-        } else if (_stricmp(eventName, "SPELL_ENERGIZE_BY_SELF") == 0 ||
-                   _stricmp(eventName, "SPELL_ENERGIZE_BY_OTHER") == 0 ||
-                   _stricmp(eventName, "SPELL_ENERGIZE_ON_SELF") == 0) {
-            if (!gUserSettings.enableSpellEnergizeEvents) {
-                gUserSettings.enableSpellEnergizeEvents = true;
-                DEBUG_LOG("RegisterScriptEvent enabled " << eventName << " for " << addonOrFrameName);
-            }
-        } else if (_stricmp(eventName, "KEY_DOWN") == 0 || _stricmp(eventName, "KEY_UP") == 0) {
-            if (!gUserSettings.enableKeyPressEvents) {
-                gUserSettings.enableKeyPressEvents = true;
-                DEBUG_LOG("RegisterScriptEvent enabled " << eventName << " for " << addonOrFrameName);
-            }
-        }
-    }
-
-
     uint32_t __fastcall FrameScript_Object_RegisterScriptEventHook(void *thisPtr,
                                                         void *dummy_edx, char *eventName) {
         // before the original looks the name up, so it finds nampower's events
         ClaimCustomEventSlots();
 
         auto const registerScriptEvent = FrameScript_Object_RegisterScriptEventOriginal;
-        auto const result = registerScriptEvent(thisPtr, dummy_edx, eventName);
-        EnableEvents(thisPtr, eventName);
-        return result;
+        return registerScriptEvent(thisPtr, dummy_edx, eventName);
     }
 
     void __fastcall Framescript_SetEventCountHook(void *thisPtr, void *dummy_edx,
@@ -738,7 +529,7 @@ namespace Nampower {
 
     const HookRegistration kHooks[] = {
         {Offsets::OnSpriteRightClick, &OnSpriteRightClickHook, &OnSpriteRightClickOriginal},
-        {Offsets::ISceneEndPtr, &ISceneEndHook, &ISceneEndOriginal},
+        {Offsets::UIRenderRoot, &UIRenderRootHook, &UIRenderRootOriginal},
         {Offsets::InvalidFunctionPtrCheck, &InvalidFunctionPtrCheckHook, &InvalidFunctionPtrCheckOriginal},
         {Offsets::Player_LoadScriptFunctions, &Player_LoadScriptFunctionsHook, &Player_LoadScriptFunctionsOriginal},
         {Offsets::Glue_LoadScriptFunctions, &Glue_LoadScriptFunctionsHook, &Glue_LoadScriptFunctionsOriginal},

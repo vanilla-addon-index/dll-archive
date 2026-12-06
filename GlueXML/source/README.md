@@ -13,15 +13,21 @@ a small subset of the stock glue files with three features; everything else in
   Manager. A "Change password" button reveals the field on demand when you
   need to update a saved credential.
 - **Character reordering.** Hold on a character in the select screen for half
-  a second to enter drag mode, then move it up or down. Order is saved
-  per-realm and restored on the next login.
+  a second to enter drag mode, then move it up or down. Hovering the selected
+  character also shows up/down arrows, as in the modern client (art in `Art/`,
+  converted to TGA from the Classic client's `Glue-Char-Up/Down` BLPs). Order
+  is saved per-realm and restored on the next login.
 
 ## ClassicAPI dependency
 
 The saved-login and character-order features rely on Lua bindings exposed by
-the ClassicAPI DLL, which is loaded alongside the client. Both features guard
-their entry points with `type(fn) ~= "function"` checks so the UI still
-functions when the DLL isn't present — you just lose persistence.
+the ClassicAPI DLL, which is loaded alongside the client. The UI still loads
+without the DLL:
+
+- **Login** hides the saved-account list and logs in with the stock
+  `DefaultServerLogin(name, password)`. The last account name is still
+  pre-filled through the stock `GetSavedAccountName` / `SetSavedAccountName`.
+- **Character select** works as usual, but the order is not saved.
 
 ### Saved login — Windows Credential Manager
 

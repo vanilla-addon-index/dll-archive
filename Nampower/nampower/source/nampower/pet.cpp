@@ -2,7 +2,7 @@
 // Created by pmacc on 3/1/2026.
 //
 
-#include "pet.hpp"
+#include "main.hpp"
 
 #include "game.hpp"
 #include "helper.hpp"
@@ -10,45 +10,51 @@
 #include "offsets.hpp"
 #include "registration.hpp"
 
-#include <map>
+#include <algorithm>
+#include <array>
 #include <cstdlib>
-#include <sstream>
+#include <cstring>
 #include <string>
 
 namespace Nampower {
+    using CGPetInfo_SetPetT = void (__fastcall *)(void *thisptr, void *dummy_edx, uint32_t guid1, uint32_t guid2);
+    using TogglePetSlotAutocastT = void (__fastcall *)(uint32_t slot);
+    // copies a pet bar slot word into the raw pet spell array, to the entry with the same spell
+    using SyncPetSlotToSpellArrayT = void (__fastcall *)(uint32_t *slotWord);
+    using PressPetActionT = void (__fastcall *)(uint32_t *action, uint64_t *target);
+    // sets the reaction byte of the pet mode word and signals PET_BAR_UPDATE
+    using SetPetReactionT = void (__fastcall *)(uint32_t reaction);
+    // CVar::Set (0x63DF50); returns 1
+    using CVarSetT = uint32_t (__thiscall *)(game::CVar *cvar, const char *text, uint8_t apply, uint8_t setReset,
+                                            uint8_t setDefault, uint8_t force);
+
     CGPetInfo_SetPetT CGPetInfo_SetPetOriginal = nullptr;
     TogglePetSlotAutocastT TogglePetSlotAutocastOriginal = nullptr;
-    CGPetInfo_GetPetSpellActionT CGPetInfo_GetPetSpellActionOriginal = nullptr;
-    CGPetInfo_SendPetActionT CGPetInfo_SendPetActionOriginal = nullptr;
+    PressPetActionT PressPetActionOriginal = nullptr;
 
-    constexpr uint32_t kAutocastEnabledType = 0xC1;
-    constexpr uint32_t kAutocastDisabledType = 0x81;
-    constexpr uint32_t kReactStateAggressive = 0x06000002; // REACT_AGGRESSIVE = 2
-    constexpr uint32_t kReactStateDefensive  = 0x06000001; // REACT_DEFENSIVE  = 1
-    constexpr uint32_t kReactStatePassive    = 0x06000000; // REACT_PASSIVE    = 0
+    // a pet bar slot word: bit 31 marks an autocastable spell, bit 30 its autocast being on
+    constexpr uint32_t kAutocastableBit = 0x80000000;
+    constexpr uint32_t kAutocastOnBit = 0x40000000;
+    constexpr uint32_t kReactionActionType = 6;
+    constexpr uint32_t kPetBarSlots = 10;
+    // the saved data's key for the reaction, one past the bar slots that key the autocast states
+    constexpr uint32_t kReactionKey = kPetBarSlots;
     constexpr uint32_t kFelguardDisplayId = 7970;
     constexpr uint32_t kDoomguardDisplayId = 1912;
-    // constexpr uint32_t kDoomguardDisplayId = 4449;  // imp for testing
     constexpr uint32_t kInfernalDisplayId = 169;
-    uint32_t gPendingToggleAutocastSlot = 0;
+
+    uint32_t *PetBar() {
+        return reinterpret_cast<uint32_t *>(Offsets::PetActionBarSlots);
+    }
+
+    uint64_t GetActivePetGuid() {
+        return *reinterpret_cast<uint64_t *>(Offsets::ActivePetGuid);
+    }
 
     uint32_t GetActivePetDisplayId() {
-        auto const activePetGuid = *reinterpret_cast<uint64_t *>(Offsets::ActivePetGuid);
-        if (activePetGuid == 0) {
-            return 0;
-        }
-
-        auto *petUnit = game::GetObjectPtr(activePetGuid);
-        if (!petUnit) {
-            return 0;
-        }
-
-        auto *unitFields = *reinterpret_cast<game::UnitFields **>(petUnit + 68);
-        if (!unitFields) {
-            return 0;
-        }
-
-        return unitFields->displayId;
+        auto const activePetGuid = GetActivePetGuid();
+        auto const unitFields = activePetGuid ? game::GetUnitFields(game::GetObjectPtr(activePetGuid)) : nullptr;
+        return unitFields ? unitFields->displayId : 0;
     }
 
     const char *GetAutocastCvarNameForDisplayId(uint32_t displayId) {
@@ -64,201 +70,143 @@ namespace Nampower {
         return nullptr;
     }
 
-    std::string SerializeAutocastData(const std::map<uint32_t, uint32_t> &autocastData) {
-        std::ostringstream out;
-        bool first = true;
-        for (auto const &entry: autocastData) {
-            if (!first) {
-                out << ",";
-            }
-            out << entry.first << ":" << entry.second;
-            first = false;
+    // A greater demon's saved data, by key: a bar slot's autocast state (1 on, 0 off) under its slot, the reaction
+    // under kReactionKey, -1 for nothing saved. Its CVar holds it as "key:value" pairs joined with commas. Nampower
+    // 4.x saved whole pet bar words instead: an autocastable slot's word under its slot, and a reaction button's
+    // word under 7, 8 or 9. Their high bits tell them apart from the states and reactions, which are 0 to 2.
+    using AutocastData = std::array<int32_t, kReactionKey + 1>;
+
+    void SetAutocastDataValue(AutocastData &data, uint32_t key, uint32_t value) {
+        if ((value & kAutocastableBit) != 0) {
+            data[key] = (value & kAutocastOnBit) != 0 ? 1 : 0;
+        } else if ((game::UnitActionButtonType(value) & 0x3F) == kReactionActionType) {
+            data[kReactionKey] = static_cast<int32_t>(value & 0xFF);
+        } else {
+            data[key] = static_cast<int32_t>(value);
         }
-        return out.str();
     }
 
-    void ParseAutocastData(const std::string &serialized, std::map<uint32_t, uint32_t> &autocastData) {
-        autocastData.clear();
-        if (serialized.empty()) {
-            return;
-        }
+    game::CVar *LookupCvar(const char *name) {
+        return reinterpret_cast<CVarLookupT>(Offsets::CVarLookup)(name);
+    }
 
-        size_t start = 0;
-        while (start < serialized.size()) {
-            size_t end = serialized.find(',', start);
-            if (end == std::string::npos) {
-                end = serialized.size();
+    AutocastData ReadAutocastData(const char *cvarName) {
+        AutocastData data;
+        data.fill(-1);
+        auto const cvar = LookupCvar(cvarName);
+        for (const char *p = cvar ? cvar->m_stringValue : nullptr; p && *p; p = std::strchr(p, ',')) {
+            if (*p == ',') {
+                ++p;
             }
-
-            std::string token = serialized.substr(start, end - start);
-            size_t colonPos = token.find(':');
-            if (colonPos != std::string::npos && colonPos > 0 && colonPos + 1 < token.size()) {
-                std::string slotStr = token.substr(0, colonPos);
-                std::string actionStr = token.substr(colonPos + 1);
-
-                char *slotEnd = nullptr;
-                char *actionEnd = nullptr;
-                unsigned long slotValue = std::strtoul(slotStr.c_str(), &slotEnd, 10);
-                unsigned long actionValue = std::strtoul(actionStr.c_str(), &actionEnd, 10);
-
-                if (slotEnd && *slotEnd == '\0' &&
-                    actionEnd && *actionEnd == '\0' &&
-                    slotValue <= 0xFFFFFFFFul &&
-                    actionValue <= 0xFFFFFFFFul) {
-                    autocastData[static_cast<uint32_t>(slotValue)] = static_cast<uint32_t>(actionValue);
+            char *end;
+            auto const key = std::strtoul(p, &end, 10);
+            if (end != p && *end == ':') {
+                p = end + 1;
+                auto const value = std::strtoul(p, &end, 10);
+                if (end != p && (*end == ',' || *end == '\0') && key < data.size()) {
+                    SetAutocastDataValue(data, key, value);
                 }
             }
-
-            start = end + 1;
         }
+        return data;
     }
 
-    void SaveGreaterDemonPreferences(uint32_t spellSlot, uint32_t actionData) {
-        uint32_t displayId = GetActivePetDisplayId();
-        if (displayId != kFelguardDisplayId && displayId != kDoomguardDisplayId && displayId != kInfernalDisplayId) {
-            return;
-        }
-
-        const char *cvarName = GetAutocastCvarNameForDisplayId(displayId);
+    // Saves value under key in the active greater demon's data: a bar slot's autocast state (1 on, 0 off) or
+    // the reaction under kReactionKey
+    void SaveGreaterDemonPreference(uint32_t key, uint32_t value) {
+        const char *cvarName = GetAutocastCvarNameForDisplayId(GetActivePetDisplayId());
         if (!cvarName) {
             return;
         }
 
-        const char *cvarDataPtr = GetStringCvar(cvarName);
-        std::string cvarData = cvarDataPtr ? cvarDataPtr : "";
+        auto data = ReadAutocastData(cvarName);
+        data[key] = static_cast<int32_t>(value);
 
-        std::map<uint32_t, uint32_t> autocastData;
-        ParseAutocastData(cvarData, autocastData);
-
-        uint32_t actionId = game::UnitActionButtonAction(actionData);
-        uint32_t type = game::UnitActionButtonType(actionData);
-
-        if (spellSlot >= 3 && spellSlot <= 6) {
-            if (type == kAutocastEnabledType) {
-                autocastData[spellSlot] = actionData;
-            } else if (type == kAutocastDisabledType) {
-                autocastData.erase(spellSlot);
+        std::string serialized;
+        for (size_t i = 0; i < data.size(); ++i) {
+            if (data[i] >= 0) {
+                serialized += (serialized.empty() ? "" : ",") + std::to_string(i) + ":" + std::to_string(data[i]);
             }
-        } else if (spellSlot >= 7 && spellSlot <= 9) {
-            // React states are mutually exclusive — clear all three, save the selected one
-            autocastData.erase(7);
-            autocastData.erase(8);
-            autocastData.erase(9);
-            autocastData[spellSlot] = actionData;
-        } else {
+        }
+        // as Lua SetCVar sets it: through its callback, marking the config for saving
+        if (auto const cvar = LookupCvar(cvarName)) {
+            reinterpret_cast<CVarSetT>(Offsets::CVar_Set)(cvar, serialized.c_str(), 1, 0, 0, 1);
+        }
+
+        DEBUG_LOG("Saved " << cvarName << "=" << serialized << " (key=" << key << ", value=" << value << ")");
+    }
+
+    // Puts an autocastable slot's autocast in the saved state as the client's toggle does: the word stored with
+    // the bit set or cleared, copied into the raw spell array and sent as CMSG_PET_SET_ACTION
+    void RestoreSlotAutocast(uint64_t petGuid, uint32_t slot, bool on) {
+        auto &word = PetBar()[slot];
+        if ((word & kAutocastableBit) == 0 || ((word & kAutocastOnBit) != 0) == on) {
             return;
         }
 
-        std::string serialized = SerializeAutocastData(autocastData);
-        std::string lua = "SetCVar(\"";
-        lua += cvarName;
-        lua += "\",\"";
-        lua += serialized;
-        lua += "\")";
-        LuaCall(lua.c_str());
+        word = on ? word | kAutocastOnBit : word & ~kAutocastOnBit;
+        reinterpret_cast<SyncPetSlotToSpellArrayT>(Offsets::SyncPetSlotToSpellArray)(&word);
 
-        DEBUG_LOG("Saved " << cvarName << "=" << serialized
-            << " (slot=" << spellSlot << ", actionData=" << actionData
-            << ", actionId=" << actionId << ", type=0x" << std::hex << type << std::dec << ")");
+        constexpr uint32_t CMSG_PET_SET_ACTION = 0x174;
+        CDataStore dataStore;
+        dataStore.Put(CMSG_PET_SET_ACTION);
+        dataStore.Put(petGuid);
+        dataStore.Put(slot);
+        dataStore.Put(word);
+        dataStore.Send();
+    }
+
+    // Sets the reaction as a press of its pet bar button does: the mode byte, then CMSG_PET_ACTION
+    void RestoreReaction(uint64_t petGuid, uint32_t reaction) {
+        reinterpret_cast<SetPetReactionT>(Offsets::SetPetReaction)(reaction);
+
+        constexpr uint32_t CMSG_PET_ACTION = 0x175;
+        CDataStore dataStore;
+        dataStore.Put(CMSG_PET_ACTION);
+        dataStore.Put(petGuid);
+        dataStore.Put((kReactionActionType << 24) | reaction);
+        dataStore.Put(uint64_t(0));
+        dataStore.Send();
     }
 
     void RestoreGreaterDemonAutocastPreferences() {
         uint32_t displayId = GetActivePetDisplayId();
         const char *cvarName = GetAutocastCvarNameForDisplayId(displayId);
-
         if (!cvarName) {
             return;
         }
 
-        DEBUG_LOG("Restoring greater demon autocast for displayId=" << displayId << " using cvar " << cvarName);
-
-        const char *cvarDataPtr = GetStringCvar(cvarName);
-        std::string cvarData = cvarDataPtr ? cvarDataPtr : "";
-
-        if (cvarData.empty()) {
+        auto const data = ReadAutocastData(cvarName);
+        auto const petGuid = GetActivePetGuid();
+        if (petGuid == 0 || std::all_of(data.begin(), data.end(), [](int32_t value) { return value < 0; })) {
             return;
         }
 
-        std::map<uint32_t, uint32_t> autocastData;
-        ParseAutocastData(cvarData, autocastData);
-        if (autocastData.empty()) {
-            return;
-        }
-
-        auto const petGuid = *reinterpret_cast<uint64_t *>(Offsets::ActivePetGuid);
-        if (petGuid == 0) {
-            return;
-        }
-
-        auto const clientServicesSend = reinterpret_cast<ClientServices_SendT>(Offsets::ClientServices_Send);
-        if (!clientServicesSend) {
-            return;
-        }
-
-        constexpr uint32_t CMSG_PET_SET_ACTION = 372;
-        constexpr uint32_t CMSG_PET_ACTION = 373;
-        uint32_t packetsSent = 0;
-
-        for (auto const &entry: autocastData) {
-            uint32_t spellSlot = entry.first;
-            uint32_t actionData = entry.second;
-
-            if (spellSlot < 3 || spellSlot > 9) {
-                continue;
+        for (uint32_t slot = 0; slot < kPetBarSlots; ++slot) {
+            if (data[slot] >= 0) {
+                RestoreSlotAutocast(petGuid, slot, data[slot] != 0);
             }
-
-            auto *petActionBarSlots = reinterpret_cast<uint32_t *>(Offsets::PetActionBarSlots);
-            petActionBarSlots[spellSlot] = actionData;
-
-            if (spellSlot >= 7) {
-                // React state: replicate SetPetReactionMode — write react state into lower byte of PetReactionMode
-                auto *reactionMode = reinterpret_cast<uint32_t *>(Offsets::PetReactionMode);
-                uint32_t reactState = game::UnitActionButtonAction(actionData);
-                *reactionMode = (*reactionMode & 0xffffff00u) | reactState;
-
-                // Also notify the server: CMSG_PET_ACTION (petGuid, actionData, targetGuid)
-                CDataStore dataStore;
-                dataStore.Put(CMSG_PET_ACTION);
-                dataStore.Put(petGuid);
-                dataStore.Put(actionData);
-                dataStore.Put(uint64_t(0)); // targetGuid = 0
-                dataStore.Finalize();
-
-                clientServicesSend(&dataStore);
-                packetsSent++;
-            } else {
-                // Autocast: CMSG_PET_SET_ACTION (petGuid, slot, actionData)
-                CDataStore dataStore;
-                dataStore.Put(CMSG_PET_SET_ACTION);
-                dataStore.Put(petGuid);
-                dataStore.Put(spellSlot);
-                dataStore.Put(actionData);
-                dataStore.Finalize();
-
-                clientServicesSend(&dataStore);
-                packetsSent++;
-            }
+        }
+        if (data[kReactionKey] >= 0) {
+            RestoreReaction(petGuid, static_cast<uint32_t>(data[kReactionKey]));
         }
 
         auto const signalEvent = reinterpret_cast<SignalEventT>(Offsets::SignalEvent);
         signalEvent(game::PET_BAR_UPDATE);
 
-        DEBUG_LOG("Restored greater demon autocast for displayId=" << displayId
-            << " petGuid=" << petGuid
-            << " cvar=" << cvarName
-            << " packetsSent=" << packetsSent);
+        DEBUG_LOG("Restored greater demon autocast for displayId=" << displayId << " petGuid=" << petGuid
+            << " cvar=" << cvarName);
     }
 
     void __fastcall CGPetInfo_SetPetHook(void *thisptr, void *dummy_edx,
                               uint32_t guid1, uint32_t guid2) {
-        auto activePetGuid = *reinterpret_cast<uint64_t *>(Offsets::ActivePetGuid);
+        auto const activePetGuid = GetActivePetGuid();
 
         auto const origSetPet = CGPetInfo_SetPetOriginal;
         origSetPet(thisptr, dummy_edx, guid1, guid2);
 
-        uint64_t newPetGuid = *reinterpret_cast<uint64_t *>(Offsets::ActivePetGuid);
+        auto const newPetGuid = GetActivePetGuid();
         if (activePetGuid != newPetGuid) {
-            ClearSpellSlotCaches();
             DEBUG_LOG("Active pet guid changed from " << activePetGuid << " to " << newPetGuid);
 
             if (gUserSettings.preserveGreaterDemonAutocast && newPetGuid != 0) {
@@ -268,64 +216,31 @@ namespace Nampower {
     }
 
     void __fastcall TogglePetSlotAutocastHook(uint32_t slot) {
-        auto const orig = TogglePetSlotAutocastOriginal;
-        gPendingToggleAutocastSlot = slot;
-        orig(slot);
-        gPendingToggleAutocastSlot = 0;
-    }
+        TogglePetSlotAutocastOriginal(slot);
 
-    void __fastcall CGPetInfo_GetPetSpellActionHook(uint32_t *action) {
-        auto const orig = CGPetInfo_GetPetSpellActionOriginal;
-        orig(action);
-
-        if (!action) return;
-        uint32_t spellSlot = gPendingToggleAutocastSlot;
-
-        uint32_t actionData = action[0];
-
-        // save autocast preferences
-        auto activePetGuid = *reinterpret_cast<uint64_t *>(Offsets::ActivePetGuid);
-        if (gUserSettings.preserveGreaterDemonAutocast && activePetGuid != 0) {
-            DEBUG_LOG("Saving greater demon autocast preferences for slot " << spellSlot);
-            SaveGreaterDemonPreferences(spellSlot, actionData);
+        // the slot's state after the toggle, which leaves it as it was when its gates refuse
+        if (!gUserSettings.preserveGreaterDemonAutocast || slot >= kPetBarSlots) {
+            return;
+        }
+        auto const word = PetBar()[slot];
+        if ((word & kAutocastableBit) != 0) {
+            SaveGreaterDemonPreference(slot, (word & kAutocastOnBit) != 0 ? 1 : 0);
         }
     }
 
-    void __fastcall CGPetInfo_SendPetActionHook(uint32_t *action, uint64_t *target) {
-        auto const orig = CGPetInfo_SendPetActionOriginal;
-        orig(action, target);
+    void __fastcall PressPetActionHook(uint32_t *action, uint64_t *target) {
+        auto const isReaction = action && (game::UnitActionButtonType(*action) & 0x3F) == kReactionActionType;
+        PressPetActionOriginal(action, target);
 
-        if (!action) return;
-
-        auto actionData = action[0];
-
-        auto const activePetGuid = *reinterpret_cast<uint64_t *>(Offsets::ActivePetGuid);
-        if (!gUserSettings.preserveGreaterDemonAutocast || activePetGuid == 0) return;
-
-        auto spellSlot = 0;
-
-        switch (actionData) {
-            case kReactStateAggressive:
-                spellSlot = 7;
-                break;
-            case kReactStateDefensive:
-                spellSlot = 8;
-                break;
-            case kReactStatePassive:
-                spellSlot = 9;
-                break;
-            default:
-                return;
+        // the reaction the press left, which is the old one when its gates refuse
+        if (isReaction && gUserSettings.preserveGreaterDemonAutocast) {
+            SaveGreaterDemonPreference(kReactionKey, *reinterpret_cast<uint32_t *>(Offsets::PetReactionMode) & 0xFF);
         }
-
-        DEBUG_LOG("Saving greater demon react state slot=" << spellSlot << " actionData=" << actionData);
-        SaveGreaterDemonPreferences(spellSlot, actionData);
     }
 
     const HookRegistration kHooks[] = {
         {Offsets::CGPetInfo_SetPet, &CGPetInfo_SetPetHook, &CGPetInfo_SetPetOriginal},
         {Offsets::TogglePetSlotAutocast, &TogglePetSlotAutocastHook, &TogglePetSlotAutocastOriginal},
-        {Offsets::CGPetInfo_GetPetSpellAction, &CGPetInfo_GetPetSpellActionHook, &CGPetInfo_GetPetSpellActionOriginal},
-        {Offsets::CGPetInfo_SendPetAction, &CGPetInfo_SendPetActionHook, &CGPetInfo_SendPetActionOriginal},
+        {Offsets::PressPetAction, &PressPetActionHook, &PressPetActionOriginal},
     };
 }

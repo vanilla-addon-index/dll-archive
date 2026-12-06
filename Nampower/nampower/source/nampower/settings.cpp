@@ -8,6 +8,13 @@
 #include <string>
 
 namespace Nampower {
+    // CVar::Register (0x63DB90). The callback runs as fastcall(cvar, oldValue, newValue, callbackArg) and returns
+    // nonzero to accept the value.
+    using CVarCallbackT = int (__fastcall *)(void *cvar, const char *oldValue, const char *newValue, void *callbackArg);
+    using CVarRegisterT = void *(__fastcall *)(const char *name, const char *help, uint32_t flags,
+                                               const char *defaultValue, CVarCallbackT callback, int category,
+                                               uint8_t scriptHidden, void *callbackArg);
+
     namespace {
         struct Setting {
             const char *name;
@@ -76,12 +83,6 @@ namespace Nampower {
             NP_SETTING("NP_EnableUnitEventsMouseover", enableUnitEventsMouseover),
             NP_SETTING("NP_EnableUnitEventsGuid", enableUnitEventsGuid),
             NP_SETTING("NP_EnableUnitEventsGuidFiltering", enableUnitEventsGuidFiltering),
-            NP_SETTING("NP_EnableAuraCastEvents", enableAuraCastEvents),
-            NP_SETTING("NP_EnableAutoAttackEvents", enableAutoAttackEvents),
-            NP_SETTING("NP_EnableSpellStartEvents", enableSpellStartEvents),
-            NP_SETTING("NP_EnableSpellGoEvents", enableSpellGoEvents),
-            NP_SETTING("NP_EnableSpellHealEvents", enableSpellHealEvents),
-            NP_SETTING("NP_EnableSpellEnergizeEvents", enableSpellEnergizeEvents),
             NP_SETTING("NP_PreventMountingWhenBuffCapped", preventMountingWhenBuffCapped),
             NP_SETTING("NP_EnableEnhancedTooltips", enableEnhancedTooltips),
             NP_SETTING("NP_EnableLocalSetRaidTarget", enableLocalSetRaidTarget),
@@ -106,6 +107,15 @@ namespace Nampower {
             {"NP_FelguardAutocastData", &Empty, nullptr},
             {"NP_DoomguardAutocastData", &Empty, nullptr},
             {"NP_InfernalAutocastData", &Empty, nullptr},
+
+            // no effect: each event fires while a frame is registered for it. Registered so that addons which still
+            // call GetCVar or SetCVar on them do not raise an error.
+            {"NP_EnableAuraCastEvents", &Zero, nullptr},
+            {"NP_EnableAutoAttackEvents", &Zero, nullptr},
+            {"NP_EnableSpellStartEvents", &Zero, nullptr},
+            {"NP_EnableSpellGoEvents", &Zero, nullptr},
+            {"NP_EnableSpellHealEvents", &Zero, nullptr},
+            {"NP_EnableSpellEnergizeEvents", &Zero, nullptr},
         };
 
 #undef NP_SETTING

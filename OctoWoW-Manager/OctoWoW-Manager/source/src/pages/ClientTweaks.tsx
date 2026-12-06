@@ -25,7 +25,7 @@ const CREDITS: Credit[] = [
 	['PerfBoost', 'https://raw.githubusercontent.com/RetroCro/TurtleWoW-Mods/refs/heads/main/Archive/DLL%20BACKUP/perf_boost.dll', 'https://octowow.st/git/Dusk/PerfBoostSettings'],
 	['UnitXP_SP3', 'https://codeberg.org/konaka/UnitXP_SP3', 'https://codeberg.org/konaka/UnitXP_SP3_Addon'],
 	['UnitXP_SP3 (brues-code fork)', 'https://github.com/brues-code/UnitXP_SP3', 'https://github.com/brues-code/UnitXP_SP3_Addon'],
-	['Nampower', 'https://github.com/brues-code/nampower', 'https://github.com/brues-code/NampowerSettings'],
+	['Nampower', 'https://github.com/brues-code/nampower/releases', null],
 	['SuperWoW', 'https://github.com/balakethelock/SuperWoW', 'https://github.com/balakethelock/SuperAPI'],
 	['ClassicAPI', 'https://github.com/brues-code/ClassicAPI', null],
 	['Vanilla-Autologin', 'https://github.com/MarcelineVQ/turtle-autologin', null],
@@ -100,7 +100,8 @@ export const ClientTweaksPage = () => {
 	const inventory = useQuery({ queryKey: ['pluginInventory', settings.wowDir, Object.keys(settings.customPlugins).sort()], queryFn: api.getPluginInventory });
 	const catalog = useQuery({ queryKey: ['plugins'], queryFn: api.getPluginCatalog, staleTime: Infinity });
 	const versions = useQuery({ queryKey: ['pluginVersions'], queryFn: api.getPluginLatestVersions, staleTime: 10 * 60 * 1000, retry: false });
-	const updates = useQuery({ queryKey: ['pluginUpdates', settings.wowDir, settings.pluginSources], queryFn: () => api.checkPluginUpdates(settings.pluginSources), enabled: !!settings.wowDir, staleTime: 10 * 60 * 1000, retry: false });
+	const updates = useQuery({ queryKey: ['pluginUpdates', settings.wowDir], queryFn: api.checkPluginUpdates, enabled: !!settings.wowDir, staleTime: 10 * 60 * 1000, retry: false });
+	const checkingSources = updates.isFetching || versions.isFetching;
 	const core = catalog.data?.filter(p => p.group === 'core') ?? [];
 	const optional = catalog.data?.filter(p => p.group === 'optional') ?? [];
 	const hidden = new Set([...(catalog.data ?? []).map(p => p.file.toLowerCase()), 'weirdperformance.dll', 'transmogfix.dll', 'worldmarkers.dll', 'interact.dll']);
@@ -137,7 +138,10 @@ export const ClientTweaksPage = () => {
 	return (
 		<>
 			<PageHeader title="Client Mods" description="Toggle core engine modifications and utilities." />
-			<div className="mb-3"><Button icon={RefreshCw} disabled={!settings.wowDir || updates.isFetching} onClick={() => { updates.refetch(); versions.refetch(); inventory.refetch(); }}>{updates.isFetching ? 'Checking…' : 'Check DLL Updates'}</Button></div>
+			<div className="mb-3 flex items-center gap-3">
+				<Button icon={RefreshCw} disabled={!settings.wowDir || checkingSources} onClick={() => { updates.refetch(); versions.refetch(); inventory.refetch(); }}>Check DLL Updates</Button>
+				{checkingSources && <span className="text-xs text-muted" role="status">Checking sources…</span>}
+			</div>
             <p className="mb-4 text-xs text-muted">↑ means the release from the selected source differs from your installed DLL. Hover for details. Checks cover DLLs with an upstream source; custom DLLs are unmanaged.</p>
 
 			<Panel icon={Star} title="Recommended Client Mods" description="Highly Recommended for stability, performance, and gameplay enhancement.">

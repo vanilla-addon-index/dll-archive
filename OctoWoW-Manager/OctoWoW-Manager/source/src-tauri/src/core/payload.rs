@@ -79,9 +79,10 @@ mod tests {
         assert!(u.payload.join("VanillaFixes.exe").is_file());
         for plugin in crate::core::plugins::catalog() {
             assert!(plugin.source.is_some(), "{} needs a download source", plugin.file);
-            assert_eq!(u.payload.join(plugin.file).is_file(), plugin.file == "nampower.dll");
+            assert!(!u.payload.join(plugin.file).exists());
             assert!(!u.payload.join("WeirdUtils").join(plugin.file).exists());
         }
+        assert!(!u.payload.join("Interface/Addons/nampowersettings").exists());
         for dxvk in ["DXVK_Standard", "DXVK_AMD"] {
             let dll = std::fs::read(u.payload.join(dxvk).join("d3d9.dll")).expect("DXVK build bundled");
             let pe = u32::from_le_bytes(dll[0x3c..0x40].try_into().unwrap()) as usize;

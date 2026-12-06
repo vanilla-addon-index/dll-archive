@@ -2873,6 +2873,13 @@ enum Offsets {
     // sends the race's default language; CGPlayer_C::SetAFK / ClearAFK send
     // language 0 (benilla-re ui/chatsend "The chat packet").
     CMSG_MESSAGECHAT = 0x95,
+    // Chat type GUILD on the wire, both directions (benilla-re ui/chatsend
+    // type names; tortoise-wow CHAT_MSG_GUILD). Turtle-lineage servers answer
+    // their addon requests and commands in this type.
+    CHAT_MSG_GUILD = 3,
+    // The language of an addon message: SendAddonMessage's `or ebx,-1`
+    // (0x0049FAB9); tortoise-wow LANG_ADDON.
+    LANG_ADDON = 0xFFFFFFFF,
     // CHAT_MSG_* event fire, `__fastcall(text, chatType)` + 6 stack args
     // (senderName, languageID, channelString, targetName, flags, channel
     // record), RET 0x18. Three callers: FUN_CHAT_DISPATCH, FUN_0049B1B0
@@ -6434,7 +6441,8 @@ enum Offsets {
     VAR_GUILD_ROSTER_PTR = 0x00B72704,
     VAR_GUILD_ROSTER_TOTAL_COUNT = 0x00B73118,
     // u64 — the roster handler reads the member's GUID straight into the
-    // record (`push [roster+i*4]; call CDataStore::GetInt64` at 0x004D0BFD).
+    // record (`push [roster+i*4]; call CDataStore::GetGuid` 0x004190B0 at
+    // 0x004D0BFD; 1.12 has no other 8-byte getter).
     OFF_GUILD_MEMBER_GUID = 0x00,
     OFF_GUILD_MEMBER_NAME = 0x08,
     // u32 — `presence byte != 0` (`setne` at 0x004D0C1D, stored at
@@ -13087,6 +13095,34 @@ enum Offsets {
     // C:\WoW\Octo\WoW.exe (0x00646EAB..0x00646EF0).
     VAR_VFS_BASE_PATH = 0x00C52418,
     VAR_VFS_BASE_FALLBACK = 0x008003D4,
+    // Storm's data path ("Data\", stored by `0x00648920` at start-up). The
+    // build's second walk is the root it used with this appended
+    // (`0x00646F07..0x00646F36`), prefix "" — so a file under
+    // `<root>Data\Interface\AddOns\` is keyed `Interface\AddOns\...` too,
+    // behind the base walk's copy of the same key.
+    VAR_VFS_DATA_PATH = 0x00C520C8,
+    // The index itself: a Storm TSHashTable (static init `0x006466D0`).
+    //   +0x00 vtable 0x0080E4C8 (slot 0 = `FUN_VFS_INDEX_DELETE_NODE`)
+    //   +0x0C the all-entries list's first node (TSList terminator
+    //         `next`; the terminator is tagged with bit 0), links at node
+    //         +0x0C, so a node's next is at `OFF_VFS_NODE_NEXT`
+    // Node: +0x00 hash, +0x04 bucket link, +0x0C list link,
+    //   +0x14 key (char *, the path below the walked root),
+    //   +0x18 value (full path), +0x1C kind.
+    // Verified from the clear (0x00646FD0..0x00646FE5 walks the list
+    // from 0x00C521D8 with link offset 0xC) and the lookup (0x00646AFD
+    // compares [node+0x14] with SStrCmpI).
+    VAR_VFS_INDEX = 0x00C521CC,
+    OFF_VFS_INDEX_FIRST_NODE = 0x0C,
+    OFF_VFS_NODE_NEXT = 0x10,
+    OFF_VFS_NODE_KEY = 0x14,
+    // `DeleteNode(node)` — __thiscall(ecx = VAR_VFS_INDEX, node), RET 4.
+    // The table's vtable slot 0, which the clear calls for every node
+    // (0x0064701D): frees the value (+0x18), destroys the key (0x0041C120),
+    // unlinks the list link (+0x0C) and the bucket link (+0x04), and
+    // frees the node. Nothing outside the table holds a node: a lookup
+    // copies the value out (0x00647F68).
+    FUN_VFS_INDEX_DELETE_NODE = 0x006490C0,
     // `IndexLooseFolder(root, prefix, listing)` — __fastcall(root /*ecx*/,
     // prefix /*edx*/, listing /*stack*/), RET 4. Lists `root\prefix\`
     // through `listing`, skips `.`, `..` and a folder whose path below root
@@ -14780,7 +14816,7 @@ enum Offsets {
     OFF_STATIC_BLIP_Y = 0x14,         // float, world Y (west)
     OFF_STATIC_BLIP_MAP = 0x1C,       // i32, Map.dbc id: the minimap's map when set
 
-    // --- Quest-greeting state (SMSG_QUESTGIVER_QUEST_LIST) -------------
+    // --- Quest-frame state / quest greeting ----------------------------
     // Vanilla's SECOND questgiver path: NPCs without a gossip menu send
     // SMSG_QUESTGIVER_QUEST_LIST, whose handler (FUN_005dbb10) fills a
     // storage entirely separate from the gossip arrays and fires
@@ -14790,15 +14826,54 @@ enum Offsets {
     // merges it in so modern-addon ports work on greeting NPCs too.
     //
     // Shared quest-session state, written by the panel-begin helper
-    // FUN_00500bd0(panelType, textID, guidLo, guidHi, ...):
-    //   VAR_QUESTGIVER_GUID  — u64, the current questgiver. Cleared by
-    //     the session-close worker FUN_00501130 (fires QUEST_FINISHED,
-    //     event 0x130). Non-zero = quest session live.
-    //   VAR_QUEST_PANEL_TYPE — i32 panel: 0 greeting, 1 detail,
-    //     2 progress, 3 reward. begin(0) also zeroes both greeting
-    //     arrays + counts + the text buffers.
+    // FUN_00500bd0:
+    //   VAR_QUESTGIVER_GUID — u64, the current questgiver, stored at
+    //     0x00500D7F / 0x00500D86. Cleared by FUN_00500af0 (reset)
+    //     and FUN_00501130 before QUEST_FINISHED (event 0x130).
+    //     Non-zero = quest session live.
+    //   VAR_QUEST_PANEL_TYPE — i32, stored at 0x00500D68: 0 greeting,
+    //     1 detail, 2 progress, 3 reward. begin(0) also zeroes both
+    //     greeting arrays + counts + the text buffers.
+    //   VAR_QUEST_PANEL_QUEST_ID — u32, stored at 0x00500D6E. Only
+    //     meaningful for kinds 1..3. (benilla ui/questpanel.)
     VAR_QUESTGIVER_GUID = 0x00BE0810,
     VAR_QUEST_PANEL_TYPE = 0x00BE0818,
+    VAR_QUEST_PANEL_QUEST_ID = 0x00BE081C,
+
+    // The details/reward publisher (0x00500EF0) splits the signed money
+    // delta into reward / wanted copper (stores at 0x00501026 /
+    // 0x00501035 and 0x0050102B / 0x0050103B). Script_GetRewardMoney
+    // (0x00501DD0) and Script_GetQuestMoneyToGet (0x00501EA0) read the
+    // two i32 cells. The progress publisher (0x00501070) writes its
+    // required copper argument unconditionally at 0x00501115, before
+    // QUEST_PROGRESS.
+    // Script_GetRewardSpell (0x00501DF0) reads the spell ID stored at
+    // 0x0050104A. The progress publisher doesn't refresh the spell.
+    VAR_QUEST_REWARD_MONEY = 0x00BE082C,
+    VAR_QUEST_REWARD_SPELL_ID = 0x00BE0830,
+    VAR_QUEST_REQUIRED_MONEY = 0x00BE083C,
+
+    // Six quest-frame item records, each containing reward, choice and
+    // required triples {u32 id, u32 displayID, u32 count}. Publishers
+    // 0x00500EF0 (reward/choice) and 0x00501070 (required) populate their
+    // own slots before firing the corresponding quest-frame event,
+    // clearing unused IDs. FUN_QUEST_ITEM_RESOLVER reads these IDs.
+    // The packet readers (0x005DBD50 / 0x005DC1E0 / 0x005DC050)
+    // have four fixed reward slots, six choice and six required.
+    VAR_QUEST_PANEL_ITEMS = 0x00BDF020,
+    QUEST_PANEL_REWARDS_MAX = 4,
+    QUEST_PANEL_ITEMS_MAX = 6,
+    QUEST_PANEL_ITEM_STRIDE = 0x24,
+    OFF_QUEST_PANEL_REWARD_ITEM = 0x00,
+    OFF_QUEST_PANEL_CHOICE_ITEM = 0x0C,
+    OFF_QUEST_PANEL_REQUIRED_ITEM = 0x18,
+    OFF_QUEST_PANEL_ITEM_COUNT = 0x08,
+
+    // Native completion predicate: int __cdecl(), no args, 0 / 1
+    // in EAX. Script_IsQuestCompletable calls it at 0x00501D43 and
+    // pushes nil / 1. Checks the request flag, player and required
+    // item counts.
+    FUN_IS_QUEST_COMPLETABLE = 0x00501230,
 
     // GUID the greeting arrays were filled for — written ONLY by the
     // SMSG_QUESTGIVER_QUEST_LIST handler. The greeting arrays are valid
@@ -14811,6 +14886,18 @@ enum Offsets {
     // Greeting text (0x200 inline, $N/$C-expanded) — what vanilla's
     // Script_GetGreetingText pushes.
     VAR_QUEST_GREETING_TEXT = 0x00BDE068,
+
+    // Expanded quest text. FUN_00500bd0 writes the narrative buffers,
+    // FUN_00500dc0 the objectives, and FUN_00500ef0 / FUN_00501070
+    // the title. Script_Get{Title,Quest,Objective,Progress,Reward}Text
+    // (0x00501A20 / 40 / 50 / 60 / 70) push these addresses. All are
+    // NUL-terminated by the bounded copy (0x0064A5A0); the limits here
+    // are the copy's capacities, not inferred from adjacent globals.
+    VAR_QUEST_DETAIL_TEXT = 0x00BDE288,    // 0x400
+    VAR_QUEST_PROGRESS_TEXT = 0x00BDF0F8,  // 0x400
+    VAR_QUEST_OBJECTIVE_TEXT = 0x00BDF500, // 0x400
+    VAR_QUEST_TITLE_TEXT = 0x00BDF900,     // 0x40
+    VAR_QUEST_REWARD_TEXT = 0x00BDF958,    // 0x400
 
     // The two greeting quest arrays: 32 entries, stride 0x4C =
     // { u32 questID @ +0, i32 level @ +4, char title[0x40] @ +8,
@@ -14864,6 +14951,34 @@ enum Offsets {
     // packet's text (benilla-re ui/chatsend).
     FUN_DATASTORE_PUT_CSTRING = 0x00418430,
     VTABLE_CDATASTORE = 0x007FF9E4,
+
+    // CDataStore readers, the ones every packet handler reads its body with.
+    // Each fixed-width read tests `read + n > size` (unsigned), asks vtable
+    // slot 2 to move the window when the bytes lie outside it, and on either
+    // failure sets `read = size + 1` and leaves its destination UNWRITTEN;
+    // the network store's slot 2 always refuses, so an incoming packet is one
+    // contiguous buffer. Disassembled (GetUInt32 0x00418EB0 whole); benilla-re
+    // net/messages#data-store-reads.
+    // GetUInt8 / GetUInt16 / GetUInt32 / GetGuid — `__thiscall(this, T *out)`,
+    // RET 4. The engine's four dword getters (0x418E30, 0x418EB0, 0x418FB0,
+    // GetFloat 0x419130) are byte-identical; GetGuid is the only 8-byte read.
+    FUN_DATASTORE_GET_U8 = 0x00418CB0,
+    FUN_DATASTORE_GET_U16 = 0x00418DB0,
+    FUN_DATASTORE_GET_U32 = 0x00418EB0,
+    FUN_DATASTORE_GET_GUID = 0x004190B0,
+    // GetCString — `__thiscall(this, char *dest, uint32_t capacity)`, RET 8:
+    // copies up to and including the NUL; no NUL within `capacity` or before
+    // the end poisons the cursor and leaves `dest` as "". Disassembled.
+    FUN_DATASTORE_GET_CSTRING = 0x004191B0,
+    // GetDataInSitu — `__thiscall(this, const uint8_t **dest, uint32_t n)`,
+    // RET 8: stores 0 in `*dest` first, then on success a pointer into the
+    // buffer, and advances `n`; copies nothing. Disassembled.
+    FUN_DATASTORE_GET_DATA_IN_SITU = 0x00419AC0,
+    // GetPackGuid — `__fastcall(CDataStore *, uint64_t *out)`: zeroes `out`,
+    // reads the mask through GetUInt8, then one GetUInt8 per set bit, low bit
+    // first. On a short packet its stack mask/byte locals are never written,
+    // so `out` can hold garbage — test the cursor after. Disassembled.
+    FUN_DATASTORE_GET_PACK_GUID = 0x00642ED0,
     // ClientServices::Send — `__thiscall void(CDataStore *packet)`: sends on
     // the current connection through FUN_NET_SEND when one exists (benilla-re
     // net/connection#sending-a-packet).

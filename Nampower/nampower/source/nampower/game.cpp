@@ -30,33 +30,9 @@
 #include "game.hpp"
 #include "offsets.hpp"
 
-
 #include <cstdint>
 
 namespace game {
-    namespace {
-        // CGUnit_C descriptor pointer is stored at object + 0x110 in this client build.
-        constexpr uintptr_t kUnitDescriptorPtrOffset = 0x110;
-        constexpr uintptr_t kOwnerGuidOffset = 0x10;
-        constexpr uintptr_t kOwnerGuidFallbackOffset = 0x20;
-        constexpr uintptr_t kPetGuidOffset = 0x08;
-        constexpr uintptr_t kTargetGuidOffset = 0x28;
-
-        uint8_t *GetUnitDescriptor(uintptr_t *unit) {
-            if (!unit) {
-                return nullptr;
-            }
-
-            auto descriptorPtr = *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(unit) +
-                                                                kUnitDescriptorPtrOffset);
-            if (descriptorPtr == 0) {
-                return nullptr;
-            }
-
-            return reinterpret_cast<uint8_t *>(descriptorPtr);
-        }
-    }
-
     bool EventHasListeners(uint32_t eventCode) {
         // The event table holds a 0x10-byte record per event code with its first listener node at +0xC.
         // A null node or one with the low bit set (the list terminator) means no listeners; this is the
@@ -79,17 +55,14 @@ namespace game {
     }
 
     CGPartyMemberInfo *GetPartyOrRaidMemberInfo(uint64_t guid) {
-        auto const getPartyOrRaidMember = reinterpret_cast<CGGameUI_GetPartyOrRaidMemberT>(
-                Offsets::CGGameUI_GetPartyOrRaidMember);
-        return getPartyOrRaidMember(&guid);
+        using GetPartyOrRaidMemberT = CGPartyMemberInfo *(__fastcall *)(uint64_t *guid);
+        return reinterpret_cast<GetPartyOrRaidMemberT>(Offsets::CGGameUI_GetPartyOrRaidMember)(&guid);
     }
 
     CGPartyMemberPetInfo *GetPartyOrRaidPetInfo(uint64_t guid) {
-        auto const getPartyOrRaidPet = reinterpret_cast<CGGameUI_GetPartyOrRaidPetT>(
-                Offsets::CGGameUI_GetPartyOrRaidPet);
-        return getPartyOrRaidPet(&guid);
+        using GetPartyOrRaidPetT = CGPartyMemberPetInfo *(__fastcall *)(uint64_t *guid);
+        return reinterpret_cast<GetPartyOrRaidPetT>(Offsets::CGGameUI_GetPartyOrRaidPet)(&guid);
     }
-
 
     uintptr_t *ClntObjMgrObjectPtr(TypeMask typeMask, std::uint64_t guid) {
         using ClntObjMgrObjectPtrT = uintptr_t* (__fastcall *)(TypeMask typeMask, const char *debugMessage, unsigned __int64 guid, int debugCode);
@@ -100,64 +73,25 @@ namespace game {
 
 
     std::uint32_t GetCastTime(void *unit, uint32_t spellId) {
-        auto const vmt = *reinterpret_cast<std::uint8_t **>(unit);
-        int
-        (__thiscall *getSpellCastingTime)(void *, uint32_t) = *reinterpret_cast<decltype(&getSpellCastingTime)>(vmt +
-                                                                                                                4 *
-                                                                                                                static_cast<std::uint32_t>(Offsets::GetCastingTimeIndex));
-
-        return getSpellCastingTime(unit, spellId);
-    }
-
-    CDuration *GetDurationObject(uint32_t durationIndex) {
-        auto const durationListPtr = *reinterpret_cast<std::uint32_t *>(Offsets::GetDurationObject);
-        if (durationListPtr) {
-            auto const durationObjectPtr = *reinterpret_cast<std::uint32_t *>(durationListPtr + durationIndex*4);
-            if (durationObjectPtr) {
-                return reinterpret_cast<CDuration *>(durationObjectPtr);
-            }
-        }
-        return nullptr;
+        // slot 0x2D of the unit's vtable
+        using GetSpellCastingTimeT = int (__thiscall *)(void *unit, uint32_t spellId);
+        return (*reinterpret_cast<GetSpellCastingTimeT **>(unit))[0x2D](unit, spellId);
     }
 
     int GetSpellDuration(const SpellRec *spellRec, bool ignoreModifiers) {
-        using Spell_C_GetDurationT = int (__fastcall *)(const SpellRec *spellRec, int unknownFlag, char ignoreModifiers);
+        // pet selects the pet's level for the duration row's per-level term, else the player's
+        using Spell_C_GetDurationT = int (__fastcall *)(const SpellRec *spellRec, uint8_t pet, uint8_t unmodified);
 
         auto const getDuration = reinterpret_cast<Spell_C_GetDurationT>(Offsets::Spell_C_GetDuration);
-        if (ignoreModifiers){
-            return getDuration(spellRec, 1, 1);
-        } else {
-            return getDuration(spellRec, 1, 0);
-        }
-    }
-
-    int GetSpellModifier(const SpellRec *spellRec, SpellModOp spellMod) {
-        using Spell_C_GetSpellModifiersT = void (__fastcall *)(const SpellRec *spellRec, int *returnVal, SpellModOp modOp);
-
-        auto const getModifiers = reinterpret_cast<Spell_C_GetSpellModifiersT>(Offsets::Spell_C_ApplySpellModifiers);
-        auto modificationPercentage = 0;
-
-        getModifiers(spellRec, &modificationPercentage, spellMod);
-
-        return modificationPercentage;
+        return getDuration(spellRec, 0, ignoreModifiers ? 1 : 0);
     }
 
     const SpellRec *GetSpellInfo(uint32_t spellId) {
-        auto const spellDb = reinterpret_cast<WowClientDB<SpellRec> *>(Offsets::SpellDb);
-
-        if (spellId > spellDb->m_maxId || spellId <= 0)
-            return nullptr;
-
-        return spellDb->m_recordsById[spellId];
+        return spellId != 0 ? GetDbRecord<SpellRec>(Offsets::SpellDb, spellId) : nullptr;
     }
 
     uint32_t GetItemId(CGItem_C *item) {
         return item->object.m_obj->m_entryID;
-    }
-
-    uintptr_t *GetObjectVFTable(uintptr_t *unit) {
-        // Dereference once to get vtable pointer
-        return *reinterpret_cast<uintptr_t **>(unit);
     }
 
     uintptr_t *GetPlayerInventoryPtr(uintptr_t *playerUnit) {
@@ -171,9 +105,7 @@ namespace game {
         if (!spell || spell->AttributesEx3 & SPELL_ATTR_EX3_NO_CASTING_BAR_TEXT)
             return "";
 
-        auto const language = *reinterpret_cast<std::uint32_t *>(Offsets::Language);
-
-        return spell->Name[language];
+        return spell->Name[GetLanguage()];
     }
 
     std::uint64_t ClntObjMgrGetActivePlayerGuid() {
@@ -192,14 +124,26 @@ namespace game {
         return *reinterpret_cast<std::uint64_t *>(Offsets::SelectedCharacterGuid);
     }
 
-    UnitFields *GetActivePlayerUnitFields() {
-        auto const playerGuid = ClntObjMgrGetActivePlayerGuid();
-        auto *playerUnit = GetObjectPtr(playerGuid);
-        if (!playerUnit) {
-            return nullptr;
-        }
+    UnitFields *GetUnitFields(uintptr_t *unit) {
+        // the CGUnit_C's field pointer sits at byte 0x110
+        return unit ? *reinterpret_cast<UnitFields **>(reinterpret_cast<uint8_t *>(unit) + 0x110) : nullptr;
+    }
 
-        return *reinterpret_cast<UnitFields **>(playerUnit + 68);
+    uint8_t *GetPlayerFields(uintptr_t *playerUnit) {
+        // the CGPlayer_C's player field pointer sits at byte 0xE68
+        return playerUnit ? *reinterpret_cast<uint8_t **>(reinterpret_cast<uint8_t *>(playerUnit) + 0xE68) : nullptr;
+    }
+
+    uint32_t GetLanguage() {
+        return *reinterpret_cast<uint32_t *>(Offsets::Language);
+    }
+
+    uintptr_t *GetActivePlayerUnit() {
+        return GetObjectPtr(ClntObjMgrGetActivePlayerGuid());
+    }
+
+    UnitFields *GetActivePlayerUnitFields() {
+        return GetUnitFields(GetActivePlayerUnit());
     }
 
     std::uint64_t GetCurrentTargetGuid() {
@@ -223,6 +167,11 @@ namespace game {
         return guid;
     }
 
+    uint32_t UnitGetMovementFlags(uintptr_t *unit) {
+        // the flags of the unit's movement info, at byte 0x9E8
+        return unit ? *reinterpret_cast<uint32_t *>(reinterpret_cast<uintptr_t>(unit) + 0x9E8) : 0;
+    }
+
     uint32_t UnitGetPrecastSpellId(uintptr_t *unit) {
         if (!unit) {
             return 0;
@@ -232,58 +181,30 @@ namespace game {
     }
 
     float UnitGetCombatReach(uintptr_t *unit) {
-        if (!unit) {
-            return 0.0f;
-        }
-
-        auto *unitFields = *reinterpret_cast<UnitFields **>(unit + 68);
-
-        if (unitFields == nullptr) {
-            return 0.0f;
-        }
-
-        return unitFields->combatReach;
+        auto const *unitFields = GetUnitFields(unit);
+        return unitFields ? unitFields->combatReach : 0.0f;
     }
 
     uint64_t UnitGetTargetGuid(uintptr_t *unit) {
-        if (!unit) {
-            return 0;
-        }
-
-        auto *unitFields = *reinterpret_cast<UnitFields **>(unit + 68);
-
-        if (unitFields == nullptr) {
-            return 0;
-        }
-
-        return unitFields->target;
+        auto const *unitFields = GetUnitFields(unit);
+        return unitFields ? unitFields->target : 0;
     }
 
-    uint64_t UnitGetOwnerGuid(uintptr_t *unit) {
-        auto *desc = GetUnitDescriptor(unit);
-        if (!desc) {
+    static uint64_t UnitGetOwnerGuid(uintptr_t *unit) {
+        auto const *unitFields = GetUnitFields(unit);
+        if (!unitFields) {
             return 0;
         }
-
-        uint32_t low = *reinterpret_cast<uint32_t *>(desc + kOwnerGuidOffset);
-        uint32_t high = *reinterpret_cast<uint32_t *>(desc + kOwnerGuidOffset + sizeof(uint32_t));
-        if (low == 0 && high == 0) {
-            low = *reinterpret_cast<uint32_t *>(desc + kOwnerGuidFallbackOffset);
-            high = *reinterpret_cast<uint32_t *>(desc + kOwnerGuidFallbackOffset + sizeof(uint32_t));
-        }
-
-        return (static_cast<uint64_t>(high) << 32) | low;
+        return unitFields->charmedBy ? unitFields->charmedBy : unitFields->createdBy;
     }
 
+    // the charmed unit, else the summoned one, as the client resolves "pet" (GetGUIDFromName 0x515970)
     uint64_t UnitGetPetGuid(uintptr_t *unit) {
-        auto *desc = GetUnitDescriptor(unit);
-        if (!desc) {
+        auto const *unitFields = GetUnitFields(unit);
+        if (!unitFields) {
             return 0;
         }
-
-        uint32_t low = *reinterpret_cast<uint32_t *>(desc + kPetGuidOffset);
-        uint32_t high = *reinterpret_cast<uint32_t *>(desc + kPetGuidOffset + sizeof(uint32_t));
-        return (static_cast<uint64_t>(high) << 32) | low;
+        return unitFields->charm ? unitFields->charm : unitFields->summon;
     }
 
     uint64_t UnitGetOwnerGuidForGuid(uint64_t guid) {
@@ -293,24 +214,7 @@ namespace game {
 
     uint64_t UnitGetTargetGuidForGuid(uint64_t guid) {
         auto *unit = ClntObjMgrObjectPtr(static_cast<TypeMask>(TYPEMASK_UNIT | TYPEMASK_PLAYER), guid);
-        if (!unit) {
-            return 0;
-        }
-
-        uint64_t targetGuid = UnitGetTargetGuid(unit);
-        if (targetGuid != 0) {
-            return targetGuid;
-        }
-
-        // Fallback to descriptor offsets used by legacy code paths.
-        auto *desc = GetUnitDescriptor(unit);
-        if (!desc) {
-            return 0;
-        }
-
-        uint32_t low = *reinterpret_cast<uint32_t *>(desc + kTargetGuidOffset);
-        uint32_t high = *reinterpret_cast<uint32_t *>(desc + kTargetGuidOffset + sizeof(uint32_t));
-        return (static_cast<uint64_t>(high) << 32) | low;
+        return UnitGetTargetGuid(unit);
     }
 
     uint64_t UnitGetPetGuidForGuid(uint64_t guid) {
@@ -318,130 +222,47 @@ namespace game {
         return UnitGetPetGuid(unit);
     }
 
-    bool UnitIsPvpFlagged(uintptr_t *unit) {
-        if (!unit) {
-            return false;
-        }
-
-        auto *unitFields = *reinterpret_cast<UnitFields **>(unit + 68);
-
-        if (unitFields == nullptr) {
-            // we don't have attribute info.
-            return false;
-        }
-
-        auto flags = unitFields->flags;
-        return (flags & UNIT_FLAG_PVP);
+    bool UnitIsPvpUi(uintptr_t *unit) {
+        using IsPVPUIT = bool (__thiscall *)(uintptr_t *unit);
+        return unit && reinterpret_cast<IsPVPUIT>(Offsets::CGUnit_C_IsPVPUI)(unit);
     }
 
     bool UnitIsInCombat(uintptr_t *unit) {
-        if (!unit) {
+        auto const *unitFields = GetUnitFields(unit);
+        return unitFields && (unitFields->flags & UNIT_FLAG_IN_COMBAT) != 0;
+    }
+
+    // whether every aura slot from first to last holds an aura
+    static bool UnitAuraSlotsFull(uintptr_t *unit, int first, int last) {
+        auto const *unitFields = GetUnitFields(unit);
+        if (!unitFields) {
             return false;
         }
-
-        auto *unitFields = *reinterpret_cast<UnitFields **>(unit + 68);
-
-        if (unitFields == nullptr) {
-            // we don't have attribute info.
-            return false;
+        for (int i = first; i <= last; ++i) {
+            if (unitFields->aura[i] == 0) {
+                return false;
+            }
         }
-
-        auto flags = unitFields->flags;
-        if ((flags & UNIT_FLAG_IN_COMBAT) != 0) {
-            return true;
-        } else {
-            return false;
-        }
+        return true;
     }
 
     bool UnitIsBuffCapped(uintptr_t *unit) {
-        if (!unit) {
-            return false;
-        }
-
-        auto *unitFields = *reinterpret_cast<UnitFields **>(unit + 68);
-        if (!unitFields) {
-            return false;
-        }
-
-        for (int i = 31; i >= 0; --i) {
-            if (unitFields->aura[i] == 0) {
-                return false;
-            }
-        }
-
-        return true;
+        return UnitAuraSlotsFull(unit, 0, 31);
     }
 
     bool UnitIsDebuffCapped(uintptr_t *unit) {
-        if (!unit) {
-            return false;
-        }
-
-        auto *unitFields = *reinterpret_cast<UnitFields **>(unit + 68);
-        if (!unitFields) {
-            return false;
-        }
-
-        for (int i = 47; i >= 32; --i) {
-            if (unitFields->aura[i] == 0) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    char *UnitGetName(uintptr_t *unit) {
-        if (!unit) {
-            return nullptr;
-        }
-
-        using CGUnitGetNameT = char *(__thiscall *)(uintptr_t *this_ptr, uint32_t flag);
-        auto const GetUnitName = reinterpret_cast<CGUnitGetNameT>(Offsets::CGUnitGetUnitName);
-        return GetUnitName(unit, 0);
-    }
-
-    bool UnitCanAttackUnit(uintptr_t *unit1, uintptr_t *unit2) {
-        if (unit1 == nullptr || unit2 == nullptr) {
-            return false;
-        }
-
-        using CGUnitCanAttackT = bool (__thiscall *)(uintptr_t *this_ptr, uintptr_t *unit);
-        auto const canAttackFn = reinterpret_cast<CGUnitCanAttackT>(Offsets::CGUnitCanAttack);
-        return canAttackFn(unit1, unit2);
-    }
-
-    bool PlayerCanAttackUnit(uintptr_t *unit) {
-        auto playerGuid = ClntObjMgrGetActivePlayerGuid();
-        if (!playerGuid) return false;
-        auto playerUnit = GetObjectPtr(playerGuid);
-        return playerUnit && UnitCanAttackUnit(playerUnit, unit);
+        return UnitAuraSlotsFull(unit, 32, 47);
     }
 
     uint32_t UnitGetMountDisplayId(uintptr_t *unit) {
-        if (!unit) {
-            return 0;
-        }
-
-        auto *unitFields = *reinterpret_cast<UnitFields **>(unit + 68);
-        if (!unitFields) {
-            return 0;
-        }
-
-        return unitFields->mountDisplayId;
+        auto const *unitFields = GetUnitFields(unit);
+        return unitFields ? unitFields->mountDisplayId : 0;
     }
 
     uint64_t GetCorpseOwner(uintptr_t *corpse) {
-        if (!corpse) {
-            return 0;
-        }
-
-        auto *corpseFields = *reinterpret_cast<CorpseFields **>(corpse + 68);
-        if (!corpseFields) {
-            return 0;
-        }
-
-        return corpseFields->owner;
+        // a corpse's fields open with its owner's GUID, behind the same field pointer as a unit's (byte 0x110)
+        auto const fields = corpse ? *reinterpret_cast<uint64_t **>(reinterpret_cast<uint8_t *>(corpse) + 0x110)
+                                   : nullptr;
+        return fields ? *fields : 0;
     }
 }

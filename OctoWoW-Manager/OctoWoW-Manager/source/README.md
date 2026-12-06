@@ -8,12 +8,19 @@ See the [releases page](https://octowow.st/git/OEVG/OctoWoW-Manager/releases) fo
 
 Select your OctoWoW folder in **Game Settings**, click **Apply Changes**, then click **Play**. For a v2.6 setup, use **Game Settings → Import v2.6 settings** and select your old `octowow_config.json`.
 
+## What’s new in 3.0.5
+
+- **Client Mods** downloads nampower from brues-code’s latest release. Nampower 5 includes NampowerSettings.
+- **Custom Patches → Audio** adds an independent **Mute Field Repair Bot 75B** switch.
+
+See the [changelog](CHANGELOG.md) for the full list of changes.
+
 ## What’s new in 3.0.4
 
 - **Addon management** now lives outside the manager. I use and recommend Dusk’s [GitAddonsManager](https://octowow.st/git/Dusk/GitAddonsManager/releases) to install and update your addons. Companion addons can still ship with client mods.
 - **Game Settings** adds switches for Cross-Faction Res Fix, automatic WDB clearing, unlimited addon script memory, and the Bluemoon Patch. Auto-loot and background sound controls are disabled when SuperWoW is detected.
 - **Client Mods** groups recommended, optional, and custom DLLs. Each managed mod shows its description, installed version, and source version where available. Use **Check DLL Updates** to compare your installed DLLs with their sources.
-- **Recommended and optional DLLs** include DucielPerf in the recommended set, MarcelineVQ’s WeirdUtils v0.7.0, and optional AuctionQueryThrottle, Lexara112, and OctoLogin. The recommended nampower build (`4.6.1 99d8d36 brues-code fix`) ships with the manager. Other catalog DLLs download when you apply changes.
+- **Recommended and optional DLLs** include DucielPerf in the recommended set, MarcelineVQ’s WeirdUtils v0.7.0, and optional AuctionQueryThrottle, Lexara112, and OctoLogin. Catalog DLLs download when you apply changes.
 - **Custom Patches** groups the new visual and audio catalog by category, with file names, install status, and source credits. Visual patches include the official OctoWoW Patch-O and options for nights, skies, water, fog, and herbs. Audio patches include NoErrorSounds, FishPing, Warlock Muted Demons, and the bundled **Mute Billy** patch. You can still add your own `.mpq` files.
 
 ## Screenshots

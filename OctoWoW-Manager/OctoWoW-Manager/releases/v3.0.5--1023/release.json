@@ -1,0 +1,9 @@
+{
+  "id": "1023",
+  "tag": "v3.0.5",
+  "name": "OctoWoW Manager 3.0.5 release notes",
+  "body": "- Nampower now downloads directly from Latest (brues-code). Nampower 5 includes NampowerSettings, and the manager backs up the old addon if it matches the copy shipped with previous versions.\r\n- Mute Field Repair Bot 75B has its own toggle under Custom Patches → Audio, separate from Mute Billy.\r\n- Check DLL Updates now displays Checking sources… while the checks run.\r\n- Updated the Darker Nights source link to the Project Reforged downloads page.\r\n- Added a warning to the DucielPerf description about using it alongside Weirdperformance or WoWTurbo.",
+  "published": "2026-12-04T16:22:49Z",
+  "prerelease": false,
+  "url": "https://octowow.st/git/OEVG/OctoWoW-Manager/releases/tag/v3.0.5"
+}

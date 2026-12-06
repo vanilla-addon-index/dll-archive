@@ -55,7 +55,7 @@ authors; this custom build does not embed or redistribute the packs.
 
 DucielPerf is downloaded from https://octowow.st/git/Hapto/DucielPerf/releases.
 See the upstream license at https://octowow.st/git/Hapto/DucielPerf/src/branch/main/LICENSE.
-The recommended nampower DLL is the supplied brues-code build at revision 99d8d36.
+nampower is downloaded from https://github.com/brues-code/nampower/releases.
 Mute Billy uses an original silent WAV in a standalone MPQ. The sound path was
 identified from the duck change in Rook’s RaidVisuals-OctoWoW, based on MarcelineVQ’s
 raid visuals. No RaidVisuals data tables or audio are bundled.

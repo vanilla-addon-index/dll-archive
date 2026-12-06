@@ -23,8 +23,15 @@ Autologin_LimitReached = false;
 -- — once true, only an account re-selection or a fresh OnShow resets it.
 Autologin_PasswordFieldForced = false;
 
+-- The saved-account bindings come from the ClassicAPI DLL. Without it the
+-- account list is hidden and login falls back to the stock
+-- DefaultServerLogin with a typed password.
+local function HasClassicAPI()
+	return type(LoginWithSavedAccount) == "function";
+end
+
 local function HasSavedPassword(name)
-	if ( not name or name == "" ) then return false; end
+	if ( not HasClassicAPI() or not name or name == "" ) then return false; end
 	local accounts = GetSavedAccounts();
 	for i = 1, table.getn(accounts) do
 		-- GetSavedAccounts now returns { {name=..., lastUsed=...}, ... }.
@@ -46,13 +53,15 @@ end
 
 function Autologin_Load()
 	Autologin_Table = {};
+	Autologin_SelectedIdx = nil;
+	Autologin_CurrentPage = 0;
+	if ( not HasClassicAPI() ) then return; end
 
 	local lastUsedName = GetSavedAccountName()
 	-- GetSavedAccounts() now returns { {name=..., lastUsed=epochSeconds}, ... }
 	-- where lastUsed is the Windows-tracked LastWritten timestamp on
 	-- the vault entry (auto-refreshed by LoginWithSavedAccount).
 	local accounts = GetSavedAccounts();
-	Autologin_SelectedIdx = nil;
 	for i = 1, table.getn(accounts) do
 		local entry = accounts[i];
 		table.insert(Autologin_Table, {
@@ -65,8 +74,6 @@ function Autologin_Load()
 	if ( Autologin_SelectedIdx ) then
 		Autologin_CurrentPage =
 			math.floor((Autologin_SelectedIdx - 1) / Autologin_PageSize);
-	else
-		Autologin_CurrentPage = 0;
 	end
 end
 
@@ -179,6 +186,12 @@ function Autologin_OnLogin()
 
 	if ( name == nil or name == "" ) then return; end
 
+	if ( not HasClassicAPI() ) then
+		Autologin_Save(name);
+		DefaultServerLogin(name, password);
+		return;
+	end
+
 	if ( password ~= nil and password ~= "" ) then
 		-- New credentials or overwrite of an existing entry.
 		-- SaveAccount + LoginWithSavedAccount means the plaintext
@@ -284,6 +297,19 @@ function AccountLogin_OnShow()
 		AccountLoginRealmName:SetText(serverName);
 	else
 		AccountLoginRealmName:Hide()
+	end
+
+	if ( not HasClassicAPI() ) then
+		AutologinAccountsFrame:Hide();
+		AccountLoginAccountEdit:SetText(ParseLastAccount(GetSavedAccountName()) or "");
+		AccountLoginPasswordEdit:SetText("");
+		Autologin_UpdatePasswordVisibility();
+		if ( AccountLoginAccountEdit:GetText() == "" ) then
+			AccountLogin_FocusAccountName();
+		else
+			AccountLogin_FocusPassword();
+		end
+		return;
 	end
 
 	Autologin_Load();

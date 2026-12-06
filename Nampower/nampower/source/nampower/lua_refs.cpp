@@ -4,30 +4,36 @@
 #include <vector>
 
 namespace Nampower {
-    // Vector to store pointers to all registered table refs
+    // the refs GetTableRef has set; each joins once, when it is set, and cleanup unsets them all
     static std::vector<int*> registeredTableRefs;
-
-    void RegisterTableRef(int* tableRefPtr) {
-        // Only register if not already in the list
-        for (auto ref : registeredTableRefs) {
-            if (ref == tableRefPtr) {
-                return;
-            }
-        }
-        registeredTableRefs.push_back(tableRefPtr);
-    }
 
     void GetTableRef(uintptr_t* luaState, int& tableRef) {
         // Create table if needed and push onto stack
         // Check for both LUA_REFNIL (-2) and 0 (default array initialization)
         if (tableRef == LUA_REFNIL || tableRef == 0) {
-            // Register this table ref if it's a new one
-            RegisterTableRef(&tableRef);
+            registeredTableRefs.push_back(&tableRef);
 
             lua_newtable(luaState);
             tableRef = luaL_ref(luaState, LUA_REGISTRYINDEX);
         }
         lua_rawgeti(luaState, LUA_REGISTRYINDEX, tableRef);
+    }
+
+    void PushResultTable(uintptr_t *luaState, bool copy, int &tableRef) {
+        if (copy) {
+            lua_newtable(luaState);
+        } else {
+            GetTableRef(luaState, tableRef);
+        }
+    }
+
+    void ClearStaleArrayEntries(uintptr_t *luaState, uint32_t count, uint32_t &lastCount) {
+        for (auto i = count; i < lastCount; ++i) {
+            lua_pushnumber(luaState, static_cast<double>(i + 1));
+            lua_pushnil(luaState);
+            lua_settable(luaState, -3);
+        }
+        lastCount = count;
     }
 
     void CleanupAllLuaTableRefs() {

@@ -451,6 +451,8 @@ function CharacterSelectFrame_OnUpdate()
 			CharacterSelectButton_OnDragStart(CharacterSelect.pressDownButton);
 		end
 	end
+
+	CharacterSelect_UpdateMoveButtons();
 end
 
 function CharacterSelectRotateRight_OnUpdate()
@@ -603,6 +605,75 @@ function CharacterSelectButton_OnDragStop(button)
 	-- draggedIndex is now nil, so UpdateCharacterSelection restores
 	-- full alpha on every slot and highlights only the selected one.
 	UpdateCharacterSelection();
+end
+
+-- ---------------------------------------------------------------------------
+-- Move arrows
+-- ---------------------------------------------------------------------------
+--
+-- Hovering the selected character shows up/down arrows on it, matching the
+-- modern client. 1.12 has no `IsMouseOver`, so OnEnter/OnLeave on the
+-- character button and its arrows track which row holds the mouse, and the
+-- arrows are shown or hidden in OnUpdate. Deferring to OnUpdate matters:
+-- moving from a button onto its own arrow fires the button's OnLeave first,
+-- and hiding the arrows right there would pull them out from under the cursor.
+
+function CharacterSelectButton_OnEnter()
+	CharacterSelect.mouseOverButton = this;
+end
+
+function CharacterSelectButton_OnLeave()
+	if ( CharacterSelect.mouseOverButton == this ) then
+		CharacterSelect.mouseOverButton = nil;
+	end
+end
+
+function CharacterSelectMoveButton_OnEnter()
+	CharacterSelect.mouseOverButton = this:GetParent();
+end
+
+function CharacterSelectMoveButton_OnLeave()
+	if ( CharacterSelect.mouseOverButton == this:GetParent() ) then
+		CharacterSelect.mouseOverButton = nil;
+	end
+end
+
+-- Arrows at the ends of the list stay enabled but dimmed: a disabled button
+-- may not get OnEnter in 1.12, which would make the arrows flicker.
+function CharacterSelectMoveButton_OnClick(delta)
+	local index = this:GetParent():GetID();
+	local target = index + delta;
+	if ( target < 1 or target > GetNumCharacters() ) then
+		return;
+	end
+	PlaySound("igMainMenuOptionCheckBoxOn");
+	MoveCharacter(index, target);
+end
+
+function CharacterSelect_UpdateMoveButtons()
+	local target = CharacterSelect.mouseOverButton;
+	local numChars = GetNumCharacters();
+	if ( target and (CharacterSelect.draggedIndex or numChars < 2 or target:GetID() ~= CharacterSelect.selectedIndex) ) then
+		target = nil;
+	end
+
+	local owner = CharacterSelect.moveButtonsOwner;
+	if ( owner and owner ~= target ) then
+		getglobal(owner:GetName().."MoveUp"):Hide();
+		getglobal(owner:GetName().."MoveDown"):Hide();
+	end
+	CharacterSelect.moveButtonsOwner = target;
+	if ( not target ) then
+		return;
+	end
+
+	local index = target:GetID();
+	local up = getglobal(target:GetName().."MoveUp");
+	local down = getglobal(target:GetName().."MoveDown");
+	up:SetAlpha(index == 1 and 0.35 or 1);
+	down:SetAlpha(index == numChars and 0.35 or 1);
+	up:Show();
+	down:Show();
 end
 
 -- ---------------------------------------------------------------------------

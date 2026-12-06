@@ -4,7 +4,6 @@
 
 #pragma once
 
-#include <minwindef.h>
 #include <cstdint>
 
 struct UserSettings {
@@ -28,7 +27,6 @@ struct UserSettings {
     bool quickcastOnDoubleCast = false;
 
     bool spamProtectionEnabled = true;
-    bool enableAuraCastEvents = false;
     bool preserveGreaterDemonAutocast = true;
 
     bool enableUnitEventsPet = true;
@@ -38,12 +36,6 @@ struct UserSettings {
     bool enableUnitEventsGuid = true;
     bool enableUnitEventsGuidFiltering = false;
 
-    bool enableAutoAttackEvents = false;
-    bool enableSpellStartEvents = false;
-    bool enableSpellGoEvents = false;
-    bool enableSpellHealEvents = false;
-    bool enableSpellEnergizeEvents = false;
-    bool enableKeyPressEvents = false;
 
     bool preventMountingWhenBuffCapped = true;
     bool enableEnhancedTooltips = true;
@@ -79,7 +71,6 @@ enum QueueEvents {
     NORMAL_QUEUE_POPPED,
     NON_GCD_QUEUED,
     NON_GCD_QUEUE_POPPED,
-    QUEUE_EVENT_COUNT // Keep track of the number of events
 };
 
 enum CastResult {
@@ -119,7 +110,6 @@ struct LastCastData {
     uint32_t castTimeMs;  // spell's cast time in ms
 
     uint32_t startTimeMs;  // event time in ms
-    uint32_t channelStartTimeMs; // event time in ms
     uint32_t onSwingStartTimeMs; // event time in ms
 
     bool wasOnGcd;
@@ -129,9 +119,7 @@ struct CastData {
     uint32_t delayEndMs; // can't be reset by looking at CastingSpellId
     uint32_t castEndMs;
     uint32_t gcdEndMs;
-    uint32_t attemptedCastTimeMs; // this ignoring on swing spells as they are independent
 
-    uint32_t bufferMs;
 
     uint32_t castSpellId; // spell id for the active cast (when castEndMs is active)
 
@@ -145,7 +133,6 @@ struct CastData {
     bool cooldownNonGcdSpellQueued;
 
     bool normalSpellQueued;
-    bool nonGcdSpellQueued;
     bool targetingSpellQueued;
 
     uint32_t targetingSpellId;
@@ -153,7 +140,6 @@ struct CastData {
     bool castingQueuedSpell;
     uint32_t numRetries;
 
-    bool cancellingSpell;
     bool ignoreCancelDueToCooldown;
 
     bool channeling;
@@ -161,21 +147,13 @@ struct CastData {
     uint32_t channelStartMs;
     uint32_t channelEndMs;
     uint32_t channelTickTimeMs;
-    uint32_t channelNumTicks;
     uint32_t channelSpellId;
-    uint32_t channelDuration;
 };
 
 struct EVENT_DATA_KEY {
-    uint32_t key;
+    int32_t key; // KEY_NONE is -1
     uint32_t metaKeyState;
     uint32_t repeat;
     uint32_t time;
 };
 
-struct SpellSlotCacheEntry {
-    int32_t slot;
-    uint32_t type;
-    std::string cachedNameLower;
-    std::string cachedRankLower;
-};

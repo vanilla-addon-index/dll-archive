@@ -19,5 +19,6 @@ pub mod webseed;
 pub mod environment;
 
 pub mod mod_catalog;
+mod repair_bot;
 
 pub mod plugin_versions;

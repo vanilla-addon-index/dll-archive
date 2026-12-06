@@ -10,8 +10,8 @@ const optional = (file: string, description: string): PluginInfo => ({
 
 export const CATALOG: PluginInfo[] = [
 	core('ClassicAPI.dll', 'Backports a massive part of the modern WoW API (550+ functions, Lua 5.1 syntax).', { source: 'brues-code/ClassicAPI' }),
-	core('nampower.dll', 'Reduces spell input latency and enables spell queueing. Recommended bundles the brues-code build at 99d8d36.', { source: 'brues-code/nampower' }),
-	core('ducielperf.dll', 'Improves client performance and adds diagnostics, world markers, and an Interact key. Configure it in game with /dperf.', { source: 'octogit:Hapto/DucielPerf' }),
+	core('nampower.dll', 'Reduces spell input latency and enables spell queueing. Nampower 5 includes NampowerSettings.', { source: 'brues-code/nampower' }),
+	core('ducielperf.dll', 'Improves client performance and adds diagnostics, world markers, and an Interact key. Configure it in game with /dperf. Do not use along Weirdperformance / WoWTurbo.', { source: 'octogit:Hapto/DucielPerf' }),
 	core('no1600x1200.dll', 'Removes the hardcoded 1600x1200 resolution limit.', { source: 'https://raw.githubusercontent.com/RetroCro/TurtleWoW-Mods/refs/heads/main/Archive/DLL%20BACKUP/no1600x1200.dll' }),
 	core('perf_boost.dll', 'Provides dynamic render distance controls (culling).', { source: 'https://raw.githubusercontent.com/RetroCro/TurtleWoW-Mods/refs/heads/main/Archive/DLL%20BACKUP/perf_boost.dll' }),
 	core('SuperWoWhook.dll', 'Injects a massively expanded Lua API. Increases macro limit.', { source: 'balakethelock/SuperWoW' }),

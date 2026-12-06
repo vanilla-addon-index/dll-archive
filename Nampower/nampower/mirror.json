@@ -9,8 +9,12 @@
     "url": "https://github.com/brues-code/nampower",
     "api": "https://api.github.com/repos/brues-code/nampower"
   },
-  "commit": "56535f9434cae6e368affe1365fbdbe2443c3e95",
+  "commit": "adb52c48e6fa67491d2a97d84c4d06099731f144",
   "sourceFiles": {
+    ".gitattributes.upstream": {
+      "sha256": "e753774a5c6c845d5b43db5e4e133c8b7308c233f036517be1e2ae01cb068790",
+      "bytes": 12
+    },
     ".github/ISSUE_TEMPLATE/bug_report.md": {
       "sha256": "6f6690b24f339588e589bdb0bb98d91a59871090b6c6a209a813c717507526bc",
       "bytes": 565
@@ -24,32 +28,52 @@
       "bytes": 595
     },
     ".github/workflows/msvc_cmake.yml": {
-      "sha256": "5a99c55b8cd1ef6e9f7ba4b252191184cbe1395d389e1996213e7f5b9989a193",
-      "bytes": 2091
+      "sha256": "6f48f3a3ce572ceec379f6ad87bfc05d4fe9095151a4252a07649a1ad350a6bc",
+      "bytes": 1745
     },
     ".gitignore.upstream": {
-      "sha256": "40111867d5eeac111d9090da09b436cc251c188567a136dadcce7c09ca79db22",
-      "bytes": 162
+      "sha256": "fd80bfaf35328f7b3d577c893075905841f915ca15f3b85460c4b21cbabe13a2",
+      "bytes": 176
     },
     ".gitmodules": {
       "sha256": "18b748df4e54c615fad2c9a28e908d3f95aa8df9b9214f0fb65dd333f4ba97e8",
       "bytes": 106
     },
+    ".luarc.json": {
+      "sha256": "ef0a83d7f79e497cddb7904eca6bbb86ca5ee7c2d2193f632d03d73e588e2b1d",
+      "bytes": 1355
+    },
+    "CHANGELOG.md": {
+      "sha256": "c8983ead56ae97c21129728d992c42b70c973b9b601319bac15df4698d2f834b",
+      "bytes": 14476
+    },
+    "cmake/embed_addon.cmake": {
+      "sha256": "1ee46eccce6483ebff791cfe3445262076e603eec57e5b91b735873d87f27a68",
+      "bytes": 2967
+    },
     "CMakeLists.txt": {
-      "sha256": "2c6b6fa57cbc9d0d3f795b5cb4215184404b108443678465347d3553c95feb06",
-      "bytes": 1514
+      "sha256": "8a785519d40cd83b2e62b1ad5352d40f8122627326f158ee1fc388ce04aea7db",
+      "bytes": 1248
     },
     "CMakePresets.json": {
-      "sha256": "b048a8443f8e356de4887c7170da3718bc7f6672e456744c5f47078a6a65900e",
-      "bytes": 445
+      "sha256": "734f2bf0e99a63869a9a1b18d252218cc1861c042ae22f70a1fe725c9c11e332",
+      "bytes": 1106
     },
     "DBC_FIELDS.md": {
-      "sha256": "5bbcc64630afad1a9abe235c84ddfa645b8a7da48a7f416646c7b12844da527a",
-      "bytes": 2942
+      "sha256": "76a8603e7ddf3d682e1219cf796c2412555f65ecc905fc6c73e4ca3f3a8fd197",
+      "bytes": 3032
+    },
+    "dev/NampowerDebug/NampowerDebug.lua": {
+      "sha256": "552021fdd146bc2e4283037c85926be46d12875bf2cea91250ca7544640b6207",
+      "bytes": 33226
+    },
+    "dev/NampowerDebug/NampowerDebug.toc": {
+      "sha256": "529aaabe961a84fec061aaebcb2467bd9a5371b894a08103657e79d9584c0a1a",
+      "bytes": 152
     },
     "EVENTS.md": {
-      "sha256": "255199d497bce95af2e128d2c31225de789508378a808f09ea331349a9f9757b",
-      "bytes": 37800
+      "sha256": "e5f528db49b590a5e4d6c7869869b7cebfddb45b49f18e8ec133bf376fd708af",
+      "bytes": 37731
     },
     "external/minhook/.editorconfig": {
       "sha256": "476d7121856a09da8428a459abf64a546fe3ec46313555c8534c538fb5be3ba8",
@@ -300,290 +324,290 @@
       "bytes": 1523
     },
     "nampower/auras.cpp": {
-      "sha256": "bf17a6916b81e49935a4dd65939489b88c4dd363ae03b730383a6af33ff2e2ac",
-      "bytes": 10223
+      "sha256": "e5d368be1377db954c8c32d81c57d8d3c3f3dc090d544b5400fd9e9cb93a4e9b",
+      "bytes": 9000
     },
     "nampower/auras.hpp": {
-      "sha256": "468b2b1aeef572210619eb5c74695ede302573ce0119f50118162be2742526e1",
-      "bytes": 801
+      "sha256": "735e8f1030d0087aa70b7a51930669409f9f1d82c893cc5be89555d87190af3c",
+      "bytes": 946
     },
     "nampower/autoattack.cpp": {
-      "sha256": "592a9b8c7fd13d7a2fbadec21c65f0b24e3ed052869d7a0d923e18e8264707b9",
-      "bytes": 3815
-    },
-    "nampower/autoattack.hpp": {
-      "sha256": "ecbf0ffa7c73c28264bc5c3ed19535ceb11d9c919114db3b6101e2f59a33a98f",
-      "bytes": 647
+      "sha256": "0f3f236823e3fff63ccff98001a20523f5c1738f21deb42551049ae79094c404",
+      "bytes": 3297
     },
     "nampower/castqueue.h": {
-      "sha256": "c1d6b8c75f73a810a981497556aedc8e5638e2ef6c63c1ded4136f625da506bc",
-      "bytes": 6106
+      "sha256": "fe5635190abe66ab194379d0b14e779d1592b2211fb06e5cc0eca7868307bb6e",
+      "bytes": 3000
     },
     "nampower/cdatastore.cpp": {
-      "sha256": "00a831fc0376ae57ef394359c50962bf9f6a0b9cb61736fb6393d3d411946a1c",
-      "bytes": 6352
+      "sha256": "421a357e7d65a96d4977251201289b0db4819a20c387f46131f74a62768ca131",
+      "bytes": 2613
     },
     "nampower/cdatastore.hpp": {
-      "sha256": "699030163ad56e5abb2b74279b002da45048ae621751c1137cfe4af8337fc3f6",
-      "bytes": 6720
+      "sha256": "71a4caf8e0f7d8cd0b2ad75c56f801b67ea6e3b795dbea0614f0bdc2e2ec0e5d",
+      "bytes": 1847
     },
     "nampower/chat.cpp": {
-      "sha256": "21a917caaeb47aa27d55be52e7330b091c5c64c12834f6538e099559e7fbd75b",
-      "bytes": 6936
+      "sha256": "f321b718fe52795f1124cfe5ef3ea2be0d62a9a93107416f8d5bfedb418f32d9",
+      "bytes": 7248
     },
     "nampower/chat.hpp": {
       "sha256": "a63767fb4b5becae1cf757b9329423218d15d0a1408ced6f7d19e2b5bf11f40a",
       "bytes": 95
     },
+    "nampower/clock.hpp": {
+      "sha256": "dd62d6f6666a5afc293a1b4c35ea2d2dfa38d6253becc58bd8483b1afb2d435c",
+      "bytes": 1558
+    },
     "nampower/CMakeLists.txt": {
-      "sha256": "d59f4f8dbe162055865760859a742367867846e389ce13d960d70032f021b58d",
-      "bytes": 3671
+      "sha256": "469b4da06bb048a2d48ef8103f0f738dfbbd626c01edd7faedac36d4042dce11",
+      "bytes": 3951
     },
     "nampower/cooldown_scripts.cpp": {
-      "sha256": "b0bdf3a0be05bae859e8175d450d78a5718bca551ffdb560c4a9328a5c564e69",
-      "bytes": 16352
+      "sha256": "163fc4c6fd76cbee8a62bc07bdcffbdfa4c8f187c0278320ffddb83999ec488e",
+      "bytes": 12330
     },
     "nampower/cooldown.hpp": {
       "sha256": "39985dc8657b09351265852f6fc86c940f883ad395244d57f7b099eed423927c",
       "bytes": 1053
     },
     "nampower/custom_events.cpp": {
-      "sha256": "50094c7fb79b5330af0e42016685baa47f9853d9c1f0ec65cb4de52bef4b909b",
-      "bytes": 3368
+      "sha256": "27e111b10ec942d53f3f2ec9c80bd40f55b1733ccfe3b42fb6f2104648592ef1",
+      "bytes": 3534
     },
     "nampower/custom_events.hpp": {
-      "sha256": "8e73f7ada5dc5ce4b0d36f3f1bd5b694bab52510758be84c1f6fac322d7e1145",
-      "bytes": 3957
+      "sha256": "39e2a05331ec223c0b907cc905a55225be8ef3f2ec4cdd54b3583ad33f6bec16",
+      "bytes": 5407
     },
     "nampower/dbc_fields.cpp": {
-      "sha256": "32d62db52c1569eee4682e4fac49359a78f503f4daf5ebb86bb31628677756ca",
-      "bytes": 13857
+      "sha256": "b3f7162e4019d5f9e1eda15062a230a78ff85d4f2780b543e8cfd1c3a65c9038",
+      "bytes": 17646
     },
     "nampower/dbc_fields.hpp": {
-      "sha256": "b538fc5ab2998aebd5df312f5e12d792c6ca945b9603e8de52a34fdfe218fac3",
-      "bytes": 8679
+      "sha256": "aeec66c49eaf3d1b8adefb6fc64ec169dc0aece0d5bbbb08b924cf0019a8b5ee",
+      "bytes": 2461
+    },
+    "nampower/embed/NampowerSettings/Localization.lua": {
+      "sha256": "8dff20503fdcfdc3a496ebcc6a9a839814383fbf6acd5870868cee61cecef63f",
+      "bytes": 16717
+    },
+    "nampower/embed/NampowerSettings/menu.lua": {
+      "sha256": "cbe64d4b36a280462173b62db82ab0053d466e1a70261e62b2cf6e93b0c7f5a4",
+      "bytes": 7998
+    },
+    "nampower/embed/NampowerSettings/NampowerSettings.toc": {
+      "sha256": "cd6c5229635267600d2d73eb3a0069b4d35b678403fe01b68a1c4ffc53ae73fa",
+      "bytes": 401
+    },
+    "nampower/embed/NampowerSettings/settings.lua": {
+      "sha256": "c908732ec3cb1c3ec57cea2950ad752642e9733438f679fbc1a6189ae89698d7",
+      "bytes": 17787
+    },
+    "nampower/embedded_addon.cpp": {
+      "sha256": "3a1cda2d20162004f34dc8e6f4784a92c43237b9bb55afe46f6d9e44a351617f",
+      "bytes": 7707
     },
     "nampower/file_scripts.cpp": {
-      "sha256": "e19f5b8a14b2b7b0ed8c0fcd1c4465592497777b38d47676ab3518ef3d699060",
-      "bytes": 21428
+      "sha256": "ce4561fb36a0b92b11ef0f7e83150058eb0d2a6a2ad106587e0abc414fa74893",
+      "bytes": 19221
     },
     "nampower/game.cpp": {
-      "sha256": "6f4668d5a54514af240616a5edc3cb4a22245c231b2f54e5b5992894f35eb83b",
-      "bytes": 15203
+      "sha256": "ca6edcb3e86461cddc48c3514e1fd40ef980916bfd504cd0cdc18c7855857413",
+      "bytes": 10510
     },
     "nampower/game.hpp": {
-      "sha256": "b89f0d6ab3cf799105a4b039b0ccf677d77e22e1bfb81f309d9b3284af20dcb2",
-      "bytes": 82542
+      "sha256": "b715e004afe99240292d649ce1549657ffa9ff542e711dcdd24c1c25cb83f932",
+      "bytes": 24362
     },
     "nampower/helper.cpp": {
-      "sha256": "1ada94b6c24a8eefb377e550d4030d837e3b3cc2588a9dbc337ddaae95e5fc55",
-      "bytes": 19077
+      "sha256": "2c5f5a76b81f345b7ea2d3180bc83e44c9a8fae11ed8486a4abf97c7f8877275",
+      "bytes": 14746
     },
     "nampower/helper.hpp": {
-      "sha256": "54e13563c3013368218559803366eb5980a3547c1480e38523dacf63faaa3fca",
-      "bytes": 4220
+      "sha256": "6e2b34b1b37a9a45deed644ca3bf2bc9314240f109e76ecb65231ffbde4d7c1d",
+      "bytes": 7228
     },
     "nampower/item_scripts.cpp": {
-      "sha256": "cc7ef2dca4770c9bf90722d123d84935616e1657861abb466ea54894230df9c6",
-      "bytes": 56174
+      "sha256": "50085034c64a5a5ef99e7aeeb3aef19735234e1d076d716d060bb2842fa05327",
+      "bytes": 27238
     },
     "nampower/items.cpp": {
-      "sha256": "96ffc4b8b009681b7a5b54a9e8a110395f1dbcaf94955949e8c2925cc12b4e08",
-      "bytes": 24091
+      "sha256": "f58f0620a47bd08077852a101eb34d4abadf86952da31ebbbae80dc5f7b33c28",
+      "bytes": 12195
     },
     "nampower/items.hpp": {
-      "sha256": "1ed475cb2d0f434c4ca49272b70da23da25d4b1dc7b23a26ddfb2a614b46e8cb",
-      "bytes": 4780
+      "sha256": "218c29e6aa7774ed0071277cdb5b81a73fa73b3974de1fbd1524fa98433bfe6f",
+      "bytes": 8581
     },
     "nampower/logging.cpp": {
-      "sha256": "22cc455d098f51d3fad5fa829adbd884288ccc90fd1eb4ec0437b34e2ba450f3",
-      "bytes": 553
+      "sha256": "c6d3d0c9feef0b91bd68b57605d31d426289a993f33795e1110f188a06a422ee",
+      "bytes": 528
     },
     "nampower/logging.hpp": {
-      "sha256": "8f1cd3b40113b4af16b30e389569de636f8d22b75506f83181bc72c90c1897a2",
-      "bytes": 634
+      "sha256": "d036b4c24e19f9be2d88a5d6c9259fffa7f1179c64993b9ec85680d31300ae33",
+      "bytes": 580
     },
     "nampower/lua_refs.cpp": {
-      "sha256": "eb5202180aeafac9d508589bb134b11e25b18384b8cd57e1733507300697dbc4",
-      "bytes": 1273
+      "sha256": "76e785361c6618b49de3ea74a6e5e887e274c60ff9c04fdddaaaf249616d0862",
+      "bytes": 1513
     },
     "nampower/lua_refs.hpp": {
-      "sha256": "f9f1e3b813fc6814ba33feba7082055f1169090ac6a076facb3d0122d236d00d",
-      "bytes": 422
+      "sha256": "cb71d65715ce1be0643c289eb8af32a8335c9e76b3affd9bc5ba2b6be6815567",
+      "bytes": 818
     },
     "nampower/main.cpp": {
-      "sha256": "175aafcb440fd3358b5d40b9c4a997fb24a0885659bf4144cb36d0d6c0cd0f40",
-      "bytes": 30891
+      "sha256": "64b67350065bc30b2e06f1171a82e1f1e35b3f9b84ccef9387c6c18cfb36cb8a",
+      "bytes": 23446
     },
     "nampower/main.hpp": {
-      "sha256": "f86beeb64f8bf155a58149e1d9414bb06c9cabbc239e1edd48f8d44e627fdb45",
-      "bytes": 12756
+      "sha256": "23888219e4caf1362680822ace964c2bbe0f8f844fd7553d748c352fcff75274",
+      "bytes": 3230
     },
     "nampower/misc_scripts.cpp": {
-      "sha256": "863315ce8ef18d318dd5fdde2b5fe0132c5a1900dfdf8ab486083162fe5f35f1",
-      "bytes": 5711
+      "sha256": "9f9bfac94ab046a3b4e0ddd6794b6dfcc6f2bb3d73e4f34f089788df4557383a",
+      "bytes": 5579
     },
     "nampower/misc_scripts.hpp": {
-      "sha256": "c9df3053a82e90fb2f2138a5920981ba50ca938c45f173251143f6512b8be141",
-      "bytes": 159
+      "sha256": "3abbaed464e8e9a42e70fa0239ca9bddc2763aa24410c318e376278498e6ba11",
+      "bytes": 138
     },
     "nampower/offsets.hpp": {
-      "sha256": "a6b6953240474cdf03c6748227a5390e26e4c0be12cc6ebf7cf1dcccf2260077",
-      "bytes": 10859
+      "sha256": "b168efa8bf135b2b9d120c41b264b420496134f89c4436344fee9e7dab033c44",
+      "bytes": 10745
     },
     "nampower/party_member_fields.cpp": {
-      "sha256": "cb15448b418241e4f8cf9042a816c4769b5703df8dfdf1ab335f8cc5b9ffb9ee",
-      "bytes": 7195
+      "sha256": "4bbe7c08154f9a2264d2326eb89fc5504ad7ba747333ee1169e4b15568cd6c39",
+      "bytes": 2427
     },
     "nampower/party_member_fields.hpp": {
-      "sha256": "086f5fd7906c0571c998ac1ce46f2814d26e70572de94cfaf801c7ef71de0d95",
-      "bytes": 1610
+      "sha256": "3cc22ad4d57c076c4b0ae3c1fb9d453e06caf6b023537f0056b124a7c71ec3f3",
+      "bytes": 247
     },
     "nampower/pet.cpp": {
-      "sha256": "1ad57a98b5769f281de544818e8ff84e2719ee74c95c077540f03b2f3e083756",
-      "bytes": 12069
-    },
-    "nampower/pet.hpp": {
-      "sha256": "3ca920a31cde33c869f24f61d6939b2cbcf9e9fddb4f6184d436582d23465612",
-      "bytes": 589
+      "sha256": "c8c80073210aec818392c5562c7a7b0985003c5ba4e8caf25cec0ab318f02ee0",
+      "bytes": 10191
     },
     "nampower/player_scripts.cpp": {
-      "sha256": "1824b5504b36b5f94b67aca59361210d97535bae11caca3e5c88d0a3f860a1fd",
-      "bytes": 16443
+      "sha256": "62bad1d104d1ec2be04a78f079b52ab6f00c5193a48744cde058e2d637b8c4e4",
+      "bytes": 13368
     },
     "nampower/player_scripts.hpp": {
-      "sha256": "caf2284c1566dc17849b2b7d24a060a5216448c0169533fddb3f96424c5ee1aa",
-      "bytes": 146
+      "sha256": "7b3e518ae6a6bac5f371650a6c0e6d84e84c75bb9682eb9234e7afc8be3e5f6b",
+      "bytes": 125
     },
     "nampower/quest.cpp": {
-      "sha256": "3a6b15bcfb7c16db10171448d9a94748f416dbef0cc04ab128f1c0ec83928bf3",
-      "bytes": 3902
+      "sha256": "a2f20106d3b310b75241e139f0ff1aaebc6107325d9c8a0ba7fa4d75b0c8a28d",
+      "bytes": 2896
     },
     "nampower/registration.cpp": {
-      "sha256": "b80d1a1894dc9005878a5f2a6def9e12584fcfc1e79ab2f24e1b8ad9c49f082c",
-      "bytes": 1581
+      "sha256": "59a9108aaf949125fa699db902781a2e1d00ef7d9c43ef4cc048017541b14ae5",
+      "bytes": 1613
     },
     "nampower/registration.hpp": {
       "sha256": "010219031e92d755aa0702f3425c292a6d19157ef61ab412d755c4697bfdaef4",
       "bytes": 3028
     },
     "nampower/settings.cpp": {
-      "sha256": "8761c9d4366441ecd42a9d15d9460cf80538b6179bdd2bb6f4d1125d011ea24f",
-      "bytes": 6859
+      "sha256": "6d685efbe16b98da0c1c3c0f4da6b7a9147182670f1ae1a329d716c380490853",
+      "bytes": 7514
     },
     "nampower/settings.hpp": {
       "sha256": "7e83500b5abfb6663d08f6c238764eb820bc192be145323783c715cdad214635",
       "bytes": 388
     },
     "nampower/spell_scripts.cpp": {
-      "sha256": "864273086625a5e9ea643e5f53fcb20f27337f340965c34b8095d03e45580992",
-      "bytes": 39509
+      "sha256": "7109330fc4f18c9baa0ec379ee0d1736b0a477d178e5f3e6a628254ae0b7ca54",
+      "bytes": 26311
     },
     "nampower/spellcast.cpp": {
-      "sha256": "7bd4095621cd2795d9bceca9e70270c8e6b2c736a2a05621491253de15be89bf",
-      "bytes": 44470
+      "sha256": "3da002e81c61b98a89d0ff159fec6626dd54e47bf07ff01e7f9fb2f4855bee68",
+      "bytes": 36079
     },
     "nampower/spellcast.hpp": {
-      "sha256": "dd572f6607e5a5253a03b81aacb36a7e80bdfb03e216cae10696b7c0d7408b15",
-      "bytes": 403
+      "sha256": "7350bb8e0b31753abd2029d9a36fd2a949ebb067543c6740bbc1983e7ddc569f",
+      "bytes": 535
     },
     "nampower/spellchannel.cpp": {
-      "sha256": "721f8ff7c1b533e5cc96205bc972a638a683a428bd58dfc38b28543c217d30fa",
-      "bytes": 7290
+      "sha256": "45a54d77298b62a6f7bd6faf70a2392801b5a05ad5628967d77b0d46fc3882e8",
+      "bytes": 6116
     },
     "nampower/spellevents.cpp": {
-      "sha256": "2c963c45d97871be29e6336b67f97144614b42d2f96075058eb5cfccd726b47d",
-      "bytes": 58707
-    },
-    "nampower/spellevents.hpp": {
-      "sha256": "e89725145fe2e49192b2f2d598f2ee8f6cee9390a88d5d2704c13c374e05ce08",
-      "bytes": 217
+      "sha256": "ac83cbd035b124a682de97263c7563cfeba39b92da10454e59238ab54873b4db",
+      "bytes": 52348
     },
     "nampower/tooltip.cpp": {
-      "sha256": "ac4dcdb6b7f1561880eca38fcc202a0570582c348b8bd0492667225ae1cb4e85",
-      "bytes": 7688
-    },
-    "nampower/tooltip.hpp": {
-      "sha256": "f6a092223c3f6a3345989a374dbe89ce1fc7f8fdb01ee49dbf986c6d86022e79",
-      "bytes": 1383
+      "sha256": "02dc0a75f43c3ca4bf13e7eb969573c23ec3a0afa56852995688975905ab71c0",
+      "bytes": 8759
     },
     "nampower/types.h": {
-      "sha256": "3dc5465965a860c65e7205e927b85f9d09b0d10769aa5f30fc6a669f18b505b0",
-      "bytes": 4795
+      "sha256": "e35f4b900ab6258bc7d604b48eeffbdc8b99339793ecc749c3279e136f43079e",
+      "bytes": 4031
     },
     "nampower/unit_fields.cpp": {
-      "sha256": "ae5082034c56b2faf83739a563d1880a403d288912c37f8a2219d23f0d57c2fe",
-      "bytes": 7462
+      "sha256": "c393de969669a2182d08ca2fefbca1a47a4f5329dd86b8aec3dbeccbf7fed730",
+      "bytes": 6657
     },
     "nampower/unit_fields.hpp": {
-      "sha256": "dd9acb5fb929bca92e8c9cbda2ed71f6e52dc085b4c6e610ccb70e077ee6485e",
-      "bytes": 738
+      "sha256": "32bfe63f14d75785cf4e4f3227baf32c2aeaec046651944b806db62570934ea2",
+      "bytes": 144
     },
     "nampower/unit_scripts.cpp": {
-      "sha256": "ae7f803a7890742f20c828f0c55502dfdc05c6123551a92d947b1fdcb47ccedc",
-      "bytes": 20331
+      "sha256": "5985bcc196d5827b9a03fd03048fe9e99c4a72ef025b850650a59dabc9634e2f",
+      "bytes": 16241
     },
     "nampower/unit.cpp": {
-      "sha256": "2108224d2a5ca70e71752b322d8f1cc3bc0f5071e3ce030e7ec5b6e3ac632188",
-      "bytes": 15312
-    },
-    "nampower/unit.hpp": {
-      "sha256": "2f31058d0e4776b1c986f4d56502d8b7560bbd27a4dce81a68a298e5706e2572",
-      "bytes": 3513
-    },
-    "nampower.map": {
-      "sha256": "b426f361b36daf34f87a28fdb0579b8a0a3f854f3c2b68e4a0cc3c0403c2a59e",
-      "bytes": 2140004
+      "sha256": "1c24599da9bf923c3a67a19e89000e0fe417fc24d48028f657de6be059d2a195",
+      "bytes": 15923
     },
     "README.md": {
-      "sha256": "fedb85cd60a94d2a4e6280207fca2dfda0b7f7bf8a00717c3c10569b57159261",
-      "bytes": 32766
+      "sha256": "5886e16ea110274da8132cc6ec5e744dc9f3591d621940d45633d87c2d134af6",
+      "bytes": 31792
     },
     "SCRIPTS.md": {
-      "sha256": "d99713fe67fa735905e5f0577443d242f2f565a2b70d78ca33840c7baaca1a33",
-      "bytes": 67343
+      "sha256": "579804ab279c3c7be253aa4d4e2eb3220ae9c6ac345efe960973cef0d46bfa55",
+      "bytes": 70396
     },
     "UNIT_FIELDS.md": {
-      "sha256": "2787ade3ec295485d0de2ccf757868a352e9d9aeffbf84f13d8be4267846ac65",
-      "bytes": 9006
+      "sha256": "6f9bf189aa7f156b1f10e714ddfa77024b7e8772993c12d4e4e35bac47694df0",
+      "bytes": 9001
     }
   },
   "symlinks": {},
   "releases": {
-    "375040765": {
-      "tag": "v4.6.1",
-      "folder": "v4.6.1--375040765",
+    "470072041": {
+      "tag": "v5.0.1",
+      "folder": "v5.0.1--470072041",
       "assets": {
-        "525454583": {
-          "sha256": "934606af7092ac8d633da312fd73d06d6e980263fa8123b20c1b90bedac7d8bd",
-          "bytes": 4610298,
-          "id": "525454583",
-          "name": "nampower-v4.6.1.zip",
-          "url": "https://github.com/brues-code/nampower/releases/download/v4.6.1/nampower-v4.6.1.zip",
-          "path": "releases/v4.6.1--375040765/assets/nampower-v4.6.1.zip"
-        },
-        "525454585": {
-          "sha256": "304bdb35bc00b18ee092b3bc01195319f717c37d9c6babe6775e8fe278229d22",
-          "bytes": 1058816,
-          "id": "525454585",
+        "835500886": {
+          "sha256": "50780282435b908385babebfc1721d692b32287c3ed6dfff8e16725e5d1a8e79",
+          "bytes": 432128,
+          "id": "835500886",
           "name": "nampower.dll",
-          "url": "https://github.com/brues-code/nampower/releases/download/v4.6.1/nampower.dll",
-          "path": "releases/v4.6.1--375040765/assets/nampower.dll"
+          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.1/nampower.dll",
+          "path": "releases/v5.0.1--470072041/assets/nampower.dll"
         },
-        "525454586": {
-          "sha256": "f9a421d9d0dcf2e11857098f8dc05216b8ac21bdb5ea44cba2bba58f2478cbba",
-          "bytes": 14766080,
-          "id": "525454586",
+        "835500887": {
+          "sha256": "4993e598a0c1dcf9b875452c5424e4a11017080b3db56f14107e1120a41c827f",
+          "bytes": 2379165,
+          "id": "835500887",
+          "name": "nampower-v5.0.1.zip",
+          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.1/nampower-v5.0.1.zip",
+          "path": "releases/v5.0.1--470072041/assets/nampower-v5.0.1.zip"
+        },
+        "835500888": {
+          "sha256": "2d021014dbc6aee8f48de62e45dcf4bb2e4c87cddf806d43da9e83691dff231f",
+          "bytes": 8712192,
+          "id": "835500888",
           "name": "nampower.pdb",
-          "url": "https://github.com/brues-code/nampower/releases/download/v4.6.1/nampower.pdb",
-          "path": "releases/v4.6.1--375040765/assets/nampower.pdb"
+          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.1/nampower.pdb",
+          "path": "releases/v5.0.1--470072041/assets/nampower.pdb"
         }
       },
       "source": {
-        "sha256": "430a87097ec396d0811fea32f7b76d6fc24333153b272aef1bec97102bcb472f",
-        "bytes": 437090,
-        "path": "releases/v4.6.1--375040765/upstream-source.tar.gz",
-        "url": "https://api.github.com/repos/brues-code/nampower/tarball/v4.6.1"
+        "sha256": "8833446f420ee530012e5a6fee0d359b8d449346d2325fc101ec64c2c14ff90b",
+        "bytes": 180379,
+        "path": "releases/v5.0.1--470072041/upstream-source.tar.gz",
+        "url": "https://api.github.com/repos/brues-code/nampower/tarball/v5.0.1"
       }
     }
   }

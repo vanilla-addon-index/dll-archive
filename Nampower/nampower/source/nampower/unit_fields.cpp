@@ -6,21 +6,16 @@
 #include "game.hpp"
 
 namespace Nampower {
-    // Hash tables for O(1) field lookups
-    std::unordered_map<std::string, size_t> unitFieldsFieldMap;
-    std::unordered_map<std::string, size_t> unitFieldsArrayFieldMap;
-    static bool unitFieldMapsInitialized = false;
-
     // UnitFields field descriptors
-    const FieldDescriptor unitFieldsFields[] = {
-        {"charm", offsetof(game::UnitFields, charm), FieldType::UINT64},
-        {"summon", offsetof(game::UnitFields, summon), FieldType::UINT64},
-        {"charmedBy", offsetof(game::UnitFields, charmedBy), FieldType::UINT64},
-        {"summonedBy", offsetof(game::UnitFields, summonedBy), FieldType::UINT64},
-        {"createdBy", offsetof(game::UnitFields, createdBy), FieldType::UINT64},
-        {"target", offsetof(game::UnitFields, target), FieldType::UINT64},
-        {"persuaded", offsetof(game::UnitFields, persuaded), FieldType::UINT64},
-        {"channelObject", offsetof(game::UnitFields, channelObject), FieldType::UINT64},
+    static const FieldDescriptor unitFieldsFields[] = {
+        {"charm", offsetof(game::UnitFields, charm), FieldType::GUID},
+        {"summon", offsetof(game::UnitFields, summon), FieldType::GUID},
+        {"charmedBy", offsetof(game::UnitFields, charmedBy), FieldType::GUID},
+        {"summonedBy", offsetof(game::UnitFields, summonedBy), FieldType::GUID},
+        {"createdBy", offsetof(game::UnitFields, createdBy), FieldType::GUID},
+        {"target", offsetof(game::UnitFields, target), FieldType::GUID},
+        {"persuaded", offsetof(game::UnitFields, persuaded), FieldType::GUID},
+        {"channelObject", offsetof(game::UnitFields, channelObject), FieldType::GUID},
         {"health", offsetof(game::UnitFields, health), FieldType::UINT32},
         {"power1", offsetof(game::UnitFields, power1), FieldType::UINT32},
         {"power2", offsetof(game::UnitFields, power2), FieldType::UINT32},
@@ -79,9 +74,8 @@ namespace Nampower {
         {"minRangedDamage", offsetof(game::UnitFields, minRangedDamage), FieldType::FLOAT},
         {"maxRangedDamage", offsetof(game::UnitFields, maxRangedDamage), FieldType::FLOAT},
     };
-    const size_t unitFieldsFieldsCount = sizeof(unitFieldsFields) / sizeof(unitFieldsFields[0]);
 
-    const ArrayFieldDescriptor unitFieldsArrayFields[] = {
+    static const ArrayFieldDescriptor unitFieldsArrayFields[] = {
         {"virtualItemDisplay", offsetof(game::UnitFields, virtualItemDisplay), FieldType::UINT32, 3},
         {"virtualItemInfo", offsetof(game::UnitFields, virtualItemInfo), FieldType::UINT32, 6},
         {"aura", offsetof(game::UnitFields, aura), FieldType::UINT32, 48},
@@ -92,19 +86,6 @@ namespace Nampower {
         {"powerCostModifier", offsetof(game::UnitFields, powerCostModifier), FieldType::FLOAT, 7},
         {"powerCostMultiplier", offsetof(game::UnitFields, powerCostMultiplier), FieldType::FLOAT, 7},
     };
-    const size_t unitFieldsArrayFieldsCount = sizeof(unitFieldsArrayFields) / sizeof(unitFieldsArrayFields[0]);
 
-    void InitializeUnitFieldMaps() {
-        if (unitFieldMapsInitialized) return;
-
-        // Build hash maps for O(1) lookups
-        for (size_t i = 0; i < unitFieldsFieldsCount; ++i) {
-            unitFieldsFieldMap[unitFieldsFields[i].name] = i;
-        }
-        for (size_t i = 0; i < unitFieldsArrayFieldsCount; ++i) {
-            unitFieldsArrayFieldMap[unitFieldsArrayFields[i].name] = i;
-        }
-
-        unitFieldMapsInitialized = true;
-    }
+    const FieldSet unitFieldSet = MakeFieldSet(unitFieldsFields, unitFieldsArrayFields);
 }

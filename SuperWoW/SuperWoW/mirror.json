@@ -9,7 +9,7 @@
     "url": "https://github.com/balakethelock/SuperWoW",
     "api": "https://api.github.com/repos/balakethelock/SuperWoW"
   },
-  "commit": "60c05fa1bed338f50092ee73894ee4e3b81b5a65",
+  "commit": "1248c31be60a61821cd2528c57ec03a166f6431d",
   "sourceFiles": {
     ".github/FUNDING.yml": {
       "sha256": "5bd4cac35372369a00b5683a08d54bcf97e2c0fcf778bdb175642c10215b1a62",
@@ -36,8 +36,8 @@
       "bytes": 665
     },
     "README.md": {
-      "sha256": "e9d44b43a5d0ad6b1b46b6581155cf6e8f5c0184067c028a3fffe58e28c6b732",
-      "bytes": 6085
+      "sha256": "7f46ab0d018e6263dbc250a6a69ae0c215bf3a9773f5ab3aeea988de57026b97",
+      "bytes": 6147
     }
   },
   "symlinks": {},

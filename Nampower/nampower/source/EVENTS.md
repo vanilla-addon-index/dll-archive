@@ -70,26 +70,27 @@ Possible Event codes:
  NON_GCD_QUEUE_POPPED = 5
 ```
 
-Example from NampowerSettings:
+Example, as NampowerSettings shows the queued spell's icon (`queuedSpell` is a frame with a texture):
 ```
-local ON_SWING_QUEUED = 0
-local ON_SWING_QUEUE_POPPED = 1
 local NORMAL_QUEUED = 2
 local NORMAL_QUEUE_POPPED = 3
 local NON_GCD_QUEUED = 4
 local NON_GCD_QUEUE_POPPED = 5
 
-local function spellQueueEvent(eventCode, spellId)
+local events = CreateFrame("Frame")
+events:RegisterEvent("SPELL_QUEUE_EVENT")
+events:SetScript("OnEvent", function()
+	local eventCode, spellId = arg1, arg2
 	if eventCode == NORMAL_QUEUED or eventCode == NON_GCD_QUEUED then
-		local _, _, texture = SpellInfo(spellId) -- superwow function
-		Nampower.queued_spell.texture:SetTexture(texture)
-		Nampower.queued_spell:Show()
+		local texture = GetSpellIconTexture(GetSpellRecField(spellId, "spellIconID"))
+		if texture then
+			queuedSpell.texture:SetTexture(texture)
+			queuedSpell:Show()
+		end
 	elseif eventCode == NORMAL_QUEUE_POPPED or eventCode == NON_GCD_QUEUE_POPPED then
-		Nampower.queued_spell:Hide()
+		queuedSpell:Hide()
 	end
-end
-
-NampowerSettings:RegisterEvent("SPELL_QUEUE_EVENT", spellQueueEvent)
+end)
 ```
 
 ### SPELL_CAST_EVENT
@@ -130,8 +131,6 @@ end);
 ### SPELL_START_SELF and SPELL_START_OTHER
 Fire when a spell start packet is received. "Self" fires when the active player is the caster, "Other" fires for any other caster. Triggered by the server to notify that a spell with a cast time has begun. Note: SPELL_START_OTHER also fires for channeling spells cast by other players, as there is no separate SPELL_CHANNEL_START packet for other players — channeling and cast time spells are both bundled into SPELL_START. Use the `spellType` parameter to distinguish channeling spells.
 
-These events are gated behind the `NP_EnableSpellStartEvents` CVar (default 0). Set it to `1` to enable.
-
 Parameters:
 1.  int itemId - the id of the item that triggered the spell, 0 if it wasn't triggered by an item
 2.  int spellId
@@ -145,8 +144,6 @@ Parameters:
 
 ### SPELL_GO_SELF and SPELL_GO_OTHER
 Fire when a spell go packet is received. "Self" fires when the active player is the caster, "Other" fires for any other caster. Triggered by the server to indicate a spell completed casting.
-
-These events are gated behind the `NP_EnableSpellGoEvents` CVar (default 0). Set it to `1` to enable.
 
 Parameters:
 1.  int itemId - the id of the item that triggered the spell, 0 if it wasn't triggered by an item
@@ -196,7 +193,7 @@ Parameters:
 ### SPELL_CHANNEL_START and SPELL_CHANNEL_UPDATE
 Fire when the active player starts or updates a channeled spell. These are self-only events.
 
-Channel target guid is read from `ChannelTargetGuid = 0xC4D980` and included in these events.
+`SPELL_CHANNEL_START` reports the player's current target, because the channel object is not set yet when the start arrives. `SPELL_CHANNEL_UPDATE` reports the player's `UNIT_FIELD_CHANNEL_OBJECT`.
 
 Parameters for `SPELL_CHANNEL_START`:
 1.  int spellId
@@ -298,7 +295,7 @@ DEBUFF_UPDATE_DURATION_SELF  -- aura slot 32-47
 Parameters:
 1.  int auraSlot - the raw 0-based aura slot index (0-31 for buffs, 32-47 for debuffs). This is not the slot used by GetPlayerBuff that has its own sorting, this is the raw aura slot index which is consistent with the unit data fields and the internal aura storage.
 2.  int durationMs - the updated duration in milliseconds
-3.  int expirationTimeMs - the calculated expiration time (GetWowTimeMs() + durationMs), or 0 if no duration
+3.  int expirationTimeMs - the calculated expiration time (the time on the clock Lua's `GetTime()` reads, in milliseconds, plus durationMs), or 0 if no duration
 4.  int spellId - the spell ID of the aura in this slot. Will be 0 for newly added buffs/debuffs (the slot hasn't been populated yet). Will only have a value for refreshed auras that already exist in the slot.
 
 Example:
@@ -320,7 +317,6 @@ frame:RegisterEvent("DEBUFF_UPDATE_DURATION_SELF", onDurationUpdate)
 ### AURA_CAST_ON_SELF and AURA_CAST_ON_OTHER
 Fire when a spell cast applies an aura. "Self" covers casts that land on the active player (including cases where the active player is the caster with no explicit target); "Other" covers all other targets.
 
-These events are gated behind the `NP_EnableAuraCastEvents` CVar (default 0). Set it to `1` to enable.
 **Note:** some auras do not have spell effects and won't trigger these events; the BUFF/DEBUFF gain events are the only way to track those.
 
 These events are primarily intended for basic tracking of aura applications when buff/debuff caps prevent normal GAINS events from firing.
@@ -349,17 +345,15 @@ Parameters:
 ### AUTO_ATTACK_SELF and AUTO_ATTACK_OTHER
 Fire when auto attack damage is processed. "Self" fires when the active player is the attacker; "Other" fires someone other than the active player is the attacker.
 
-These events are gated behind the `NP_EnableAutoAttackEvents` CVar (default 0). Set it to `1` to enable.
-
-These events provide detailed information about auto attack rounds including damage, hit type (critical, glancing, crushing), victim state (dodged, parried, blocked), and mitigation amounts.
+These events provide detailed information about auto attack rounds including damage, hit type (critical, glancing, crushing), victim state (dodged, parried, blocked), and mitigation amounts. The values are those the client reads from the swing, after it reads it.
 
 Parameters:
 1.  string attackerGuid - attacker guid like "0xF5300000000000A5"
 2.  string targetGuid - target guid like "0xF5300000000000A5"
 3.  int totalDamage - total damage dealt by the attack
 4.  int hitInfo - bitfield containing hit flags (see below)
-5.  int victimState - state of the victim after the attack (see below)
-6.  int subDamageCount - number of damage components (usually 1, can be up to 3 for weapons with elemental damages and maybe other cases).  The sub-damage components are not provided in this event as they didn't seem that useful and limited to 9 parameters on events.
+5.  int victimState - state of the victim after the attack (see below). As the client shows it, a block that leaves no damage is VICTIMSTATE_BLOCKS (5).
+6.  int subDamageCount - number of damage components (usually 1, can be up to 3 for weapons with elemental damages and maybe other cases; the client keeps at most 5).  The sub-damage components are not provided in this event as they didn't seem that useful and limited to 9 parameters on events.
 7.  int blockedAmount - amount of damage blocked
 8.  int totalAbsorb - total damage absorbed across all sub-damage components
 9.  int totalResist - total damage resisted across all sub-damage components
@@ -439,8 +433,6 @@ Fire when a spell healing log is received from the server. These events let you 
 
 Note that `SPELL_HEAL_BY_SELF` and `SPELL_HEAL_ON_SELF` can both fire for the same heal if you heal yourself.
 
-These events are gated behind the `NP_EnableSpellHealEvents` CVar (default 0). Set it to `1` to enable.
-
 Parameters (same for all three events):
 1.  string targetGuid - guid of the heal target like "0xF5300000000000A5"
 2.  string casterGuid - guid of the healer like "0xF5300000000000A5"
@@ -475,14 +467,12 @@ Fire when a spell energize log is received from the server (power restoration li
 
 Note that `SPELL_ENERGIZE_BY_SELF` and `SPELL_ENERGIZE_ON_SELF` can both fire for the same energize if you restore power to yourself.
 
-These events are gated behind the `NP_EnableSpellEnergizeEvents` CVar (default 0). Set it to `1` to enable.
-
 Parameters (same for all three events):
 1.  string targetGuid - guid of the power recipient like "0xF5300000000000A5"
 2.  string casterGuid - guid of the caster like "0xF5300000000000A5"
 3.  int spellId - the spell ID that caused the energize
 4.  int powerType - the type of power restored (see below)
-5.  int amount - the amount of power restored
+5.  int amount - the amount of power restored, in the units of the unit's power fields (`GetUnitField`): rage in tenths of a point and happiness in thousandths. The client divides by 10 and 1000 to show them.
 6.  int periodic - 1 if the energize came from a periodic aura, 0 otherwise
 
 #### Power Types

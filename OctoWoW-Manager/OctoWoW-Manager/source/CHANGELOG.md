@@ -1,6 +1,14 @@
 # Changelog
 
-## 3.0.4 — 2026-11-22 (local custom build)
+## 3.0.5 — 2026-12-04
+
+- **Nampower** now downloads through [Latest (brues-code)](https://github.com/brues-code/nampower/releases), replacing the bundled 4.6.1 build. Nampower 5 includes NampowerSettings. After a successful upgrade, **Apply Changes** backs up the previous manager-supplied addon and preserves customized copies.
+- **Mute Field Repair Bot 75B** has its own toggle under **Custom Patches → Audio**, separate from **Mute Billy**. The manager generates `patch-u.mpq` offline from the installed client’s sound table. If that table changes, update the patch or disable it before launching.
+- **Check DLL Updates** displays **Checking sources…** while the checks run.
+- **Darker Nights** now links to the [Project Reforged downloads page](https://projectreforged.github.io/vanilla/downloads).
+- The **DucielPerf** description warns against using it alongside Weirdperformance or WoWTurbo.
+
+## 3.0.4 — 2026-11-22
 
 - Added DucielPerf v0.9.39 to Recommended Core. Apply removes the entries for weirdperformance, transmogfix, worldmarkers and Interact from the plugin load list and keeps the old files on disk.
 - Recommended nampower now bundles brues-code build 99d8d36. The source picker still offers the GitHub release separately.

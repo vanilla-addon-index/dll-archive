@@ -81,9 +81,6 @@ fn file_version(bytes: &[u8]) -> Option<String> {
 }
 
 pub fn inspect(settings: &Settings) -> Inventory {
-    let provenance: BTreeMap<String, String> =
-        serde_json::from_str(include_str!("../../bundled-plugin-versions.json"))
-            .expect("bundled plugin version manifest");
     let mut result = Inventory::default();
     let root = Path::new(&settings.wow_dir);
     let catalog = super::plugins::catalog();
@@ -96,12 +93,7 @@ pub fn inspect(settings: &Settings) -> Inventory {
             continue;
         }
         let bundle = super::payload::bundled_dll(name);
-        let bundled_version = bundle.and_then(|bytes| {
-            provenance
-                .get(name)
-                .cloned()
-                .or_else(|| file_version(bytes))
-        });
+        let bundled_version = bundle.and_then(file_version);
         if bundle.is_some() {
             result.bundled.insert(name.into(), bundled_version.clone());
         }
@@ -117,9 +109,11 @@ pub fn inspect(settings: &Settings) -> Inventory {
             let receipt = std::fs::read(receipt_path(root, name))
                 .ok()
                 .and_then(|data| serde_json::from_slice::<Receipt>(&data).ok());
+            let fingerprint = hash(&bytes);
             receipt
-                .filter(|receipt| receipt.hash == hash(&bytes))
+                .filter(|receipt| receipt.hash == fingerprint)
                 .map(|receipt| receipt.version)
+                .or_else(|| legacy_version(name, &fingerprint).map(str::to_owned))
                 .or_else(|| file_version(&bytes))
         };
         result.installed.insert(name.into(), version);
@@ -127,12 +121,17 @@ pub fn inspect(settings: &Settings) -> Inventory {
     result
 }
 
+fn legacy_version(file: &str, fingerprint: &str) -> Option<&'static str> {
+    (file == "nampower.dll" && fingerprint == "cfc0ce1bacfc2b20998010e86c2c8a8f351e8a39")
+        .then_some("4.6.1 99d8d36 brues-code fix")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn bundled_and_installed_versions_follow_the_bytes() {
+    fn installed_versions_follow_the_bytes() {
         let root =
             crate::core::util::scratch_dir(&std::env::temp_dir(), "dll-version-test").unwrap();
         let settings = Settings {
@@ -140,11 +139,8 @@ mod tests {
             ..Settings::default()
         };
         let file = "nampower.dll";
-        let bundled = crate::core::payload::bundled_dll(file).unwrap();
-        assert_eq!(inspect(&settings).bundled[file].as_deref(), Some("4.6.1 99d8d36 brues-code fix"));
+        assert!(!inspect(&settings).bundled.contains_key(file));
         assert!(!inspect(&settings).installed.contains_key(file));
-        std::fs::write(root.join(file), bundled).unwrap();
-        assert_eq!(inspect(&settings).installed[file].as_deref(), Some("4.6.1 99d8d36 brues-code fix"));
 
         let other = b"upstream build without version info";
         std::fs::write(root.join(file), other).unwrap();

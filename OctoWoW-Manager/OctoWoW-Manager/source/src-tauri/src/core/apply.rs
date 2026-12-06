@@ -12,6 +12,7 @@ use super::patcher::{self, Tweaks};
 use super::platform::{self, DepPolicy, VulkanStatus};
 use super::util::{copy_dir, get_bytes, read_from_targz, remove_dir_force};
 use crate::config::{GpuType, PluginSource, Settings};
+use sha1::{Digest, Sha1};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -66,6 +67,56 @@ fn addons_dir(wow_dir: &Path) -> PathBuf {
 /// A folder the player manages themselves (installed from a repo or a git checkout).
 fn user_managed(dir: &Path) -> bool {
     dir.join(".octowow_meta").is_file() || dir.join(".git").exists()
+}
+
+fn migrate_nampower_settings(addons: &Path) -> Result<Option<PathBuf>, String> {
+    let folder = child_ci(addons, "nampowersettings");
+    if !folder.exists() || folder.join(".nampower-dev").is_file() {
+        return Ok(None);
+    }
+    let manual = "Nampower 5 embeds its settings addon. Move your existing NampowerSettings folder outside AddOns to use the embedded copy.";
+    if !folder.is_dir() || user_managed(&folder) {
+        return Err(manual.into());
+    }
+
+    fn files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                files(root, &path, out)?;
+            } else if kind.is_file() {
+                let name = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+                out.push((name, path));
+            } else {
+                return Err(std::io::Error::other("linked or special addon entry"));
+            }
+        }
+        Ok(())
+    }
+    // Only move the exact addon installed by previous Manager builds.
+    let mut entries = Vec::new();
+    if std::fs::symlink_metadata(&folder).is_ok_and(|meta| meta.is_symlink())
+        || files(&folder, &folder, &mut entries).is_err()
+        || entries.len() != 19
+    {
+        return Err(manual.into());
+    }
+    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut fingerprint = Sha1::new();
+    for (name, path) in entries {
+        fingerprint.update(name.as_bytes());
+        fingerprint.update([0]);
+        fingerprint.update(Sha1::digest(std::fs::read(path).map_err(|_| manual)?));
+    }
+    if super::torrent::hex(&fingerprint.finalize()) != "34b0d252dd5982b6ac5e1c39deb8f922ebc2f449" {
+        return Err(manual.into());
+    }
+    let backup = super::util::scratch_dir(addons.parent().unwrap(), "nampower-legacy")?;
+    let saved = backup.join("NampowerSettings");
+    std::fs::rename(folder, &saved).map_err(|e| format!("{manual} Couldn't move the old copy: {e}"))?;
+    Ok(Some(saved))
 }
 
 pub async fn apply(input: ApplyInput<'_>, log: Log<'_>, step: &(dyn Fn(u64, &str) + Sync)) -> Result<Vec<String>, String> {
@@ -173,6 +224,18 @@ pub async fn apply(input: ApplyInput<'_>, log: Log<'_>, step: &(dyn Fn(u64, &str
                         log("warn", format!("Could not record {} version: {error}", p.file));
                     }
                     log("info", format!("{} {tag} from upstream", p.file));
+                    if p.file == "nampower.dll"
+                        && tag.trim_start_matches('v').split('.').next().and_then(|v| v.parse::<u32>().ok()).is_some_and(|major| major >= 5)
+                    {
+                        match migrate_nampower_settings(&addons) {
+                            Ok(Some(saved)) => log("info", format!("Backed up the old NampowerSettings addon to {}", saved.display())),
+                            Ok(None) => {}
+                            Err(warning) => {
+                                log("warn", warning.clone());
+                                warnings.push(warning);
+                            }
+                        }
+                    }
                     installed = true;
                 }
                 Err(e) => {

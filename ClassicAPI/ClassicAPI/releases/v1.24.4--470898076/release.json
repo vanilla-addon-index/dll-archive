@@ -1,0 +1,9 @@
+{
+  "id": "470898076",
+  "tag": "v1.24.4",
+  "name": "v1.24.4",
+  "body": "## What's Changed\n* feat(quest): add C_QuestLog.GetQuestDialogInfo by @z1xel in https://github.com/brues-code/ClassicAPI/pull/169\n\n\n**Full Changelog**: https://github.com/brues-code/ClassicAPI/compare/v1.24.3...v1.24.4",
+  "published": "2026-12-06T04:29:15Z",
+  "prerelease": false,
+  "url": "https://github.com/brues-code/ClassicAPI/releases/tag/v1.24.4"
+}

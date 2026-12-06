@@ -3,16 +3,23 @@
 //
 
 #include "custom_events.hpp"
-#include "spellevents.hpp"
+#include "main.hpp"
 #include "offsets.hpp"
 #include "logging.hpp"
 #include "spellcast.hpp"
 #include "helper.hpp"
 #include "cooldown.hpp"
 #include "registration.hpp"
-#include <sstream>
+
+#include <cstdio>
 
 namespace Nampower {
+    using FastCallPacketHandlerT = int (__fastcall *)(uint32_t unk, uint32_t opCode, uint32_t unk2, CDataStore *packet);
+    using Spell_C_SpellFailedT = void (__fastcall *)(uint32_t, game::SpellCastResult, int, int, bool);
+    using SpellGoT = void (__fastcall *)(uint64_t *, uint64_t *, uint32_t, CDataStore *);
+
+    using UnitCombatLogDispelledT = void (__fastcall *)(uint64_t *casterGuid, uint64_t *targetGuid, uint32_t spellId);
+
     PacketHandlerT CastResultHandlerOriginal = nullptr;
     FastCallPacketHandlerT SpellStartHandlerOriginal = nullptr;
     FastCallPacketHandlerT PeriodicAuraLogHandlerOriginal = nullptr;
@@ -29,8 +36,46 @@ namespace Nampower {
     PacketHandlerT SpellDelayedOriginal = nullptr;
     LuaScriptT Script_SpellTargetUnitOriginal = nullptr;
 
-    uint32_t lastCastResultTimeMs;
-    constexpr int MAX_ALLOWED_SPELL_TARGETS = 100;
+    static uint32_t lastCastResultTimeMs;
+    static uint32_t gLastBufferIncreaseTimeMs;
+    // The id of the item a cast came from: the item GUID of a spell start or go, unless it is the caster's own
+    static uint32_t GetCastItemId(uint64_t itemGuid, uint64_t casterGuid) {
+        if (itemGuid == 0 || itemGuid == casterGuid) {
+            return 0;
+        }
+        auto *item = reinterpret_cast<game::CGItem_C *>(game::ClntObjMgrObjectPtr(game::TYPEMASK_ITEM, itemGuid));
+        return item ? game::GetItemId(item) : 0;
+    }
+
+    // the packet counts targets in a byte
+    constexpr int MAX_SPELL_TARGETS = 255;
+
+    // the targets of a spell start or go message
+    struct SpellTargetGuids {
+        uint64_t unit = 0;
+        uint64_t corpseOwner = 0; // the player whose corpse is the target
+    };
+
+    // Reads the target block at the cursor with the client's reader (0x7E4ED0), which fills a zeroed record with the
+    // mask at +0x14 and the unit, game object or corpse GUID at +0x18
+    SpellTargetGuids ReadSpellTargetGuids(CDataStore *packet) {
+        using ReadSpellCastTargetsT = void (__fastcall *)(void *targets, CDataStore *msg);
+        alignas(8) uint8_t targets[0xF0] = {};
+        reinterpret_cast<ReadSpellCastTargetsT>(Offsets::ReadSpellCastTargets)(targets, packet);
+
+        auto const mask = *reinterpret_cast<const uint16_t *>(targets + 0x14);
+        auto const objectGuid = *reinterpret_cast<const uint64_t *>(targets + 0x18);
+
+        SpellTargetGuids guids;
+        if (mask & game::TARGET_FLAG_UNIT) {
+            guids.unit = objectGuid;
+        } else if (!(mask & game::TARGET_FLAG_OBJECT) && (mask & (game::TARGET_FLAG_CORPSE | game::TARGET_FLAG_PVP_CORPSE))) {
+            if (auto *corpse = game::ClntObjMgrObjectPtr(game::TYPEMASK_CORPSE, objectGuid)) {
+                guids.corpseOwner = game::GetCorpseOwner(corpse);
+            }
+        }
+        return guids;
+    }
 
     enum SpellType : uint32_t {
         SPELL_TYPE_NORMAL = 0,
@@ -41,23 +86,14 @@ namespace Nampower {
     uint32_t __fastcall Script_SpellTargetUnitHook(uintptr_t *luaState) {
         auto const spellTargetUnit = Script_SpellTargetUnitOriginal;
 
-        // check if valid string
-        auto const lua_isstring = reinterpret_cast<lua_isstringT>(Offsets::lua_isstring);
-        if (lua_isstring(luaState, 1)) {
-            auto const lua_tostring = reinterpret_cast<lua_tostringT>(Offsets::lua_tostring);
-            auto const unitName = lua_tostring(luaState, 1);
+        if (auto const guid = GetUnitGuidFromLuaParam(luaState, 1)) {
+            DEBUG_LOG("Spell target unit " << lua_tostring(luaState, 1) << " guid " << guid);
+            // update all cast params so we don't have to figure out which one to use
+            gLastNormalCastParams.guid = guid;
+            gLastOnSwingCastParams.guid = guid;
 
-            auto const guid = GetUnitGuidFromString(unitName);
-            if (guid) {
-                DEBUG_LOG("Spell target unit " << unitName << " guid " << guid);
-                // update all cast params so we don't have to figure out which one to use
-                gLastNormalCastParams.guid = guid;
-                gLastOnSwingCastParams.guid = guid;
-
-                auto nonGcdCastParams = gNonGcdCastQueue.peek();
-                if (nonGcdCastParams) {
-                    nonGcdCastParams->guid = guid;
-                }
+            if (auto const nonGcdCastParams = gNonGcdCastQueue.peek()) {
+                nonGcdCastParams->guid = guid;
             }
         }
 
@@ -65,34 +101,29 @@ namespace Nampower {
     }
 
 
-    void TriggerSpellFailedSelfEvent(uint32_t spellId,
-                                     game::SpellCastResult spellResult,
-                                     bool failedByServer) {
-        static char format[] = "%d%d%d";
+    // Fires bySelf or byOther for the caster, and onSelf as well when the target is the active player, each with the
+    // target, the caster, the spell and three more numbers
+    static void TriggerCasterAndTargetEvents(CustomEvent bySelf, CustomEvent byOther, CustomEvent onSelfEvent,
+                                             uint64_t targetGuid, uint64_t casterGuid, uint32_t spellId,
+                                             int32_t value1, int32_t value2, int32_t value3) {
+        auto const casterEvent = SelfOrOther(casterGuid, bySelf, byOther);
+        auto const onSelf = targetGuid == game::ClntObjMgrGetActivePlayerGuid() &&
+                            CustomEventHasListeners(onSelfEvent);
+        if (!onSelf && !CustomEventHasListeners(casterEvent)) {
+            return;
+        }
 
-        FireCustomEvent(
-            CustomEvent::SPELL_FAILED_SELF,
-            format,
-            spellId,
-            static_cast<uint32_t>(spellResult),
-            failedByServer ? 1 : 0);
+        GuidString const targetGuidStr{targetGuid};
+        GuidString const casterGuidStr{casterGuid};
+        auto const fire = [&](CustomEvent event) {
+            FireCustomEvent(event, targetGuidStr.c_str(), casterGuidStr.c_str(), spellId, value1,
+                            value2, value3);
+        };
+        fire(casterEvent);
+        if (onSelf) {
+            fire(onSelfEvent);
+        }
     }
-
-    void TriggerSpellFailedOtherEvent(uint64_t casterGuid,
-                                      uint32_t spellId) {
-        static char format[] = "%s%d";
-
-        char *casterGuidStr = ConvertGuidToString(casterGuid);
-
-        FireCustomEvent(
-            CustomEvent::SPELL_FAILED_OTHER,
-            format,
-            casterGuidStr,
-            spellId);
-
-        FreeGuidString(casterGuidStr);
-    }
-
 
     void TriggerSpellHealEvent(uint64_t targetGuid,
                                uint64_t casterGuid,
@@ -100,91 +131,22 @@ namespace Nampower {
                                uint32_t amount,
                                uint8_t critical,
                                uint8_t periodic) {
-        static char format[] = "%s%s%d%d%d%d";
-
-        char *targetGuidStr = ConvertGuidToString(targetGuid);
-        char *casterGuidStr = ConvertGuidToString(casterGuid);
-
-        auto const activePlayerGuid = game::ClntObjMgrGetActivePlayerGuid();
-
-        // SPELL_HEAL_BY_SELF/SPELL_HEAL_BY_OTHER based on caster
-        auto casterEvent = CustomEvent::SPELL_HEAL_BY_OTHER;
-        if (casterGuid == activePlayerGuid) {
-            casterEvent = CustomEvent::SPELL_HEAL_BY_SELF;
-        }
-
-        FireCustomEvent(
-            casterEvent,
-            format,
-            targetGuidStr,
-            casterGuidStr,
-            spellId,
-            amount,
-            critical,
-            periodic);
-
-        // SPELL_HEAL_ON_SELF based on target
-        if (targetGuid == activePlayerGuid) {
-            FireCustomEvent(
-                CustomEvent::SPELL_HEAL_ON_SELF,
-                format,
-                targetGuidStr,
-                casterGuidStr,
-                spellId,
-                amount,
-                critical,
-                periodic);
-        }
-
-        FreeGuidString(targetGuidStr);
-        FreeGuidString(casterGuidStr);
+        TriggerCasterAndTargetEvents(CustomEvent::SPELL_HEAL_BY_SELF, CustomEvent::SPELL_HEAL_BY_OTHER,
+                                     CustomEvent::SPELL_HEAL_ON_SELF, targetGuid, casterGuid, spellId, amount,
+                                     critical, periodic);
     }
 
 
     void TriggerSpellEnergizeEvent(uint64_t targetGuid,
                                    uint64_t casterGuid,
                                    uint32_t spellId,
-                                   uint32_t powerType,
+                                   uint32_t powerType, // -2 for health, as a signed number
                                    uint32_t amount,
                                    uint8_t periodic) {
-        static char format[] = "%s%s%d%d%d%d";
-
-        char *targetGuidStr = ConvertGuidToString(targetGuid);
-        char *casterGuidStr = ConvertGuidToString(casterGuid);
-
-        auto const activePlayerGuid = game::ClntObjMgrGetActivePlayerGuid();
-
-        // SPELL_ENERGIZE_BY_SELF/SPELL_ENERGIZE_BY_OTHER based on caster
-        auto casterEvent = CustomEvent::SPELL_ENERGIZE_BY_OTHER;
-        if (casterGuid == activePlayerGuid) {
-            casterEvent = CustomEvent::SPELL_ENERGIZE_BY_SELF;
-        }
-
-        FireCustomEvent(
-            casterEvent,
-            format,
-            targetGuidStr,
-            casterGuidStr,
-            spellId,
-            powerType,
-            amount,
-            periodic);
-
-        // SPELL_ENERGIZE_ON_SELF based on target
-        if (targetGuid == activePlayerGuid) {
-            FireCustomEvent(
-                CustomEvent::SPELL_ENERGIZE_ON_SELF,
-                format,
-                targetGuidStr,
-                casterGuidStr,
-                spellId,
-                powerType,
-                amount,
-                periodic);
-        }
-
-        FreeGuidString(targetGuidStr);
-        FreeGuidString(casterGuidStr);
+        TriggerCasterAndTargetEvents(CustomEvent::SPELL_ENERGIZE_BY_SELF, CustomEvent::SPELL_ENERGIZE_BY_OTHER,
+                                     CustomEvent::SPELL_ENERGIZE_ON_SELF, targetGuid, casterGuid, spellId,
+                                     static_cast<int32_t>(powerType),
+                                     amount, periodic);
     }
 
     void __fastcall Spell_C_SpellFailedHook(uint32_t spellId,
@@ -198,13 +160,13 @@ namespace Nampower {
         }
 
         // ignore autoshot errors
-        if (spellId == 75) {
+        if (spellId == AUTO_SHOT_SPELL_ID) {
             DEBUG_LOG("Ignoring autoshot failure with result " << int(spellResult));
             return;
         }
 
-        // Check for Disenchant (13262) failure and stop the disenchant loop
-        if (spellId == 13262) {
+        // a failed Disenchant stops the disenchant loop
+        if (spellId == DISENCHANT_SPELL_ID) {
             DEBUG_LOG("Disenchant spell failed with result " << int(spellResult) << ", stopping disenchant loop");
             ResetDisenchantState();
         }
@@ -219,9 +181,14 @@ namespace Nampower {
             return;
         }
 
-        TriggerSpellFailedSelfEvent(spellId, spellResult, failedByServer);
+        FireCustomEvent(CustomEvent::SPELL_FAILED_SELF, spellId, static_cast<uint32_t>(spellResult),
+                        failedByServer ? 1 : 0);
 
         ResetCastFlags();
+        // the client clears the failed spell's global cooldown only for a failure from the server (0x6E1D7C)
+        if (failedByServer) {
+            gCastData.gcdEndMs = 0;
+        }
 
         if (spellId == gCastData.onSwingSpellId) {
             ResetOnSwingFlags();
@@ -257,7 +224,7 @@ namespace Nampower {
                                 gCastData.cooldownNonGcdEndMs = spellCooldown + currentTime;
 
                                 TriggerSpellQueuedEvent(QueueEvents::NON_GCD_QUEUED, spellId);
-                                gNonGcdCastQueue.push(*castParams, gUserSettings.replaceMatchingNonGcdCategory);
+                                gCooldownNonGcdCastParams = *castParams;
                             } else {
                                 DEBUG_LOG("Spell " << game::GetSpellName(spellId) << " is still on cooldown "
                                     << spellCooldown
@@ -298,7 +265,6 @@ namespace Nampower {
                     << " not queuing retry due to retryServerRejectedSpells=false");
                 return;
             }
-            gLastErrorTimeMs = currentTime;
 
             uint64_t lastCastId = 0;
 
@@ -307,7 +273,7 @@ namespace Nampower {
             if (castParams) {
                 lastCastId = castParams->castId;
                 // if we find non retried cast params and the original cast time is within the last 500ms, retry the cast
-                if (castParams->castStartTimeMs > currentTime - 500) {
+                if (currentTime - castParams->castStartTimeMs < 500) {
                     // allow 3 retries
                     if (castParams->numRetries < 3) {
                         castParams->numRetries++; // mark as retried
@@ -316,7 +282,7 @@ namespace Nampower {
                             castParams->castType == CastType::TARGETING_NON_GCD) {
                             // see if we have a recent successful cast of this spell
                             auto successfulCastParams = gCastHistory.findNewestSuccessfulSpellId(spellId);
-                            if (successfulCastParams && successfulCastParams->castStartTimeMs > currentTime - 1000) {
+                            if (successfulCastParams && currentTime - successfulCastParams->castStartTimeMs < 1000) {
                                 // we found a recent successful cast of this spell, ignore the failure that was the result
                                 // of spamming the cast
                                 DEBUG_LOG("Cast failed for #" << lastCastId << " " << game::GetSpellName(spellId) << " "
@@ -331,11 +297,10 @@ namespace Nampower {
                                 << " result " << castParams->castResult);
                             gCastData.delayEndMs = currentTime + gBufferTimeMs; // retry after buffer delay
                             TriggerSpellQueuedEvent(QueueEvents::NON_GCD_QUEUED, spellId);
-                            gCastData.nonGcdSpellQueued = true;
-                            gNonGcdCastQueue.push(*castParams, gUserSettings.replaceMatchingNonGcdCategory);
+                            QueueNonGcd(*castParams);
                         } else {
                             // if gcd is active, do nothing
-                            if (gCastData.gcdEndMs > currentTime) {
+                            if (!Reached(gCastData.gcdEndMs, currentTime)) {
                                 DEBUG_LOG("Cast failed for #" << lastCastId << " " << game::GetSpellName(spellId) << " "
                                     << " code " << int(spellResult)
                                     << ", gcd active not retrying");
@@ -381,26 +346,6 @@ namespace Nampower {
         }
     }
 
-    void TriggerSpellDelayedEvent(uint64_t casterGuid,
-                                  uint32_t delayMs) {
-        static char format[] = "%s%d";
-
-        char *casterGuidStr = ConvertGuidToString(casterGuid);
-
-        auto event = CustomEvent::SPELL_DELAYED_OTHER;
-        if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = CustomEvent::SPELL_DELAYED_SELF;
-        }
-
-        FireCustomEvent(
-            event,
-            format,
-            casterGuidStr,
-            delayMs);
-
-        FreeGuidString(casterGuidStr);
-    }
-
     int __stdcall SpellDelayedHook(uint32_t *opCode, CDataStore *packet) {
         auto const spellDelayed = SpellDelayedOriginal;
 
@@ -414,7 +359,8 @@ namespace Nampower {
 
         packet->m_read = rpos;
 
-        TriggerSpellDelayedEvent(guid, delay);
+        FireCustomEvent(SelfOrOther(guid, CustomEvent::SPELL_DELAYED_SELF, CustomEvent::SPELL_DELAYED_OTHER),
+                        GuidString{guid}.c_str(), delay);
 
         auto const activePlayer = game::ClntObjMgrGetActivePlayerGuid();
 
@@ -422,7 +368,7 @@ namespace Nampower {
             auto const currentTime = GetTime();
 
             // if we are casting a spell, and it was delayed, update our own state so we do not allow a cast too soon
-            if (currentTime < gCastData.castEndMs) {
+            if (!Reached(gCastData.castEndMs, currentTime)) {
                 gCastData.castEndMs += delay;
 
                 auto lastCastParams = gCastHistory.peek();
@@ -442,21 +388,18 @@ namespace Nampower {
 
         auto const rpos = packet->m_read;
 
-        uint32_t spellId;
+        uint32_t spellId = 0;
         packet->Get(spellId);
 
-        uint8_t status;
+        uint8_t status = 0;
         packet->Get(status);
 
-        uint8_t spellCastResult;
-
-        if (status != 0) {
+        // as the client reads it, only status 2 is a failure, and only a failure carries a reason
+        auto const failed = status == 2;
+        uint8_t spellCastResult = 0;
+        if (failed) {
             packet->Get(spellCastResult);
-        } else {
-            spellCastResult = 0;
         }
-
-        packet->Get(spellCastResult);
 
         packet->m_read = rpos;
 
@@ -466,64 +409,36 @@ namespace Nampower {
         // Reset the server delay in case we aren't able to calculate it
         gLastServerSpellDelayMs = 0;
 
-        // if the cast was successful and the spell cast result was successful, and we have a latency
-        // attempt to calculate the server delay
-        if (status == 0 && spellCastResult == 0 && currentLatency > 0) {
-            // try to find the cast in the history
-            auto maxStartTime = currentTime - currentLatency;
-            auto castParams = gCastHistory.findOldestWaitingForServerSpellId(spellId);
+        // a success is normally the oldest cast's, a failure the latest's
+        auto const castParams = failed ? gCastHistory.findNewestWaitingForServerSpellId(spellId)
+                                       : gCastHistory.findOldestWaitingForServerSpellId(spellId);
 
-            if (castParams) {
-                // running spellResponseTimeMs average
-                auto const lastCastTime = castParams->castStartTimeMs;
-                auto const spellResponseTimeMs = int32_t(currentTime - lastCastTime);
+        // with a latency, a success measures the server delay
+        if (!failed && castParams && currentLatency > 0) {
+            auto const spellResponseTimeMs = int32_t(currentTime - castParams->castStartTimeMs);
+            auto const serverDelay = spellResponseTimeMs - int32_t(currentLatency + castParams->castTimeMs);
 
-                auto const serverDelay = spellResponseTimeMs - int32_t(currentLatency + castParams->castTimeMs);
-
-                if (serverDelay > 0) {
-                    gLastServerSpellDelayMs = serverDelay + 15;
-                } else {
-                    DEBUG_LOG("Negative server delay using 1 ms " << serverDelay);
-                    gLastServerSpellDelayMs = 1;
-                }
+            if (serverDelay > 0) {
+                gLastServerSpellDelayMs = serverDelay + 15;
+            } else {
+                DEBUG_LOG("Negative server delay using 1 ms " << serverDelay);
+                gLastServerSpellDelayMs = 1;
             }
         }
 
         uint64_t matchingCastId = 0;
-
-        // update cast history
-        if (status == 0) {
-            auto castParams = gCastHistory.findOldestWaitingForServerSpellId(spellId);
-            if (castParams) {
-                // successes normally for the oldest cast
-                castParams->castResult = CastResult::SERVER_SUCCESS;
-                matchingCastId = castParams->castId;
-            }
-        } else {
-            auto castParams = gCastHistory.findNewestWaitingForServerSpellId(spellId);
-            if (castParams) {
-                // failures normally caused by the latest cast
-                castParams->castResult = CastResult::SERVER_FAILURE;
-                matchingCastId = castParams->castId;
-            }
+        if (castParams) {
+            castParams->castResult = failed ? CastResult::SERVER_FAILURE : CastResult::SERVER_SUCCESS;
+            matchingCastId = castParams->castId;
         }
 
-        if (gLastServerSpellDelayMs > 0) {
-            DEBUG_LOG("Cast result for #" << matchingCastId << " "
-                << game::GetSpellName(spellId)
-                << "(" << spellId << ")"
-                << " status " << int(status)
-                << " result " << int(spellCastResult) << " latency " << currentLatency
-                << " server delay " << gLastServerSpellDelayMs
-                << " since last cast result " << currentTime - lastCastResultTimeMs);
-        } else {
-            DEBUG_LOG("Cast result for #" << matchingCastId << " "
-                << game::GetSpellName(spellId)
-                << "(" << spellId << ")"
-                << " status " << int(status)
-                << " result " << int(spellCastResult) << " latency " << currentLatency
-                << " since last cast result " << currentTime - lastCastResultTimeMs);
-        }
+        DEBUG_LOG("Cast result for #" << matchingCastId << " "
+            << game::GetSpellName(spellId)
+            << "(" << spellId << ")"
+            << " status " << int(status)
+            << " result " << int(spellCastResult) << " latency " << currentLatency
+            << (gLastServerSpellDelayMs > 0 ? " server delay " + std::to_string(gLastServerSpellDelayMs) : "")
+            << " since last cast result " << currentTime - lastCastResultTimeMs);
 
         lastCastResultTimeMs = currentTime;
 
@@ -543,46 +458,25 @@ namespace Nampower {
 
         packet->m_read = rpos;
 
-        TriggerSpellFailedOtherEvent(guid, spellId);
+        FireCustomEvent(CustomEvent::SPELL_FAILED_OTHER, GuidString{guid}.c_str(), spellId);
 
         return spellFailedOtherHandler(opCode, packet);
     }
 
-    bool doesSpellApplyAura(const game::SpellRec *spell) {
-        if (!spell) {
-            return false;
-        }
-
-        for (unsigned int i: spell->Effect) {
-            switch (i) {
-                case game::SPELL_EFFECT_APPLY_AURA:
-                case game::SPELL_EFFECT_APPLY_AREA_AURA_PARTY:
-                case game::SPELL_EFFECT_APPLY_AREA_AURA_RAID:
-                case game::SPELL_EFFECT_APPLY_AREA_AURA_FRIEND:
-                case game::SPELL_EFFECT_APPLY_AREA_AURA_ENEMY:
-                case game::SPELL_EFFECT_APPLY_AREA_AURA_PET:
-                    return true;
-                default:
-                    break;
-            }
-        }
-
-        return false;
-    }
 
     void triggerAuraCastEventOnTarget(const game::SpellRec *spell,
                                       int spellEffectIndex,
-                                      char *casterGuidStr,
-                                      char *targetGuidStr, // if provided use this instead of creating one
+                                      const char *casterGuidStr,
+                                      const char *targetGuidStr, // if provided use this instead of creating one
                                       uint64_t targetGuid,
                                       uint64_t activePlayerGuid,
                                       uint32_t effectType,
                                       uint32_t duration) {
-        static char format[] = "%d%s%s%d%d%d%d%d%d";
 
-        auto eventToTrigger = CustomEvent::AURA_CAST_ON_OTHER;
-        if (targetGuid == activePlayerGuid) {
-            eventToTrigger = CustomEvent::AURA_CAST_ON_SELF;
+        auto const eventToTrigger = targetGuid == activePlayerGuid ? CustomEvent::AURA_CAST_ON_SELF
+                                                                   : CustomEvent::AURA_CAST_ON_OTHER;
+        if (!CustomEventHasListeners(eventToTrigger)) {
+            return;
         }
 
         auto auraName = spell->EffectApplyAuraName[spellEffectIndex];
@@ -595,12 +489,9 @@ namespace Nampower {
         bool targetIsBuffCapped = game::UnitIsBuffCapped(targetUnit);
         bool targetIsDebuffCapped = game::UnitIsDebuffCapped(targetUnit);
 
-        bool createdGuidStr = false;
-        if (!targetGuidStr) {
-            if (targetGuid > 0) {
-                targetGuidStr = ConvertGuidToString(targetGuid);
-                createdGuidStr = true;
-            }
+        GuidString const ownTargetGuidStr{targetGuid};
+        if (!targetGuidStr && targetGuid > 0) {
+            targetGuidStr = ownTargetGuidStr.c_str();
         }
 
         auto auraCapStatus = static_cast<uint32_t>(targetIsBuffCapped) |
@@ -608,7 +499,6 @@ namespace Nampower {
 
         FireCustomEvent(
             eventToTrigger,
-            format,
             spell->Id,
             casterGuidStr,
             targetGuidStr,
@@ -618,21 +508,22 @@ namespace Nampower {
             effectMiscValue,
             duration,
             auraCapStatus);
-
-        if (createdGuidStr) {
-            FreeGuidString(targetGuidStr);
-        }
     }
 
     void TriggerAuraCastEvent(const game::SpellRec *spell,
                               uint64_t casterGuid,
-                              uint64_t targetGuids[MAX_ALLOWED_SPELL_TARGETS],
+                              const uint64_t *targetGuids,
                               uint8_t numTargets,
                               uint64_t activePlayerGuid,
                               bool castByActivePlayer) {
+        if (!CustomEventHasListeners(CustomEvent::AURA_CAST_ON_SELF) &&
+            !CustomEventHasListeners(CustomEvent::AURA_CAST_ON_OTHER)) {
+            return;
+        }
+
         // ignore modifiers if not cast by active player
         auto duration = game::GetSpellDuration(spell, !castByActivePlayer);
-        char *casterGuidStr = ConvertGuidToString(casterGuid);
+        GuidString const casterGuidStr{casterGuid};
 
         for (int i = 0; i < 3; ++i) {
             auto const effectType = spell->Effect[i];
@@ -647,7 +538,7 @@ namespace Nampower {
                     auto const implicitTargetB = spell->EffectImplicitTargetB[i];
 
                     if (implicitTargetA == game::TARGET_UNIT_CASTER) {
-                        triggerAuraCastEventOnTarget(spell, i, casterGuidStr, casterGuidStr, casterGuid,
+                        triggerAuraCastEventOnTarget(spell, i, casterGuidStr.c_str(), casterGuidStr.c_str(), casterGuid,
                                                      activePlayerGuid,
                                                      effectType, duration);
                         break;
@@ -655,7 +546,7 @@ namespace Nampower {
 
                     // handle no targets
                     if (numTargets == 0 || implicitTargetA == game::TARGET_NONE) {
-                        triggerAuraCastEventOnTarget(spell, i, casterGuidStr, nullptr, 0, activePlayerGuid,
+                        triggerAuraCastEventOnTarget(spell, i, casterGuidStr.c_str(), nullptr, 0, activePlayerGuid,
                                                      effectType, duration);
                     } else if ((implicitTargetA >= game::TARGET_UNIT_ENEMY_NEAR_CASTER && implicitTargetA <=
                                 game::TARGET_UNIT_ENEMY) ||
@@ -665,7 +556,7 @@ namespace Nampower {
                                implicitTargetA == game::TARGET_UNIT ||
                                implicitTargetA == game::TARGET_UNIT_CASTER_MASTER) {
                         // trigger on first target
-                        triggerAuraCastEventOnTarget(spell, i, casterGuidStr, nullptr, targetGuids[0], activePlayerGuid,
+                        triggerAuraCastEventOnTarget(spell, i, casterGuidStr.c_str(), nullptr, targetGuids[0], activePlayerGuid,
                                                      effectType, duration);
                     } else if (implicitTargetA == game::TARGET_ENUM_UNITS_ENEMY_AOE_AT_SRC_LOC ||
                                implicitTargetA == game::TARGET_ENUM_UNITS_ENEMY_AOE_AT_DEST_LOC ||
@@ -682,7 +573,7 @@ namespace Nampower {
                         // trigger on all targets except caster
                         for (int t = 0; t < numTargets; ++t) {
                             if (targetGuids[t] != casterGuid) {
-                                triggerAuraCastEventOnTarget(spell, i, casterGuidStr, nullptr, targetGuids[t],
+                                triggerAuraCastEventOnTarget(spell, i, casterGuidStr.c_str(), nullptr, targetGuids[t],
                                                              activePlayerGuid,
                                                              effectType, duration);
                             }
@@ -690,7 +581,7 @@ namespace Nampower {
                     } else {
                         // trigger on all targets (probably some exceptions but good enough for now)
                         for (int t = 0; t < numTargets; ++t) {
-                            triggerAuraCastEventOnTarget(spell, i, casterGuidStr, nullptr, targetGuids[t],
+                            triggerAuraCastEventOnTarget(spell, i, casterGuidStr.c_str(), nullptr, targetGuids[t],
                                                          activePlayerGuid,
                                                          effectType, duration);
                         }
@@ -703,29 +594,25 @@ namespace Nampower {
             }
         }
 
-        FreeGuidString(casterGuidStr);
     }
 
-    void TriggerSpellStartEvent(uint32_t itemId,
-                                uint32_t spellId,
-                                uint64_t casterGuid,
-                                uint64_t targetGuid,
-                                uint64_t corpseOwnerGuid,
-                                uint16_t castFlags,
-                                uint32_t castTime) {
-        static char format[] = "%d%d%s%s%d%d%d%d%s";
+    // Fires a spell start event, whose listeners the caller has checked, with the targets at the packet's cursor
+    void TriggerSpellStartEvent(CustomEvent event, CDataStore *packet, uint64_t itemGuid, uint32_t spellId,
+                                uint64_t casterGuid, uint16_t castFlags, uint32_t castTime) {
+        auto const targets = ReadSpellTargetGuids(packet);
+        auto const itemId = GetCastItemId(itemGuid, casterGuid);
 
-        char *casterGuidStr = ConvertGuidToString(casterGuid);
-        char *targetGuidStr = ConvertGuidToString(targetGuid);
-        char *corpseOwnerGuidStr = corpseOwnerGuid ? ConvertGuidToString(corpseOwnerGuid) : nullptr;
+        GuidString const casterGuidStr{casterGuid};
+        GuidString const targetGuidStr{targets.unit};
+        GuidString const corpseOwnerGuidStr{targets.corpseOwner};
 
         uint32_t duration = 0;
         SpellType spellType = SPELL_TYPE_NORMAL;
         auto spellRec = game::GetSpellInfo(spellId);
         if (spellRec) {
-            if (spellRec->AttributesEx2 & game::SpellAttributesEx2::SPELL_ATTR_EX2_AUTO_REPEAT) {
+            if (SpellIsAutoRepeat(spellRec)) {
                 spellType = SPELL_TYPE_AUTOREPEATING;
-            } else if (spellRec->AttributesEx & (game::SpellAttributesEx::SPELL_ATTR_EX_IS_CHANNELED | game::SpellAttributesEx::SPELL_ATTR_EX_IS_SELF_CHANNELED)) {
+            } else if (SpellIsChanneling(spellRec)) {
                 spellType = SPELL_TYPE_CHANNELING;
                 auto dur = game::GetSpellDuration(spellRec, casterGuid != game::ClntObjMgrGetActivePlayerGuid());
                 if (dur > 0) {
@@ -734,160 +621,99 @@ namespace Nampower {
             }
         }
 
-        auto event = CustomEvent::SPELL_START_OTHER;
-        if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = CustomEvent::SPELL_START_SELF;
-        }
-
         FireCustomEvent(
             event,
-            format,
             itemId,
             spellId,
-            casterGuidStr,
-            targetGuidStr,
+            casterGuidStr.c_str(),
+            targetGuidStr.c_str(),
             castFlags,
             castTime,
             duration,
             spellType,
-            corpseOwnerGuidStr);
-
-        FreeGuidString(casterGuidStr);
-        FreeGuidString(targetGuidStr);
-        FreeGuidString(corpseOwnerGuidStr);
+            targets.corpseOwner ? corpseOwnerGuidStr.c_str() : nullptr);
     }
 
-    void TriggerSpellGoEvent(uint32_t itemId,
-                             uint32_t spellId,
-                             const uint64_t *casterGuid,
-                             uint64_t targetGuid,
-                             uint64_t corpseOwnerGuid,
-                             uint16_t castFlags,
-                             uint8_t numTargetsHit,
+    // Fires a spell go event, whose listeners the caller has checked, with the targets at the packet's cursor
+    void TriggerSpellGoEvent(CustomEvent event, CDataStore *packet, uint64_t itemGuid, uint32_t spellId,
+                             uint64_t casterGuid, uint16_t castFlags, uint8_t numTargetsHit,
                              uint8_t numTargetsMissed) {
-        static char format[] = "%d%d%s%s%d%d%d%s";
+        auto const targets = ReadSpellTargetGuids(packet);
+        auto const itemId = GetCastItemId(itemGuid, casterGuid);
 
-        uint64_t casterGuidValue = casterGuid ? *casterGuid : 0;
-        char *casterGuidStr = ConvertGuidToString(casterGuidValue);
-        char *targetGuidStr = ConvertGuidToString(targetGuid);
-        char *corpseOwnerGuidStr = corpseOwnerGuid ? ConvertGuidToString(corpseOwnerGuid) : nullptr;
-
-        auto event = CustomEvent::SPELL_GO_OTHER;
-        if (casterGuidValue == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = CustomEvent::SPELL_GO_SELF;
-        }
+        GuidString const casterGuidStr{casterGuid};
+        GuidString const targetGuidStr{targets.unit};
+        GuidString const corpseOwnerGuidStr{targets.corpseOwner};
 
         FireCustomEvent(
             event,
-            format,
             itemId,
             spellId,
-            casterGuidStr,
-            targetGuidStr,
+            casterGuidStr.c_str(),
+            targetGuidStr.c_str(),
             castFlags,
             numTargetsHit,
             numTargetsMissed,
-            corpseOwnerGuidStr);
-
-        FreeGuidString(casterGuidStr);
-        FreeGuidString(targetGuidStr);
-        FreeGuidString(corpseOwnerGuidStr);
+            targets.corpseOwner ? corpseOwnerGuidStr.c_str() : nullptr);
     }
 
     void TriggerSpellMissEvent(uint64_t casterGuid,
                                uint64_t targetGuid,
                                uint32_t spellId,
                                uint32_t missInfo) {
-        static char format[] = "%s%s%d%d";
 
-        char *casterGuidStr = ConvertGuidToString(casterGuid);
-        char *targetGuidStr = ConvertGuidToString(targetGuid);
+        GuidString const casterGuidStr{casterGuid};
+        GuidString const targetGuidStr{targetGuid};
 
-        auto event = CustomEvent::SPELL_MISS_OTHER;
-        if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = CustomEvent::SPELL_MISS_SELF;
-        }
+        auto const event = SelfOrOther(casterGuid, CustomEvent::SPELL_MISS_SELF, CustomEvent::SPELL_MISS_OTHER);
 
         FireCustomEvent(
             event,
-            format,
-            casterGuidStr,
-            targetGuidStr,
+            casterGuidStr.c_str(),
+            targetGuidStr.c_str(),
             spellId,
             missInfo);
 
-        FreeGuidString(casterGuidStr);
-        FreeGuidString(targetGuidStr);
     }
 
     void __fastcall SpellGoHook(uint64_t *itemGUID, uint64_t *casterGUID,
                      uint32_t spellId, CDataStore *packet) {
         auto const rpos = packet->m_read;
 
-        int16_t castFlags;
+        uint16_t castFlags = 0;
         packet->Get(castFlags);
 
-        uint8_t numTargetsHit;
+        uint8_t numTargetsHit = 0;
         packet->Get(numTargetsHit);
 
-        static uint64_t targetHitGuids[MAX_ALLOWED_SPELL_TARGETS]; // don't allocate new array each time
-        // each target corresponds to a spell effect, should never have more than 3
-        for (int i = 0; i < numTargetsHit && i < MAX_ALLOWED_SPELL_TARGETS; ++i) {
+        static uint64_t targetHitGuids[MAX_SPELL_TARGETS];
+        for (int i = 0; i < numTargetsHit; ++i) {
             targetHitGuids[i] = 0;
             packet->Get(targetHitGuids[i]);
         }
 
         uint64_t casterGuidValue = casterGUID ? *casterGUID : 0;
 
-        uint8_t numTargetsMissed;
+        uint8_t numTargetsMissed = 0;
         packet->Get(numTargetsMissed);
         for (int i = 0; i < numTargetsMissed; ++i) {
-            uint64_t missedTargetGuid;
+            uint64_t missedTargetGuid = 0;
             packet->Get(missedTargetGuid);
 
-            uint8_t missCondition;
+            uint8_t missCondition = 0;
             packet->Get(missCondition);
             // Reflect entries include an extra result byte in SpellGoTargets.
             if (missCondition == game::SPELL_MISS_REFLECT) {
-                uint8_t reflectResult;
+                uint8_t reflectResult = 0;
                 packet->Get(reflectResult);
             }
 
             TriggerSpellMissEvent(casterGuidValue, missedTargetGuid, spellId, missCondition);
         }
 
-        int16_t spellCastTargetMask;
-        packet->Get(spellCastTargetMask);
-
-        uint64_t unitTargetGUID = 0;
-        uint64_t corpseTargetGUID = 0;
-        if (spellCastTargetMask & (game::TARGET_FLAG_UNIT | game::TARGET_FLAG_PVP_CORPSE | game::TARGET_FLAG_OBJECT | game::TARGET_FLAG_CORPSE | game::TARGET_FLAG_UNK2)) {
-            if (spellCastTargetMask & game::TARGET_FLAG_UNIT) {
-                packet->GetPackedGuid(unitTargetGUID);
-            } else if (spellCastTargetMask & (game::TARGET_FLAG_OBJECT | game::TARGET_FLAG_OBJECT_UNK)) {
-                uint64_t goTargetGUID = 0;
-                packet->GetPackedGuid(goTargetGUID);
-            } else if (spellCastTargetMask & (game::TARGET_FLAG_CORPSE | game::TARGET_FLAG_PVP_CORPSE)) {
-                uint64_t corpseGUID = 0;
-                packet->GetPackedGuid(corpseGUID);
-                auto *corpse = game::ClntObjMgrObjectPtr(game::TYPEMASK_CORPSE, corpseGUID);
-                if (corpse) {
-                    corpseTargetGUID = game::GetCorpseOwner(corpse);
-                }
-            }
-        }
-
-        uint32_t itemId = 0;
-        if (itemGUID && *itemGUID != 0 && *itemGUID != casterGuidValue) {
-            auto *item = reinterpret_cast<game::CGItem_C *>(game::ClntObjMgrObjectPtr(
-                game::TYPEMASK_ITEM, *itemGUID));
-            if (item) {
-                itemId = game::GetItemId(item);
-            }
-        }
-
-        if (gUserSettings.enableSpellGoEvents) {
-            TriggerSpellGoEvent(itemId, spellId, casterGUID, unitTargetGUID, corpseTargetGUID, castFlags,
+        auto const goEvent = SelfOrOther(casterGuidValue, CustomEvent::SPELL_GO_SELF, CustomEvent::SPELL_GO_OTHER);
+        if (CustomEventHasListeners(goEvent)) {
+            TriggerSpellGoEvent(goEvent, packet, itemGUID ? *itemGUID : 0, spellId, casterGuidValue, castFlags,
                                 numTargetsHit, numTargetsMissed);
         }
 
@@ -902,7 +728,7 @@ namespace Nampower {
         auto const castByActivePlayer = activePlayerGuid == casterGuidValue;
         auto const spell = game::GetSpellInfo(spellId);
 
-        if (!spell || spell->Id <= 0) {
+        if (!spell) {
             DEBUG_LOG("Unable to determine spell information in SpellGo for " << spellId);
             return;
         }
@@ -912,7 +738,7 @@ namespace Nampower {
             // only care about our own casts
             if (!gCastData.channeling) {
                 // check if spell is on swing
-                if (spell->Attributes & game::SPELL_ATTR_ON_NEXT_SWING_1) {
+                if (SpellIsOnSwing(spell)) {
                     gLastCastData.onSwingStartTimeMs = currentTime;
 
                     gCastData.pendingOnSwingCast = false;
@@ -930,10 +756,7 @@ namespace Nampower {
             }
         }
 
-        if (gUserSettings.enableAuraCastEvents && doesSpellApplyAura(spell)) {
-            TriggerAuraCastEvent(spell, *casterGUID, targetHitGuids, numTargetsHit, activePlayerGuid,
-                                 castByActivePlayer);
-        }
+        TriggerAuraCastEvent(spell, casterGuidValue, targetHitGuids, numTargetsHit, activePlayerGuid, castByActivePlayer);
     }
 
     int __fastcall SpellStartHandlerHook(uint32_t unk, uint32_t opCode, uint32_t unk2,
@@ -946,83 +769,42 @@ namespace Nampower {
 
         if (opCode == 0x131) {
             // 8 + 8 + 4 + 2 + 4 but first 2 guids are packed
-            uint64_t itemGuid;
+            uint64_t itemGuid = 0;
             packet->GetPackedGuid(itemGuid);
 
-            uint64_t casterGuid;
+            uint64_t casterGuid = 0;
             packet->GetPackedGuid(casterGuid);
 
-            uint32_t spellId;
+            uint32_t spellId = 0;
             packet->Get(spellId);
 
-            uint16_t castFlags;
+            uint16_t castFlags = 0;
             packet->Get(castFlags);
 
-            uint32_t castTime;
+            uint32_t castTime = 0;
             packet->Get(castTime);
             auto const serverCastTime = castTime; // castTime may be replaced by the gcd below
 
-            int16_t spellCastTargetMask;
-            packet->Get(spellCastTargetMask);
-
-            uint64_t unitTargetGUID = 0;
-            uint64_t goTargetGUID = 0;
-            uint64_t corpseTargetGUID = 0;
-            uint64_t itemTargetGUID = 0;
-
-            if (spellCastTargetMask & (game::TARGET_FLAG_UNIT | game::TARGET_FLAG_PVP_CORPSE | game::TARGET_FLAG_OBJECT | game::TARGET_FLAG_CORPSE | game::TARGET_FLAG_UNK2)) {
-                if (spellCastTargetMask & game::TARGET_FLAG_UNIT) {
-                    packet->GetPackedGuid(unitTargetGUID);
-                } else if (spellCastTargetMask & (game::TARGET_FLAG_OBJECT | game::TARGET_FLAG_OBJECT_UNK)) {
-                    packet->GetPackedGuid(goTargetGUID);
-                } else if (spellCastTargetMask & (game::TARGET_FLAG_CORPSE | game::TARGET_FLAG_PVP_CORPSE)) {
-                    uint64_t corpseGUID = 0;
-                    packet->GetPackedGuid(corpseGUID);
-                    auto *corpse = game::ClntObjMgrObjectPtr(game::TYPEMASK_CORPSE, corpseGUID);
-                    if (corpse) {
-                        corpseTargetGUID = game::GetCorpseOwner(corpse);
-                    }
-                }
-            }
-
-            if (spellCastTargetMask & (game::TARGET_FLAG_ITEM | game::TARGET_FLAG_TRADE_ITEM)) {
-                packet->GetPackedGuid(itemTargetGUID);
-            }
-
-            uint32_t itemId = 0;
-            if (itemGuid != 0 && itemGuid != casterGuid) {
-                auto *item = reinterpret_cast<game::CGItem_C *>(game::ClntObjMgrObjectPtr(
-                    game::TYPEMASK_ITEM, itemGuid));
-                if (item) {
-                    itemId = game::GetItemId(item);
-                }
-            }
-
-            if (gUserSettings.enableSpellStartEvents) {
-                TriggerSpellStartEvent(itemId, spellId, casterGuid, unitTargetGUID, corpseTargetGUID, castFlags, castTime);
+            auto const startEvent = SelfOrOther(casterGuid, CustomEvent::SPELL_START_SELF,
+                                                CustomEvent::SPELL_START_OTHER);
+            if (CustomEventHasListeners(startEvent)) {
+                TriggerSpellStartEvent(startEvent, packet, itemGuid, spellId, casterGuid, castFlags, castTime);
             }
 
             if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-                bool isAutoRepeat = false;
-
-                auto spellInfo = game::GetSpellInfo(spellId);
-                if (spellInfo) {
-                    isAutoRepeat = spellInfo->AttributesEx2 & game::SpellAttributesEx2::SPELL_ATTR_EX2_AUTO_REPEAT;
-                }
+                auto const spellInfo = game::GetSpellInfo(spellId);
+                auto const isAutoRepeat = spellInfo && SpellIsAutoRepeat(spellInfo);
 
                 auto castParams = gCastHistory.findSpellId(spellId);
 
                 // check if cast time differed from what we expected, ignore haste rounding errors
-                if (castParams && castParams->spellId == spellId) {
+                if (castParams) {
                     if (!isAutoRepeat && castParams->castTimeMs < castTime) {
                         // server cast time increased
                         auto castTimeDifference = castTime - castParams->castTimeMs;
 
                         if (castTimeDifference > 5) {
-                            gCastData.castEndMs = castParams->castStartTimeMs + castTime;
-                            if (castTime > 0) {
-                                gCastData.castEndMs += gBufferTimeMs;
-                            }
+                            gCastData.castEndMs = castParams->castStartTimeMs + castTime + gBufferTimeMs;
 
                             castParams->castTimeMs = castTime;
                             DEBUG_LOG("Server cast time for " << game::GetSpellName(spellId) << " increased by "
@@ -1034,11 +816,7 @@ namespace Nampower {
                         auto castTimeDifference = castParams->castTimeMs - castTime;
 
                         if (castTimeDifference > 5) {
-                            auto gcdTime = GetGcdOrCooldownForSpell(spellId);
-                            if (gcdTime > 1500) {
-                                gcdTime = 1500;
-                                // items with spells on gcd will return their item gcd, make sure not to use that
-                            }
+                            auto const gcdTime = GetGcdForSpell(spellId);
 
                             if (gcdTime > castTime) {
                                 DEBUG_LOG("Server cast time " << castTime << " was reduced below gcd of " << gcdTime
@@ -1103,121 +881,98 @@ namespace Nampower {
                             int32_t resist,
                             uint32_t auraType,
                             uint32_t hitInfo) {
-        static char format[] = "%s%s%d%d%s%d%d%s";
 
-        char *targetGuidStr = ConvertGuidToString(targetGuid);
+        auto const event = SelfOrOther(casterGuid, CustomEvent::SPELL_DAMAGE_EVENT_SELF,
+                                       CustomEvent::SPELL_DAMAGE_EVENT_OTHER);
 
-        char *casterGuidStr = ConvertGuidToString(casterGuid);
-
-        auto event = CustomEvent::SPELL_DAMAGE_EVENT_OTHER;
-
-        if (casterGuid == game::ClntObjMgrGetActivePlayerGuid()) {
-            event = CustomEvent::SPELL_DAMAGE_EVENT_SELF;
-
-            if (gCastData.channeling && gCastData.channelSpellId == spellId) {
-                gCastData.channelNumTicks++;
-            }
+        if (!CustomEventHasListeners(event)) {
+            return;
         }
+
+        GuidString const targetGuidStr{targetGuid};
+        GuidString const casterGuidStr{casterGuid};
 
         auto spell = game::GetSpellInfo(spellId);
 
-        std::ostringstream mitigationStream;
-        mitigationStream << absorb << "," << blocked << "," << resist;
+        char mitigation[48];
+        std::snprintf(mitigation, sizeof(mitigation), "%u,%u,%d", absorb, blocked, resist);
 
-        std::ostringstream effectsAuraTypeStream;
-        if (spell) {
-            effectsAuraTypeStream << spell->Effect[0] << "," << spell->Effect[1] << "," << spell->Effect[2];
-        } else {
-            effectsAuraTypeStream << "0,0,0";
-        }
-        // add aura type to the end
-        effectsAuraTypeStream << "," << auraType;
+        // the spell's three effects, then the aura type
+        char effectsAuraType[64];
+        std::snprintf(effectsAuraType, sizeof(effectsAuraType), "%u,%u,%u,%u",
+                      spell ? static_cast<uint32_t>(spell->Effect[0]) : 0u,
+                      spell ? static_cast<uint32_t>(spell->Effect[1]) : 0u,
+                      spell ? static_cast<uint32_t>(spell->Effect[2]) : 0u, auraType);
 
         FireCustomEvent(
             event,
-            format,
-            targetGuidStr,
-            casterGuidStr,
+            targetGuidStr.c_str(),
+            casterGuidStr.c_str(),
             spellId,
             amount,
-            mitigationStream.str().c_str(),
+            mitigation,
             hitInfo,
             spellSchool,
-            effectsAuraTypeStream.str().c_str());
+            effectsAuraType);
 
-        FreeGuidString(targetGuidStr);
-        FreeGuidString(casterGuidStr);
     }
 
     int __fastcall PeriodicAuraLogHandlerHook(uint32_t unk, uint32_t opCode, uint32_t unk2,
                                    CDataStore *packet) {
         auto const rpos = packet->m_read;
 
-        uint64_t targetGuid;
+        uint64_t targetGuid = 0;
         packet->GetPackedGuid(targetGuid);
 
-        uint64_t casterGuid;
+        uint64_t casterGuid = 0;
         packet->GetPackedGuid(casterGuid);
 
-        uint32_t spellId;
+        uint32_t spellId = 0;
         packet->Get(spellId);
 
-        uint32_t count;
+        uint32_t count = 0;
         packet->Get(count);
 
-        uint32_t auraType;
-        packet->Get(auraType);
+        // one entry per aura of the spell; the client stops at a type it has no layout for
+        for (uint32_t i = 0; i < count && !packet->Overrun(); ++i) {
+            uint32_t auraType = 0;
+            packet->Get(auraType);
 
-        uint32_t amount;
-        uint32_t powerType;
+            uint32_t amount = 0;
+            uint32_t powerType = 0;
 
-        switch (auraType) {
-            case 3: // SPELL_AURA_PERIODIC_DAMAGE
-            case 89: // SPELL_AURA_PERIODIC_DAMAGE_PERCENT
-                packet->Get(amount); // damage amount
-
-                uint32_t spellSchool;
+            if (auraType == game::SPELL_AURA_PERIODIC_DAMAGE || auraType == game::SPELL_AURA_PERIODIC_DAMAGE_PERCENT) {
+                uint32_t spellSchool = 0;
+                uint32_t absorb = 0;
+                int32_t resist = 0;
+                packet->Get(amount);
                 packet->Get(spellSchool);
-
-                uint32_t absorb;
                 packet->Get(absorb);
-
-                int32_t resist;
                 packet->Get(resist);
-
-                TriggerSpellDamageEvent(targetGuid, casterGuid, spellId, amount, spellSchool, absorb, 0, resist,
-                                        auraType,
-                                        0);
-                break;
-            case 8: // SPELL_AURA_PERIODIC_HEAL
-            case 20: // SPELL_AURA_OBS_MOD_HEALTH
-                packet->Get(amount); // heal amount
-
-                if (gUserSettings.enableSpellHealEvents) {
+                if (!packet->Overrun()) {
+                    TriggerSpellDamageEvent(targetGuid, casterGuid, spellId, amount, spellSchool, absorb, 0, resist,
+                                            auraType, 0);
+                }
+            } else if (auraType == game::SPELL_AURA_PERIODIC_HEAL || auraType == game::SPELL_AURA_OBS_MOD_HEALTH) {
+                packet->Get(amount);
+                if (!packet->Overrun()) {
                     TriggerSpellHealEvent(targetGuid, casterGuid, spellId, amount, 0, 1);
                 }
-                break;
-            case 21: // SPELL_AURA_OBS_MOD_MANA
-            case 24: // SPELL_AURA_PERIODIC_ENERGIZE
+            } else if (auraType == game::SPELL_AURA_OBS_MOD_MANA || auraType == game::SPELL_AURA_PERIODIC_ENERGIZE) {
                 packet->Get(powerType);
-
-                packet->Get(amount); // power type amount
-
-                if (gUserSettings.enableSpellEnergizeEvents) {
+                packet->Get(amount);
+                if (!packet->Overrun()) {
                     TriggerSpellEnergizeEvent(targetGuid, casterGuid, spellId, powerType, amount, 1);
                 }
-                break;
-            case 64: // SPELL_AURA_PERIODIC_MANA_LEECH
+            } else if (auraType == game::SPELL_AURA_PERIODIC_MANA_LEECH) {
+                // no custom event for a leech; its power, amount and gain multiplier are skipped
+                float multiplier = 0;
                 packet->Get(powerType);
-                packet->Get(amount); // power type amount
-
-                uint32_t multiplier;
-                packet->Get(multiplier); // gain multiplier
-
-                // No custom event for these for now
+                packet->Get(amount);
+                packet->Get(multiplier);
+            } else {
                 break;
-            default:
-                break;
+            }
         }
 
         packet->m_read = rpos;
@@ -1296,9 +1051,7 @@ namespace Nampower {
 
         packet->m_read = rpos;
 
-        if (gUserSettings.enableSpellHealEvents) {
-            TriggerSpellHealEvent(targetGuid, casterGuid, spellId, amount, critical, 0);
-        }
+        TriggerSpellHealEvent(targetGuid, casterGuid, spellId, amount, critical, 0);
 
         return spellHealingLogHandler(opCode, packet);
     }
@@ -1325,36 +1078,34 @@ namespace Nampower {
 
         packet->m_read = rpos;
 
-        if (gUserSettings.enableSpellEnergizeEvents) {
-            TriggerSpellEnergizeEvent(targetGuid, casterGuid, spellId, powerType, amount, 0);
-        }
+        TriggerSpellEnergizeEvent(targetGuid, casterGuid, spellId, powerType, amount, 0);
 
         return spellEnergizeLogHandler(opCode, packet);
     }
 
-    int __stdcall ProcResistHandlerHook(uint32_t *opCode, CDataStore *packet) {
-        auto const procResistHandler = ProcResistHandlerOriginal;
-
+    // Fires the miss event of a message that starts with the caster, the target and the spell, without moving the
+    // read position
+    static void TriggerSpellMissEventFromMessage(CDataStore *packet, uint32_t missInfo) {
         auto const rpos = packet->m_read;
 
-        uint64_t casterGuid;
+        uint64_t casterGuid = 0;
         packet->Get(casterGuid);
 
-        uint64_t targetGuid;
+        uint64_t targetGuid = 0;
         packet->Get(targetGuid);
 
-        uint32_t spellId;
+        uint32_t spellId = 0;
         packet->Get(spellId);
-
-        uint8_t isDebug;
-        packet->Get(isDebug);
 
         packet->m_read = rpos;
 
-        // ProcResist is always SPELL_MISS_RESIST (2)
-        TriggerSpellMissEvent(casterGuid, targetGuid, spellId, 2);
+        TriggerSpellMissEvent(casterGuid, targetGuid, spellId, missInfo);
+    }
 
-        return procResistHandler(opCode, packet);
+    int __stdcall ProcResistHandlerHook(uint32_t *opCode, CDataStore *packet) {
+        // a proc resist is always a resist
+        TriggerSpellMissEventFromMessage(packet, game::SPELL_MISS_RESIST);
+        return ProcResistHandlerOriginal(opCode, packet);
     }
 
     int __stdcall SpellLogMissHandlerHook(uint32_t *opCode, CDataStore *packet) {
@@ -1362,25 +1113,34 @@ namespace Nampower {
 
         auto const rpos = packet->m_read;
 
-        uint32_t spellId;
+        uint32_t spellId = 0;
         packet->Get(spellId);
 
-        uint64_t casterGuid;
+        uint64_t casterGuid = 0;
         packet->Get(casterGuid);
 
-        uint8_t unk;
-        packet->Get(unk);
+        uint8_t debug = 0;
+        packet->Get(debug);
 
-        uint32_t targetCount;
+        uint32_t targetCount = 0;
         packet->Get(targetCount);
 
-        uint64_t targetGuid;
-        packet->Get(targetGuid);
+        for (uint32_t i = 0; i < targetCount && !packet->Overrun(); ++i) {
+            uint64_t targetGuid = 0;
+            packet->Get(targetGuid);
 
-        uint8_t missCondition;
-        packet->Get(missCondition);
+            uint8_t missCondition = 0;
+            packet->Get(missCondition);
 
-        TriggerSpellMissEvent(casterGuid, targetGuid, spellId, missCondition);
+            // a debug message carries two rolls per target, and the client logs none of its misses
+            if (debug != 0) {
+                float roll = 0;
+                packet->Get(roll);
+                packet->Get(roll);
+            } else if (!packet->Overrun()) {
+                TriggerSpellMissEvent(casterGuid, targetGuid, spellId, missCondition);
+            }
+        }
 
         packet->m_read = rpos;
 
@@ -1388,28 +1148,8 @@ namespace Nampower {
     }
 
     int __stdcall SpellOrDamageImmuneHandlerHook(uint32_t *opCode, CDataStore *packet) {
-        auto const spellOrDamageImmuneHandler = SpellOrDamageImmuneHandlerOriginal;
-
-        auto const rpos = packet->m_read;
-
-        uint64_t casterGuid;
-        packet->Get(casterGuid);
-
-        uint64_t targetGuid;
-        packet->Get(targetGuid);
-
-        uint32_t spellId;
-        packet->Get(spellId);
-
-        uint8_t unk;
-        packet->Get(unk);
-
-        packet->m_read = rpos;
-
-        // SPELL_MISS_IMMUNE = 7
-        TriggerSpellMissEvent(casterGuid, targetGuid, spellId, 7);
-
-        return spellOrDamageImmuneHandler(opCode, packet);
+        TriggerSpellMissEventFromMessage(packet, game::SPELL_MISS_IMMUNE);
+        return SpellOrDamageImmuneHandlerOriginal(opCode, packet);
     }
 
     void __fastcall UnitCombatLogDispelledHook(uint64_t *casterGuid, uint64_t *targetGuid,
@@ -1419,23 +1159,17 @@ namespace Nampower {
 
         if (!casterGuid || *casterGuid == 0) return;
 
-        static char format[] = "%s%s%d";
-        char *casterGuidStr = ConvertGuidToString(*casterGuid);
-        char *targetGuidStr = targetGuid ? ConvertGuidToString(*targetGuid) : nullptr;
+        GuidString const casterGuidStr{*casterGuid};
+        GuidString const targetGuidStr{targetGuid ? *targetGuid : 0};
 
-        auto event = CustomEvent::SPELL_DISPEL_BY_OTHER;
-        if (*casterGuid == game::ClntObjMgrGetActivePlayerGuid())
-            event = CustomEvent::SPELL_DISPEL_BY_SELF;
+        auto const event = SelfOrOther(*casterGuid, CustomEvent::SPELL_DISPEL_BY_SELF,
+                                       CustomEvent::SPELL_DISPEL_BY_OTHER);
 
         FireCustomEvent(
             event,
-            format,
-            casterGuidStr,
-            targetGuidStr,
+            casterGuidStr.c_str(),
+            targetGuid ? targetGuidStr.c_str() : nullptr,
             spellId);
-
-        FreeGuidString(casterGuidStr);
-        FreeGuidString(targetGuidStr);
     }
 
     const HookRegistration kHooks[] = {

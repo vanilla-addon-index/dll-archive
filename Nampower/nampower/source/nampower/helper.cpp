@@ -5,149 +5,82 @@
 #include "helper.hpp"
 #include "offsets.hpp"
 #include "main.hpp"
-#include "dbc_fields.hpp"
-#include <cstdlib>
+#include "logging.hpp"
+#include "registration.hpp"
 #include <algorithm>
 #include <cstring>
 #include <unordered_map>
 #include <string>
 
 namespace Nampower {
+    using Spell_C_GetSpellCooldownT = int (__fastcall *)(uint32_t spellId, uint32_t isPetSpell,
+                                                         uint32_t *duration, uint32_t *startTime, uint32_t *enable);
+    using GetSpellSlotAndTypeT = int32_t (__fastcall *)(const char *, uint32_t *);
+
+    // a spell name's slot, which holds spellId while it is still valid
+    struct SpellSlotCacheEntry {
+        int32_t slot;
+        uint32_t type;
+        uint32_t spellId; // the spell the slot held, so a hit is checked against the book as it is now
+    };
+
     std::unordered_map<std::string, SpellSlotCacheEntry> gSpellSlotCache;
-    std::unordered_map<uint64_t, uint32_t> gSpellIdToSlotCache;
 
     // Lua function pointers
-    lua_errorT lua_error = reinterpret_cast<lua_errorT>(Offsets::lua_error);
+    luaL_errorT luaL_error = reinterpret_cast<luaL_errorT>(Offsets::luaL_error);
     lua_gettopT lua_gettop = reinterpret_cast<lua_gettopT>(Offsets::lua_gettop);
     lua_settopT lua_settop = reinterpret_cast<lua_settopT>(Offsets::lua_settop);
     lua_typeT lua_type = reinterpret_cast<lua_typeT>(Offsets::lua_type);
+    lua_tobooleanT lua_toboolean = reinterpret_cast<lua_tobooleanT>(Offsets::lua_toboolean);
     lua_isstringT lua_isstring = reinterpret_cast<lua_isstringT>(Offsets::lua_isstring);
     lua_isnumberT lua_isnumber = reinterpret_cast<lua_isnumberT>(Offsets::lua_isnumber);
-    lua_toflagT lua_toflag = reinterpret_cast<lua_toflagT>(Offsets::lua_toflag);
     lua_tostringT lua_tostring = reinterpret_cast<lua_tostringT>(Offsets::lua_tostring);
     lua_tonumberT lua_tonumber = reinterpret_cast<lua_tonumberT>(Offsets::lua_tonumber);
     lua_pushnumberT lua_pushnumber = reinterpret_cast<lua_pushnumberT>(Offsets::lua_pushnumber);
     lua_pushstringT lua_pushstring = reinterpret_cast<lua_pushstringT>(Offsets::lua_pushstring);
-    lua_pushbooleanT lua_pushboolean = reinterpret_cast<lua_pushbooleanT>(Offsets::lua_pushboolean);
+    lua_pushlstringT lua_pushlstring = reinterpret_cast<lua_pushlstringT>(Offsets::lua_pushlstring);
+    lua_strlenT lua_strlen = reinterpret_cast<lua_strlenT>(Offsets::lua_strlen);
     lua_pushnilT lua_pushnil = reinterpret_cast<lua_pushnilT>(Offsets::lua_pushnil);
     lua_newtableT lua_newtable = reinterpret_cast<lua_newtableT>(Offsets::lua_newtable);
     lua_settableT lua_settable = reinterpret_cast<lua_settableT>(Offsets::lua_settable);
     luaL_refT luaL_ref = reinterpret_cast<luaL_refT>(Offsets::luaL_ref);
     lua_touserdataT lua_touserdata = reinterpret_cast<lua_touserdataT>(Offsets::lua_touserdata);
     lua_rawgetiT lua_rawgeti = reinterpret_cast<lua_rawgetiT>(Offsets::lua_rawgeti);
-    luaL_unrefT luaL_unref = reinterpret_cast<luaL_unrefT>(Offsets::luaL_unref);
 
-    bool IsValidAsciiString(const char *str) {
-        if (str == nullptr || IsBadReadPtr(str, 1) != 0) {
-            return false;
+    uint32_t SpellIdAtSlot(uint32_t slot, uint32_t bookType) {
+        if (slot >= kSpellBookSlots || bookType > 1) {
+            return 0;
         }
-
-        for (size_t i = 0; i < 256; ++i) {
-            if (IsBadReadPtr(str + i, 1) != 0) {
-                return false;
-            }
-
-            auto const ch = static_cast<unsigned char>(str[i]);
-            if (ch == '\0') {
-                return i > 0;
-            }
-
-            if (ch < 32 || ch > 126) {
-                return false;
-            }
-        }
-
-        return false;
+        auto const book = bookType == 0 ? Offsets::CGSpellBook_mKnownSpells : Offsets::CGSpellBook_mKnownPetSpells;
+        return reinterpret_cast<uint32_t *>(book)[slot];
     }
-
-    std::string GetAddonOrFrameName(void *frame) {
-        auto addonOrFrameName = std::string{"<unnamed>"};
-        auto const framescriptObj = reinterpret_cast<uintptr_t *>(frame);
-
-        if (framescriptObj == nullptr) {
-            return addonOrFrameName;
-        }
-
-        if (IsBadReadPtr(framescriptObj, sizeof(uintptr_t) * 76) == 0) {
-            auto const addonNamePtr = framescriptObj + 74;
-
-            if (addonNamePtr != nullptr && addonNamePtr[1] != 0) {
-                auto const namePtr = reinterpret_cast<const char *>(addonNamePtr[1]);
-                if (namePtr != nullptr && IsBadReadPtr(namePtr, 1) == 0) {
-                    addonOrFrameName = std::string(namePtr);
-                }
-            }
-        }
-
-        if (IsBadReadPtr(framescriptObj, sizeof(uintptr_t) * 39) == 0 && framescriptObj[38] != 0) {
-            auto const frameName = reinterpret_cast<char *>(framescriptObj[38]);
-            if (frameName != nullptr && IsValidAsciiString(frameName)) {
-                addonOrFrameName = std::string(frameName);
-            }
-        }
-
-        return addonOrFrameName;
-    }
-
 
     int32_t GetSpellSlotAndTypeForName(const char *spellName, uint32_t *spellType) {
-        auto const normalize = [](const char *name) -> std::string {
-            std::string out = name ? name : "";
-            std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-            return out;
-        };
-
-        const std::string key = normalize(spellName);
-
-        struct SlotSpellInfo {
-            std::string nameLower;
-            std::string rankLower;
-        };
-
-        auto const getSpellInfoAtSlot = [&normalize](uint32_t slot, uint32_t type) -> SlotSpellInfo {
-            uint32_t spellId = 0;
-            if (type == 0) {
-                spellId = *reinterpret_cast<uint32_t *>(
-                    static_cast<uint32_t>(Offsets::CGSpellBook_mKnownSpells) + slot * 4);
-            } else if (type == 1) {
-                spellId = *reinterpret_cast<uint32_t *>(
-                    static_cast<uint32_t>(Offsets::CGSpellBook_mKnownPetSpells) + slot * 4);
-            }
-            if (spellId == 0) {
-                return {};
-            }
-            auto const spell = game::GetSpellInfo(spellId);
-            if (!spell) {
-                return {};
-            }
-            auto const language = *reinterpret_cast<uint32_t *>(Offsets::Language);
-            auto const actualName = reinterpret_cast<const char *>(spell->Name[language]);
-            auto const actualRank = reinterpret_cast<const char *>(spell->Rank[language]);
-            return {normalize(actualName), normalize(actualRank ? actualRank : "")};
-        };
+        std::string key = spellName ? spellName : "";
+        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return char(std::tolower(c)); });
 
         if (!key.empty()) {
-            auto cacheIt = gSpellSlotCache.find(key);
+            auto const cacheIt = gSpellSlotCache.find(key);
             if (cacheIt != gSpellSlotCache.end()) {
                 auto const &entry = cacheIt->second;
-                if (entry.slot < 1024) {
-                    auto const info = getSpellInfoAtSlot(entry.slot, entry.type);
-                    if (info.nameLower == entry.cachedNameLower && info.rankLower == entry.cachedRankLower) {
-                        if (spellType) {
-                            *spellType = entry.type;
-                        }
-                        return entry.slot;
-                    }
+                if (SpellIdAtSlot(entry.slot, entry.type) == entry.spellId) {
+                    *spellType = entry.type;
+                    return entry.slot;
                 }
             }
         }
 
         auto const getSpellSlotAndType = reinterpret_cast<GetSpellSlotAndTypeT>(Offsets::GetSpellSlotAndType);
         auto const slot = getSpellSlotAndType(spellName, spellType);
+        // the client answers -1 or a large number for a spell the player does not have
+        if (slot < 0 || slot >= static_cast<int32_t>(kSpellBookSlots)) {
+            return -1;
+        }
 
-        if (slot < 1024 && spellType && !key.empty()) {
-            auto const info = getSpellInfoAtSlot(slot, *spellType);
-            gSpellSlotCache[key] = {slot, *spellType, info.nameLower, info.rankLower};
+        if (!key.empty()) {
+            if (auto const spellId = SpellIdAtSlot(slot, *spellType)) {
+                gSpellSlotCache[key] = {slot, *spellType, spellId};
+            }
         }
 
         return slot;
@@ -155,86 +88,48 @@ namespace Nampower {
 
     uint32_t GetSpellIdFromSpellName(const char *spellName) {
         uint32_t bookType;
-        int32_t spellSlot = GetSpellSlotAndTypeForName(spellName, &bookType);
+        auto const spellSlot = GetSpellSlotAndTypeForName(spellName, &bookType);
+        return spellSlot >= 0 ? SpellIdAtSlot(spellSlot, bookType) : 0;
+    }
 
-        uint32_t spellId = 0;
-        if (spellSlot >= 0 && spellSlot < 1024) {
-            if (bookType == 0) {
-                spellId = *reinterpret_cast<uint32_t *>(static_cast<uint32_t>(Offsets::CGSpellBook_mKnownSpells) +
-                                                        spellSlot * 4);
-            } else {
-                spellId = *reinterpret_cast<uint32_t *>(static_cast<uint32_t>(Offsets::CGSpellBook_mKnownPetSpells) +
-                                                        spellSlot * 4);
+    int32_t ConvertSpellIdToSpellSlot(uint32_t spellId, uint32_t bookType) {
+        for (uint32_t spellSlot = 0; spellSlot < kSpellBookSlots; spellSlot++) {
+            if (SpellIdAtSlot(spellSlot, bookType) == spellId) {
+                return static_cast<int32_t>(spellSlot);
             }
         }
 
-        return spellId;
+        return -1;
     }
 
-    uint32_t ConvertSpellIdToSpellSlot(uint32_t spellId, uint32_t bookType) {
-        auto const cacheKey = (uint64_t(spellId) << 1) | (bookType & 0x1);
+    using SortSpellBookT = void (__fastcall *)(bool sortBook, bool sortPet);
+    SortSpellBookT SortSpellBookOriginal = nullptr;
 
-        auto const slotHasSpellId = [bookType](uint32_t slot, uint32_t expectedId) -> bool {
-            if (slot >= 1024) {
-                return false;
-            }
-            uint32_t slotSpellId = 0;
-            if (bookType == 0) {
-                slotSpellId = *reinterpret_cast<uint32_t *>(
-                    static_cast<uint32_t>(Offsets::CGSpellBook_mKnownSpells) + slot * 4);
-            } else {
-                slotSpellId = *reinterpret_cast<uint32_t *>(
-                    static_cast<uint32_t>(Offsets::CGSpellBook_mKnownPetSpells) + slot * 4);
-            }
-            return slotSpellId == expectedId;
-        };
+    // Every change to the player's or the pet's book (a learned or removed spell, the initial spells, the pet's
+    // spells) sorts it here before SPELLS_CHANGED fires, so the slots cached above are dropped with it: a name
+    // without a rank must find a newly learned higher rank
+    void __fastcall SortSpellBookHook(bool sortBook, bool sortPet) {
+        SortSpellBookOriginal(sortBook, sortPet);
 
-        auto cacheIt = gSpellIdToSlotCache.find(cacheKey);
-        if (cacheIt != gSpellIdToSlotCache.end()) {
-            if (slotHasSpellId(cacheIt->second, spellId)) {
-                return cacheIt->second;
-            }
+        if (sortBook || sortPet) {
+            DEBUG_LOG("Spell book changed, clearing the spell slot cache");
+            gSpellSlotCache.clear();
         }
-
-        // Search through player spellbook
-        if (bookType == 0) {
-            for (uint32_t spellSlot = 0; spellSlot < 1024; spellSlot++) {
-                uint32_t slotSpellId = *reinterpret_cast<uint32_t *>(uint32_t(Offsets::CGSpellBook_mKnownSpells) +
-                                                                     spellSlot * 4);
-                if (slotSpellId == spellId) {
-                    gSpellIdToSlotCache[cacheKey] = spellSlot;
-                    return spellSlot;
-                }
-            }
-        } else {
-            // Search through pet spellbook
-            for (uint32_t spellSlot = 0; spellSlot < 1024; spellSlot++) {
-                uint32_t slotSpellId = *reinterpret_cast<uint32_t *>(uint32_t(Offsets::CGSpellBook_mKnownPetSpells) +
-                                                                     spellSlot * 4);
-                if (slotSpellId == spellId) {
-                    gSpellIdToSlotCache[cacheKey] = spellSlot;
-                    return spellSlot;
-                }
-            }
-        }
-
-        return 0;
     }
 
-    void ClearSpellSlotCaches() {
-        DEBUG_LOG("Clearing spell slot and spellId -> spell slot caches");
-        gSpellSlotCache.clear();
-        gSpellIdToSlotCache.clear();
-    }
+    const HookRegistration kHooks[] = {
+        {Offsets::SortSpellBook, &SortSpellBookHook, &SortSpellBookOriginal},
+    };
 
+
+    // the global cooldown: its StartRecoveryCategory and its length
+    constexpr uint32_t kGcdCategory = 133;
+    constexpr uint32_t kGcdMs = 1500;
+    // the server removed Power Overwhelming's GCD, which the client still has
+    constexpr uint32_t kPowerOverwhelmingSpellId = 51714;
 
     bool SpellIsOnGcd(const game::SpellRec *spell) {
-        if (spell->Id == 51714) {
-            // power overwhelming gcd removed but client not updated
-            return false;
-        }
-
-        return spell->StartRecoveryCategory == 133;
+        return spell->Id != kPowerOverwhelmingSpellId && spell->StartRecoveryCategory == kGcdCategory;
     }
 
     bool SpellIsChanneling(const game::SpellRec *spell) {
@@ -251,9 +146,13 @@ namespace Nampower {
         return spell->Attributes & game::SPELL_ATTR_ON_NEXT_SWING_1;
     }
 
+    bool SpellIsAutoRepeat(const game::SpellRec *spell) {
+        return spell->AttributesEx2 & game::SPELL_ATTR_EX2_AUTO_REPEAT;
+    }
+
     bool SpellIsAttackTradeskillOrEnchant(const game::SpellRec *spell) {
         return (
-            spell->Id == 75 || // treat autoshot as a special spell to avoid trying to queue or failing to cast
+            spell->Id == AUTO_SHOT_SPELL_ID || // treat autoshot as a special spell to avoid trying to queue or failing to cast
             spell->Effect[0] == game::SpellEffects::SPELL_EFFECT_ATTACK ||
             spell->Attributes & game::SpellAttributes::SPELL_ATTR_TRADESPELL ||
             spell->Effect[0] == game::SpellEffects::SPELL_EFFECT_TRADE_SKILL ||
@@ -267,104 +166,66 @@ namespace Nampower {
 
     bool SpellIsMounting(const game::SpellRec *spell) {
         for (int i = 0; i < 3; ++i) {
-            if (spell->Effect[i] == game::SPELL_EFFECT_APPLY_AURA && spell->EffectApplyAuraName[i] == 78) {
+            if (spell->Effect[i] == game::SPELL_EFFECT_APPLY_AURA && spell->EffectApplyAuraName[i] == game::SPELL_AURA_MOUNTED) {
                 return true;
             }
         }
         return false;
     }
 
-    // if the spell is off cooldown, this will return the gcd, otherwise the cooldown
-    uint32_t GetGcdOrCooldownForSpell(uint32_t spellId) {
-        uint32_t duration;
-        uint64_t startTime;
-        uint32_t enable;
+    namespace {
+        struct SpellCooldown {
+            uint32_t durationMs;
+            uint32_t startMs; // 0 when the spell has no live cooldown
+        };
 
-        auto const getSpellCooldown = reinterpret_cast<Spell_C_GetSpellCooldownT>(Offsets::Spell_C_GetSpellCooldown);
-        getSpellCooldown(spellId, 0, &duration, &startTime, &enable);
+        // The client writes duration and start only when the spell has a live cooldown (GCD included).
+        SpellCooldown QuerySpellCooldown(uint32_t spellId) {
+            uint32_t duration = 0;
+            uint32_t startTime = 0;
+            uint32_t enable = 0;
 
-        if (spellId == 51714 && duration == 1500) {
-            // power overwhelming gcd removed but client not updated
-            return 0;
+            auto const getSpellCooldown =
+                reinterpret_cast<Spell_C_GetSpellCooldownT>(Offsets::Spell_C_GetSpellCooldown);
+            getSpellCooldown(spellId, 0, &duration, &startTime, &enable);
+            return {duration, startTime};
         }
 
-        return duration;
+        // a cooldown longer than the GCD is the spell's own
+        bool IsOwnCooldown(SpellCooldown const &cooldown) {
+            return cooldown.startMs != 0 && cooldown.durationMs > kGcdMs;
+        }
     }
 
-    uint32_t GetRemainingGcdOrCooldownForSpell(uint32_t spellId) {
-        uint32_t duration;
-        uint64_t startTime;
-        uint32_t enable;
-
-        auto const getSpellCooldown = reinterpret_cast<Spell_C_GetSpellCooldownT>(Offsets::Spell_C_GetSpellCooldown);
-        getSpellCooldown(spellId, 0, &duration, &startTime, &enable);
-        startTime = startTime & 0XFFFFFFFF; // only look at same bits that lua does
-
-        if (startTime != 0) {
-            auto currentLuaTime = GetWowTimeMs() & 0XFFFFFFFF;
-            auto remaining = (startTime + duration) - currentLuaTime;
-            return uint32_t(remaining);
+    uint32_t GetGcdForSpell(uint32_t spellId) {
+        if (spellId == kPowerOverwhelmingSpellId) {
+            return 0;
         }
-
-        return 0;
+        auto const duration = QuerySpellCooldown(spellId).durationMs;
+        return duration < kGcdMs ? duration : kGcdMs;
     }
 
     uint32_t GetRemainingCooldownForSpell(uint32_t spellId) {
-        uint32_t duration;
-        uint64_t startTime;
-        uint32_t enable;
-
-        auto const getSpellCooldown = reinterpret_cast<Spell_C_GetSpellCooldownT>(Offsets::Spell_C_GetSpellCooldown);
-        getSpellCooldown(spellId, 0, &duration, &startTime, &enable);
-
-        startTime = startTime & 0XFFFFFFFF; // only look at same bits that lua does
-
-        // ignore gcd cooldown by looking for duration > 1.5
-        if (startTime != 0 && duration > 1.5) {
-            auto currentLuaTime = GetWowTimeMs() & 0XFFFFFFFF;
-            auto remaining = (startTime + duration) - currentLuaTime;
-            return uint32_t(remaining);
+        auto const cooldown = QuerySpellCooldown(spellId);
+        if (!IsOwnCooldown(cooldown)) {
+            return 0;
         }
 
-        return 0;
+        // the client keeps the start as the low 32 bits of its millisecond clock
+        auto const elapsed = GetTime() - cooldown.startMs;
+        return elapsed < cooldown.durationMs ? cooldown.durationMs - elapsed : 0;
     }
 
     bool IsSpellOnCooldown(uint32_t spellId) {
-        uint32_t duration;
-        uint64_t startTime;
-        uint32_t enable;
-
-        auto const getSpellCooldown = reinterpret_cast<Spell_C_GetSpellCooldownT>(Offsets::Spell_C_GetSpellCooldown);
-        getSpellCooldown(spellId, 0, &duration, &startTime, &enable);
-
-        return startTime != 0 && duration > 1.5;
+        return IsOwnCooldown(QuerySpellCooldown(spellId));
     }
 
-    const char kNilGuidStr[] = "0x0000000000000000";
-
-    void FreeGuidString(char *str) {
-        if (str != kNilGuidStr) {
-            delete[] str;
-        }
-    }
-
-    char *ConvertGuidToString(uint64_t guid) {
-        if (!guid) {
-            return const_cast<char *>(kNilGuidStr);
-        }
-        char *guidStr = new char[21]; // 2 for 0x prefix, 18 for the number, and 1 for '\0'
-        std::snprintf(guidStr, 21, "0x%016llX", static_cast<unsigned long long>(guid));
-        return guidStr;
+    GuidString::GuidString(uint64_t guid) {
+        std::snprintf(text_, sizeof(text_), "0x%016llX", static_cast<unsigned long long>(guid));
     }
 
     void PushGuidString(uintptr_t *luaState, uint64_t guid) {
-        if (!guid) {
-            lua_pushstring(luaState, const_cast<char *>(kNilGuidStr));
-            return;
-        }
-        char guidStr[21] = {0};
-        std::snprintf(guidStr, sizeof(guidStr), "0x%016llX", static_cast<unsigned long long>(guid));
-        lua_pushstring(luaState, guidStr);
+        lua_pushstring(luaState, GuidString{guid}.c_str());
     }
 
     bool IsReadableMemory(const void *ptr, size_t size) {
@@ -405,64 +266,63 @@ namespace Nampower {
         return true;
     }
 
-    bool SafeReadMemory(const void *address, void *out, size_t size) {
-        if (!out || size == 0) {
-            return false;
-        }
-
-        if (!IsReadableMemory(address, size)) {
-            return false;
-        }
-
-        std::memcpy(out, address, size);
-        return true;
-    }
-
     uint64_t GetUnitGuidFromString(const char *unitToken) {
-        if (!unitToken) {
-            return 0;
-        }
-
-        if (unitToken[0] == '\0') {
-            return 0;
-        }
-
         // The client resolves "player" only while the player object is in the object manager, which it is not
         // yet when addons load on the first login, nor briefly during some zone changes
         if (_stricmp(unitToken, "player") == 0) {
             return game::GetPlayerGuid();
         }
 
-        // Resolve through the shared unit-token parser first so suffix forms
-        // (owner/target/pet, mark1-mark8, nested forms) work consistently.
-        auto const getGUIDFromName = reinterpret_cast<GetGUIDFromNameT>(Offsets::GetGUIDFromName);
-        const uint64_t resolvedGuid = getGUIDFromName(unitToken);
-        if (resolvedGuid != 0) {
-            return resolvedGuid;
-        }
+        // the client's unit-token parser, which the GUID hook extends with GUID strings, suffix forms
+        // (owner/target/pet, mark1-mark8, nested forms) and an empty or null token answered as 0
+        return reinterpret_cast<GetGUIDFromNameT>(Offsets::GetGUIDFromName)(unitToken);
+    }
 
-        // Fallback: strict raw-hex parse when resolver returns 0.
-        if (strncmp(unitToken, "0x", 2) == 0 || strncmp(unitToken, "0X", 2) == 0) {
-            char *endPtr = nullptr;
-            const auto parsed = std::strtoull(unitToken, &endPtr, 16);
-            if (endPtr && *endPtr == '\0') {
-                return static_cast<uint64_t>(parsed);
+    uint32_t LuaToUInt32(uintptr_t *luaState, int paramIndex) {
+        auto const value = lua_tonumber(luaState, paramIndex);
+        return value > -1.0 && value < 4294967296.0 ? static_cast<uint32_t>(value) : 0;
+    }
+
+    int32_t LuaToInt32(uintptr_t *luaState, int paramIndex) {
+        auto const value = lua_tonumber(luaState, paramIndex);
+        return value > -2147483649.0 && value < 2147483648.0 ? static_cast<int32_t>(value) : 0;
+    }
+
+    bool LuaFlagArg(uintptr_t *luaState, int paramIndex) {
+        if (lua_isnumber(luaState, paramIndex)) {
+            return lua_tonumber(luaState, paramIndex) != 0;
+        }
+        return lua_toboolean(luaState, paramIndex) != 0;
+    }
+
+    uint32_t GetSpellIdFromLuaParam(uintptr_t *luaState, int paramIndex, const char *functionName) {
+        if (lua_isnumber(luaState, paramIndex)) {
+            auto const spellId = LuaToUInt32(luaState, paramIndex);
+            if (spellId == 0) {
+                luaL_error(luaState, "Unable to parse spell id");
             }
+            return spellId;
         }
 
+        if (lua_isstring(luaState, paramIndex)) {
+            auto const spellId = GetSpellIdFromSpellName(lua_tostring(luaState, paramIndex));
+            if (spellId == 0) {
+                luaL_error(luaState,
+                           "Unable to determine spell id from spell name, possibly because it isn't in your spell "
+                           "book.  Try %s(SPELL_ID) instead", functionName);
+            }
+            return spellId;
+        }
+
+        luaL_error(luaState, "Usage: %s(spellName)", functionName);
         return 0;
     }
 
     uint64_t GetUnitGuidFromLuaParam(uintptr_t *luaState, int paramIndex) {
-        if (lua_isnumber(luaState, paramIndex)) {
-            // Parameter is a GUID number
-            return static_cast<uint64_t>(lua_tonumber(luaState, paramIndex));
-        } else if (lua_isstring(luaState, paramIndex)) {
-            // Parameter is a unit token or GUID string
-            const char *unitToken = lua_tostring(luaState, paramIndex);
-            return GetUnitGuidFromString(unitToken);
+        if (lua_type(luaState, paramIndex) != LUA_TSTRING) {
+            return 0;
         }
-        return 0;
+        return GetUnitGuidFromString(lua_tostring(luaState, paramIndex));
     }
 
     float GetNameplateDistance() {
@@ -488,7 +348,7 @@ namespace Nampower {
     }
 
     bool IsTargetingTerrainSpell() {
-        const auto s_needTargets = *reinterpret_cast<uint32_t *>(Offsets::SpellNeedsTargets);
+        const auto s_needTargets = *reinterpret_cast<uint16_t *>(Offsets::SpellNeedsTargets);
         return (s_needTargets & game::SpellCastTargetFlags::TARGET_FLAG_SOURCE_LOCATION) ||
                (s_needTargets & game::SpellCastTargetFlags::TARGET_FLAG_DEST_LOCATION);
     }

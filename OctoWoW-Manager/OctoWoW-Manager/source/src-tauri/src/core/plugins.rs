@@ -58,14 +58,12 @@ pub fn catalog() -> Vec<PluginInfo> {
             ..core("ClassicAPI.dll", "Backports a massive part of the modern WoW API (550+ functions, Lua 5.1 syntax).")
         },
         PluginInfo {
-            // "Latest" comes from brues-code's mirror; "Recommended" is the bundled copy.
             source: Some("brues-code/nampower"),
-            companion_addon: Some("nampowersettings"),
-            ..core("nampower.dll","Reduces spell input latency and enables spell queueing. Recommended bundles the brues-code build at 99d8d36.")
+            ..core("nampower.dll","Reduces spell input latency and enables spell queueing. Nampower 5 includes NampowerSettings.")
         },
         PluginInfo {
             source: Some("octogit:Hapto/DucielPerf"),
-            ..core("ducielperf.dll", "Improves client performance and adds diagnostics, world markers, and an Interact key. Configure it in game with /dperf.")
+            ..core("ducielperf.dll", "Improves client performance and adds diagnostics, world markers, and an Interact key. Configure it in game with /dperf. Do not use along Weirdperformance / WoWTurbo.")
         },
         PluginInfo {
             source: Some("https://raw.githubusercontent.com/RetroCro/TurtleWoW-Mods/refs/heads/main/Archive/DLL%20BACKUP/no1600x1200.dll"),

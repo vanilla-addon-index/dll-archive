@@ -1,12 +1,14 @@
 //! Curated visual/audio packages. Only known paths are installed; unknown files
 //! are backed up and restored when a loose sound replacement is disabled.
-use super::util::{get_bytes, http};
+use super::{repair_bot, util::{get_bytes, http}};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{collections::BTreeMap, io::Read, path::Path};
 
 const MUTE_BILLY_ID: &str = "mute-billy";
 const MUTE_BILLY_MPQ: &[u8] = include_bytes!("../../assets/mute-billy.mpq");
+const MUTE_REPAIR_BOT_ID: &str = "mute-repair-bot";
+const MUTE_REPAIR_BOT_PATH: &str = "Data/patch-u.mpq";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +39,7 @@ pub fn catalog() -> Vec<ModInfo> {
     ModInfo { id:"fish-ping", title:"FishPing", category:"Audio", description:"Replaces the fishing bite sound with a much more noticeable ping. Installed file: Sound/Spells/Tradeskills/FishBite.wav (no MPQ). Designed specifically for WoW Vanilla 1.12.1.", file:"", url:"", repo:"notsureawake/FishPing", branch:"master", prefix:"Sound" },
     ModInfo { id:"muted-demons", title:"Warlock Muted Demons", category:"Audio", description:"Mutes the repeated voice lines from Warlock demons using Vanilla-compatible loose sound replacements. Installed as loose WAV files under Data/Sound/Creature (no MPQ).", file:"", url:"", repo:"spzilyk/Warlock-Muted-Demons", branch:"main", prefix:"Data" },
     ModInfo { id:MUTE_BILLY_ID, title:"Mute Billy", category:"Audio", description:"Silenced the annoying duck quack loop.", file:"Data/patch-X.mpq", url:"", repo:"", branch:"", prefix:"" },
+    ModInfo { id:MUTE_REPAIR_BOT_ID, title:"Mute Field Repair Bot 75B", category:"Audio", description:"Silences the Field Repair Bot 75B’s footsteps.", file:MUTE_REPAIR_BOT_PATH, url:"", repo:"", branch:"", prefix:"" },
 ]
 }
 fn find(id: &str) -> Result<ModInfo, String> {
@@ -174,7 +177,7 @@ pub async fn check(root: &Path, online: bool) -> Vec<ModStatus> {
 }
 async fn check_one(root: &Path, m: &ModInfo, online: bool) -> ModStatus {
     let receipt = read_receipt(root, m);
-    let present = m.id != MUTE_BILLY_ID
+    let present = !matches!(m.id, MUTE_BILLY_ID | MUTE_REPAIR_BOT_ID)
         && !m.file.is_empty()
         && (root.join(m.file).is_file() || root.join(format!("{}.disabled", m.file)).is_file());
     let enabled = receipt
@@ -190,6 +193,24 @@ async fn check_one(root: &Path, m: &ModInfo, online: bool) -> ModStatus {
         detail: String::new(),
     };
     if !online {
+        return s;
+    }
+    if m.id == MUTE_REPAIR_BOT_ID {
+        s.detail = match receipt {
+            None => "Available to install offline".into(),
+            Some(receipt) => match repair_bot_revision(root) {
+                Ok(revision) => {
+                    let path = if enabled { m.file.to_string() } else { format!("{}.disabled", m.file) };
+                    s.update_available = revision != receipt.revision
+                        || std::fs::read(root.join(path)).ok().is_none_or(|data| {
+                            receipt.files.get(m.file) != Some(&digest(&data))
+                        });
+                    if s.update_available { "Client or patch changed; update to regenerate".into() }
+                    else { "Up to date".into() }
+                }
+                Err(error) => format!("Update check unavailable: {error}"),
+            },
+        };
         return s;
     }
     if m.id == MUTE_BILLY_ID {
@@ -360,21 +381,14 @@ pub async fn install(root: &Path, id: &str) -> Result<(), String> {
         revision(&m).await.unwrap_or_default()
     };
     let mut files = BTreeMap::new();
-    if m.id == MUTE_BILLY_ID {
-        secure(root, "Data")?;
-        if previous.is_none() {
-            for entry in std::fs::read_dir(root.join("Data"))
-                .map_err(|e| format!("Couldn't read the Data folder: {e}"))?
-            {
-                let name = entry.map_err(|e| e.to_string())?.file_name();
-                if ["patch-X.mpq", "patch-X.mpq.disabled"]
-                    .iter()
-                    .any(|slot| name.to_string_lossy().eq_ignore_ascii_case(slot))
-                {
-                    return Err("Mute Billy needs the patch-X.mpq slot, which is already occupied. Move the existing patch to another free slot first.".into());
-                }
-            }
-        }
+    if matches!(m.id, MUTE_BILLY_ID | MUTE_REPAIR_BOT_ID) && previous.is_none() {
+        require_empty_patch_slot(root, &m)?;
+    }
+    if m.id == MUTE_REPAIR_BOT_ID {
+        let table = repair_bot::muted_table(root)?;
+        rev = format!("sha1:{}", digest(&table));
+        files.insert(m.file.to_string(), repair_bot::build_mpq(table)?);
+    } else if m.id == MUTE_BILLY_ID {
         rev = format!("sha1:{}", digest(MUTE_BILLY_MPQ));
         files.insert(m.file.to_string(), MUTE_BILLY_MPQ.to_vec());
     } else if !m.file.is_empty() {
@@ -517,12 +531,57 @@ pub async fn install(root: &Path, id: &str) -> Result<(), String> {
     // Prior managed versions remain in the staging backup for recovery.
     Ok(())
 }
+
+fn require_empty_patch_slot(root: &Path, m: &ModInfo) -> Result<(), String> {
+    secure(root, "Data")?;
+    let slot = m.file.rsplit('/').next().unwrap_or(m.file);
+    let disabled = format!("{slot}.disabled");
+    for entry in std::fs::read_dir(root.join("Data")).map_err(|e| format!("Couldn't read Data: {e}"))? {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        let name = name.to_string_lossy();
+        if name.eq_ignore_ascii_case(slot) || name.eq_ignore_ascii_case(&disabled) {
+            return Err(format!("{} needs {slot}, which is already occupied. Move the existing patch to another free slot first.", m.title));
+        }
+    }
+    Ok(())
+}
+
+fn repair_bot_revision(root: &Path) -> Result<String, String> {
+    secure(root, "Data")?;
+    repair_bot::muted_table(root).map(|data| format!("sha1:{}", digest(&data)))
+}
+
+pub fn check_repair_bot_before_launch(root: &Path) -> Result<(), String> {
+    let m = find(MUTE_REPAIR_BOT_ID)?;
+    let Some(receipt) = read_receipt(root, &m) else { return Ok(()) };
+    if !receipt.enabled || !root.join(m.file).is_file() {
+        return Ok(());
+    }
+    check_repair_bot_revision(root, &receipt)
+}
+
+fn check_repair_bot_revision(root: &Path, receipt: &Receipt) -> Result<(), String> {
+    let guidance = "Update or disable Mute Field Repair Bot 75B in Custom Patches.";
+    let revision = repair_bot_revision(root).map_err(|error| format!("{error}. {guidance}"))?;
+    if revision != receipt.revision {
+        return Err(format!("The client sound table changed. {guidance}"));
+    }
+    Ok(())
+}
+
 pub fn toggle(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
     let m = find(id)?;
     let mut r =
         read_receipt(root, &m).ok_or("Install through the catalog before toggling this mod")?;
     if r.enabled == enabled {
         return Ok(());
+    }
+    if id == MUTE_REPAIR_BOT_ID && enabled {
+        check_repair_bot_revision(root, &r)?;
+        let slot = root.join(m.file);
+        if slot.exists() {
+            return Err(format!("{} is occupied by another patch", m.file));
+        }
     }
     let state = root.join(".octowow-mods").join(m.id);
     secure(root, &format!(".octowow-mods/{}", m.id))?;
@@ -588,6 +647,51 @@ pub fn is_managed_mpq(root: &Path, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn repair_bot_tracks_the_client_table_without_changing_billy_or_other_creatures() {
+        let root = super::super::util::scratch_dir(&std::env::temp_dir(), "repair-bot").unwrap();
+        let data = root.join("Data");
+        std::fs::create_dir_all(&data).unwrap();
+        let m = find(MUTE_REPAIR_BOT_ID).unwrap();
+
+        let mut table = b"WDBC".to_vec();
+        for value in [2_u32, 30, 120, 1] {
+            table.extend_from_slice(&value.to_le_bytes());
+        }
+        for id in [71_u32, 72] {
+            let mut row = [0_u8; 120];
+            row[..4].copy_from_slice(&id.to_le_bytes());
+            row[36] = 14;
+            table.extend_from_slice(&row);
+        }
+        table.push(0);
+        let base = data.join("patch-4.mpq");
+        std::fs::write(&base, repair_bot::build_mpq(table.clone()).unwrap()).unwrap();
+        install(&root, MUTE_BILLY_ID).await.unwrap();
+        install(&root, m.id).await.unwrap();
+
+        let mut expected = table.clone();
+        expected[20 + 120 + 36] = 0;
+        let mut archive = wow_mpq::Archive::open(root.join(m.file)).unwrap();
+        assert_eq!(archive.read_file(repair_bot::TABLE).unwrap(), expected);
+        drop(archive);
+        assert!(!check_one(&root, &m, true).await.update_available);
+        assert!(check_repair_bot_before_launch(&root).is_ok());
+
+        table[20 + 36] = 22;
+        std::fs::write(&base, repair_bot::build_mpq(table).unwrap()).unwrap();
+        assert!(check_one(&root, &m, true).await.update_available);
+        assert!(check_repair_bot_before_launch(&root).is_err());
+        toggle(&root, m.id, false).unwrap();
+        assert!(check_repair_bot_before_launch(&root).is_ok());
+        assert!(toggle(&root, m.id, true).is_err());
+        install(&root, m.id).await.unwrap();
+        toggle(&root, m.id, true).unwrap();
+        assert!(check_repair_bot_before_launch(&root).is_ok());
+        assert_eq!(std::fs::read(data.join("patch-X.mpq")).unwrap(), MUTE_BILLY_MPQ);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[tokio::test]
     async fn mute_billy_installs_and_toggles_offline_without_occupying_an_existing_slot() {

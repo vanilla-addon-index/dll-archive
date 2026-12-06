@@ -61,7 +61,9 @@ pub fn apply_changes(app: AppHandle, state: State<AppState>) -> CmdResult<u64> {
 #[tauri::command]
 pub fn launch_game(state: State<AppState>) -> CmdResult<()> {
     let settings = state.snapshot();
-    launch::launch(&state.wow_dir()?, &settings.launch_command)
+    let root = state.wow_dir()?;
+    crate::core::mod_catalog::check_repair_bot_before_launch(&root)?;
+    launch::launch(&root, &settings.launch_command)
 }
 
 #[tauri::command]

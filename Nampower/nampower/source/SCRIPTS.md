@@ -81,6 +81,15 @@ For custom events, see [EVENTS.md](EVENTS.md). For installation, configuration, 
     - [GetQuestDialogQuestId()](#getquestdialogquestid)
 ---
 
+## Conventions
+
+- **Truth values:** functions answer `1` for true and `nil` for false, as the client's own functions do (`IsUsableSpell`, `UnitIsDead`), so `if IsSpellUsable(spell) then` works. The same holds for the true/false fields of returned tables, such as `isOnCooldown`. `IsSpellInRange` is the one exception: it answers `1`, `0` or `nil`, as the client's `IsActionInRange` does.
+- **Flag arguments** (`copy`, `useCopy`, `ignoreMissing`, `includeSoulbound`, `ignoreModifiers`): any value but `nil`, `false` and `0` sets them, so `1` and `true` both work.
+- **Units:** a unit argument is a string: a unit token (`"target"`, `"party1pet"`) or a GUID string (`"0xF1300000000000A5"`). A Lua number cannot hold a 64-bit GUID exactly, so numbers are not accepted as GUIDs.
+- **Numbers:** ids, slots and indexes are truncated toward zero, as the client reads them. A value the argument cannot hold, such as a negative id, reads as 0.
+
+---
+
 ## Performance Optimization - Table References
 
 Nampower functions that return tables use **reusable table references** to reduce memory allocations and improve performance. This means the same table object is reused across multiple function calls, with its contents updated each time.
@@ -217,7 +226,7 @@ print("Weapon speed: " .. (delay / 1000) .. " seconds") -- 1.9 seconds
 ```
 
 ##### GetItemLevel(itemId)
-Returns the item level of an item.  Returns an error if the item id is invalid.
+Returns the item level of an item, or nil if the client has no record of the item yet. For an item it has not cached, the client asks the server, so a later call can return the level.
 
 Examples:
 ```
@@ -249,7 +258,7 @@ end
 #### Inventory and Equipment
 
 ##### FindPlayerItemSlot(itemId or itemName)
-Searches the player's inventory for an item by ID or name and returns its location.
+Searches the player's carried items for an item by ID or name and returns its location. It searches as the client searches the inventory when you use an item: equipped slots 1-19, then each equipped bag and its contents, then the backpack, then the keyring. It never searches the bank, and it skips broken items.
 
 **Parameters:**
 - `itemId` (number): The item ID to search for, OR
@@ -257,19 +266,16 @@ Searches the player's inventory for an item by ID or name and returns its locati
 
 **Returns:**
 - 1st param (number or nil): Bag index where the item was found
-  - `nil` = Equipped item (check 2nd param for equipment slot 0-18)
+  - `nil` = Equipped item or equipped bag (check 2nd param for the inventory slot)
   - `0` = Inventory pack
   - `1-4` = Regular bags
-  - `-1` = Bank item slots
-  - `5-10` = Bank bags
   - `-2` = Keyring
-- 2nd param (number): Slot number within the bag (or equipment slot if 1st param is nil)
-  - For equipped items: 0-18 (equipment slots are 0-indexed)
-  - For bag 0, -1, -2: Returns **relative slot position** (1-indexed, 0-based within bag + 1)
+- 2nd param (number): Slot number within the bag (or inventory slot if 1st param is nil)
+  - For equipped items: 1-19, the slot numbers of `GetEquippedItem` and `GetInventoryItemLink`. A matching bag itself gives 20-23.
+  - For bag 0, -2: Returns **relative slot position** (1-indexed, 0-based within bag + 1)
     - Bag 0: slots 1-16 (corresponding to absolute slots 23-38)
-    - Bag -1: slots 1-24 (corresponding to absolute bank slots 39-62)
-    - Bag -2: slots 1-16 (corresponding to absolute keyring slots 81-96)
-  - For regular bags (1-4) and bank bags (5-10): Returns 1-indexed slot within the bag
+    - Bag -2: slots 1-32 (corresponding to absolute keyring slots 81-112)
+  - For regular bags (1-4): Returns 1-indexed slot within the bag
 - Returns `nil,nil` if the item is not found
 
 **Examples:**
@@ -278,9 +284,6 @@ Searches the player's inventory for an item by ID or name and returns its locati
 local bag, slot = FindPlayerItemSlot(19019)
 if bag then
     print("Found in bag " .. bag .. " slot " .. slot)
-    if bag == -1 or (bag >= 5 and bag <= 9) then
-        print("Item is in bank")
-    end
 elseif bag == nil and slot then
     print("Item is equipped in slot " .. slot)
 else
@@ -294,10 +297,8 @@ if slot then
         print("Hearthstone is equipped in slot " .. slot)
     elseif bag == 0 then
         print("Hearthstone is in inventory pack slot " .. slot .. " (1-16)")
-    elseif bag == -1 then
-        print("Hearthstone is in bank slot " .. slot .. " (1-24)")
     elseif bag == -2 then
-        print("Hearthstone is in keyring slot " .. slot .. " (1-16)")
+        print("Hearthstone is in keyring slot " .. slot .. " (1-32)")
     else
         print("Hearthstone is in bag " .. bag .. " slot " .. slot)
     end
@@ -305,16 +306,16 @@ end
 ```
 
 ##### UseItemIdOrName(itemIdOrName, [target])
-Uses the first matching item found in the player's inventory (including equipped items) by item ID or name.
+Uses the first matching item found in the player's carried items (including equipped items) by item ID or name, searched as `FindPlayerItemSlot` searches. Items in the bank are never used.
 
 **Parameters:**
 - `itemIdOrName` (number|string): Item ID or item name (case-insensitive)
-- `target` (optional, string|number): Unit token (e.g. `"target"`, `"player"`) or GUID
-  - If omitted, uses `LockedTargetGuid` if set; otherwise falls back to the active player GUID.
+- `target` (optional, string): Unit token (e.g. `"target"`, `"player"`) or GUID string
+  - If omitted or nil, uses the current target if there is one; otherwise the player.
 
 **Returns:**
-- `1` if the item was found and `CGItem_C::Use(...)` returned non-zero
-- `0` if the item was not found or use failed
+- `1` if the item was found and `CGItem_C::Use(...)` succeeded
+- `nil` if the item was not found or use failed
 
 **Examples:**
 ```lua
@@ -333,7 +334,7 @@ Returns a table reference containing all equipped items for the specified unit.
 
 **Returns:**
 - A Lua table reference with equipment slot indices as keys (1-19) and item info tables as values. Empty slots are nil.
-- Returns nil if the unit cannot be found or inspected
+- Returns nil if the unit cannot be found or inspected. Only the player and friendly players within 10 yards can be read; other units give nil.
 - Player and non-player calls return separate table references, so results do not overwrite each other
 
 For the player, item info includes:
@@ -421,7 +422,7 @@ If no bagIndex is specified, the function returns a nested table reference conta
   - 1-4 = Regular bags
   - -1 = Bank item slots (24 slots, only if bank is open)
   - 5-10 = Bank bags (only if bank is open)
-  - -2 = Keyring
+  - -2 = Keyring (32 slots, inventory slots 81-112 as the client reads them)
 
 Item info table fields (same as GetEquippedItems for player):
 - `itemId`, `stackCount`, `duration`, `spellChargesRemaining`, `flags`
@@ -473,11 +474,12 @@ Returns item info for a specific slot in a specific bag.
   - -1 = Bank item slots or buyback slots
   - 5-10 = Bank bags (requires bank to be open)
   - -2 = Keyring
-- `slot` (number): **1-indexed** slot number within the bag
+- `slot` (number): **1-indexed** slot number within the bag. For bag -1, slots 1-24 are the bank and slots 31-42 the buyback slots.
 
 **Returns:**
 - A Lua table reference containing the item info (same fields as GetBagItems)
-- Returns nil if the slot is empty or invalid
+- Returns nil if the slot is empty or outside the bag, or for a bank slot or bank bag while the bank is closed. The buyback slots can be read while the bank is closed.
+- Raises a Lua error if an argument is not a number or the bag index is not one of the values above
 
 **Examples:**
 ```lua
@@ -513,7 +515,7 @@ Returns the player's currently equipped ammo item ID and the total quantity rema
 - If no ammo is equipped: returns `nil`
 - Otherwise returns two values:
   - 1st param (number): The ammo item ID
-  - 2nd param (number): Total ammo count across backpack and bags 1-4
+  - 2nd param (number): Total ammo count the player carries, the number the ammo slot shows (`GetInventoryItemCount("player", GetInventorySlotInfo("AmmoSlot"))`)
 
 **Examples:**
 ```lua
@@ -545,7 +547,7 @@ Returns the spell ID, remaining duration, and expiration time for a given aura s
 - Otherwise returns three values:
   - `spellId` (number): The spell ID occupying the aura slot
   - `remainingDurationMs` (number): Remaining duration in milliseconds (0 if expired or no duration)
-  - `expirationTimeMs` (number): The expiration timestamp from GetWowTimeMs() (0 if no duration)
+  - `expirationTimeMs` (number): The expiration timestamp in milliseconds on the clock Lua's `GetTime()` reads in seconds. It is the client's own value, which `GetPlayerBuffTimeLeft` also reads: the last duration the server sent for the slot. It is 0 if no duration has been sent since the interface loaded.
 
 **Examples:**
 ```lua
@@ -569,11 +571,11 @@ Cancels a player aura by spell ID.
 
 **Parameters:**
 - `spellId` (number): Aura spell ID to cancel
-- `ignoreMissing` (number, optional): Pass `1` to skip the aura-slot presence check (useful for buff-capped cases). Pass `0` or omit to keep the default check.
+- `ignoreMissing` (flag, optional): Pass `1` or `true` to skip the aura-slot presence check (useful for buff-capped cases). Omit it to keep the default check.
 
 **Returns:**
 - `1` if cancel was attempted
-- `0` if `spellId` is invalid or (when `ignoreMissing` is `0`/omitted) no matching aura is present
+- `nil` if `spellId` is invalid or (without `ignoreMissing`) no matching aura is present
 
 ##### CancelPlayerAuraSlot(auraSlot)
 Cancels a player aura by raw aura slot index.
@@ -583,12 +585,12 @@ Cancels a player aura by raw aura slot index.
 
 **Returns:**
 - `1` if the slot contains an aura and cancel was attempted
-- `0` if the slot is invalid/out of range or no aura is present in that slot
+- `nil` if the slot is invalid/out of range or no aura is present in that slot
 
 ##### IsAuraHidden(spellId)
 Returns whether a spell's aura would be hidden from Lua aura APIs (e.g. `GetPlayerBuff`).
 
-An aura is considered hidden if it has the `SPELL_ATTR_HIDDEN_CLIENTSIDE` attribute, the `SPELL_ATTR_EX_NO_AURA_ICON` attribute, or is a tracking aura (track creatures, resources, or stealthed).
+This uses the client's own aura display test, the one `UnitBuff` and `UnitDebuff` apply. An aura is hidden if its spell does not exist, has the `SPELL_ATTR_HIDDEN_CLIENTSIDE` attribute or the `SPELL_ATTR_EX_NO_AURA_ICON` attribute, is a tracking aura (track creatures, resources, or stealthed), or needs an aura vision the player does not have.
 
 **Parameters:**
 - `spellId` (number): The spell ID to check.
@@ -660,8 +662,8 @@ Returns the current spell modifiers applied to a spell for the player. This incl
 
 **Returns:**
 - 1st param (number): Flat modification value (e.g., +50 damage)
-- 2nd param (number): Percent modification value (e.g., 10 for +10%)
-- 3rd param (number): Return value from the function (whether there was any percent or flat modifier)
+- 2nd param (number): Percent modification value (e.g., 10 for +10%, -20 for -20%), or 0 when there is no modifier
+- 3rd param: `1` if any percent or flat modifier applies, else `nil`
 
 **Modifier Types:**
 - 0 = DAMAGE
@@ -732,7 +734,7 @@ Returns the duration of a spell in milliseconds. For channeling spells this is t
 
 **Parameters:**
 - `spellId` (number): The spell ID to look up.
-- `ignoreModifiers` (number, optional): Pass `1` to ignore your spell modifiers (talents, etc.) and return the base duration. Defaults to `0` (apply modifiers).
+- `ignoreModifiers` (flag, optional): Pass `1` or `true` to ignore your spell modifiers (talents, etc.) and return the base duration. By default the modifiers apply.
 
 **Returns:**
 - `number` - Duration in milliseconds, or `0` if the spell has no duration.
@@ -834,7 +836,7 @@ Returns a Lua table reference containing all unit fields for the specified unit.
 
 **Parameters:**
 - `unitToken` (string): Can be a standard unit token ("player", "target", "pet", "mouseover", etc.) or a GUID string (e.g., "0xF5300000000000A5")
-- `copy` (number, optional): Pass `1` to get an independent table copy instead of a reusable reference
+- `copy` (flag, optional): Pass `1` or `true` to get an independent table copy instead of a reusable reference
 
 **Returns:**
 - A Lua table reference containing all unit fields, or nil if the unit cannot be found
@@ -864,7 +866,7 @@ Fast lookup for a single field on a unit. More efficient than GetUnitData when y
 **Parameters:**
 - `unitToken` (string): Can be a standard unit token ("player", "target", "pet", "mouseover", etc.) or a GUID string
 - `fieldName` (string): The name of the field to retrieve
-- `copy` (number, optional): Pass `1` to get an independent table copy (for array fields only)
+- `copy` (flag, optional): Pass `1` or `true` to get an independent table copy (for array fields only)
 
 **Returns:**
 - The requested field value; returns nil if the unit is not found; raises a Lua error if the field name is invalid
@@ -973,15 +975,15 @@ Assigns a unit to a local raid-target slot.
 
 This uses the same extended unit-token parsing as `GetUnitGUID`, so standard unit tokens, `markN` tokens, suffix forms, and raw GUID strings are all supported.
 
-If the selected slot already has a unit assigned, that slot is cleared first and the previous unit's nameplate raid-target state is refreshed before the new unit is assigned.
+If the selected slot already has a unit assigned, that slot is cleared first and the previous unit's nameplate raid-target state is refreshed before the new unit is assigned. A change fires `RAID_TARGET_UPDATE`, as a server update does, so the target frame and addons refresh their icons. The unit must be a unit (not a game object or item) in the object manager.
 
 **Parameters:**
 - `unitToken` (string): The unit to assign
-- `raidTargetIndex` (number): Local raid-target slot index in the `0..8` range
+- `raidTargetIndex` (number): `1..8` picks a raid-target icon (as `SetRaidTarget` does); `0` clears the unit's icon
 
 **Returns:**
 - `1` on success
-- `0` if the unit cannot be resolved or the underlying objects are unavailable
+- `nil` if the unit cannot be resolved or the underlying objects are unavailable
 - Raises a Lua error if the parameters are invalid
 
 **Examples:**
@@ -1003,19 +1005,19 @@ For example can make a macro with
 to cast 2 frostbolts in a row.  Currently, can only queue 1 GCD spell at a time and 5 non gcd spells.  This means you can't do 3 frostbolts in a row with one macro.
 
 #### CastSpellByName(spellName, [onSelfOrUnit])
-The vanilla `CastSpellByName` is enhanced to accept a unit token string (e.g. "mouseover", "party1", "focus", etc.) or a GUID string as the second parameter to cast on that unit.  The original behavior of passing `1` to cast on self is preserved.
+The vanilla `CastSpellByName` is enhanced to accept a unit token string (e.g. "mouseover", "party1", "mark1target", etc.) or a GUID string as the second parameter to cast on that unit.  A token that names no unit casts nothing.  The original behavior of passing `1` to cast on self is preserved.
 
 #### CastSpellByNameNoQueue(spellName, [onSelfOrUnit])
 Will force a spell cast to never queue even if your settings would normally queue.  Can be used to fix addons that don't work with queued spells.  Supports the same unit string parameter as `CastSpellByName`.
 
-#### CastSpellNoQueue(spellId, spellBook [, unit])
-Same as `CastSpellByNameNoQueue` but takes a numeric spell ID and spellbook type instead of a spell name.  `spellBook` is `spell` for player spells and `pet` for pet spells.  Accepts the same spell slot formats as the enhanced `CastSpell` (numeric slot, spell name string, or `"spellId:123"` prefix).
+#### CastSpellNoQueue(spellSlot, spellBook [, unit])
+Same as `CastSpellByNameNoQueue` but takes a spellbook slot and spellbook type instead of a spell name.  `spellBook` is `spell` for player spells and `pet` for pet spells.  Accepts the same spell slot formats as the enhanced `CastSpell` (numeric slot, spell name string, or `"spellId:123"` prefix).
 
-The optional `unit` parameter accepts any unit token (e.g. `"target"`, `"mouseover"`, `"focus"`, a GUID string) to cast on a specific unit.  The original CastSpell doesn't support this as it is registered with only 2 arguments currently.
+The optional `unit` parameter accepts any unit token (e.g. `"target"`, `"mouseover"`, a GUID string) to cast on a specific unit.  A token that names no unit casts nothing.  A number in its place is the original `CastSpell` on-self flag.
 
 ```lua
--- Cast spell ID 133 (Fireball) on mouseover without queuing
-CastSpellNoQueue(133, 0, "mouseover")
+-- Cast Fireball on mouseover without queuing
+CastSpellNoQueue("spellId:133", 0, "mouseover")
 
 -- Cast by slot without a unit token (uses current target)
 CastSpellNoQueue(5, 0)
@@ -1024,7 +1026,7 @@ CastSpellNoQueue(5, 0)
 #### QueueScript(script, [priority])
 Queues any arbitrary script using the same logic as a regular spell using NP_SpellQueueWindowMs as the window.  If no spell is being cast and you are not on the gcd the script will be run immediately.
 
-Priority is optional and defaults to 1.  
+Priority is optional and defaults to 1. Any value other than 1, 2 or 3 raises a Lua error.  
 Priority 1 means the script will run before any other queued spells.
 Priority 2 means the script will run after any queued non gcd spells but before any queued normal spells.
 Priority 3 means the script will run after any type of queued spells.
@@ -1037,18 +1039,19 @@ For example, you can equip a libram before casting a queued heal using
 ```
 
 #### IsSpellInRange(spellName, [target]) or IsSpellInRange(spellId, [target])
-Takes a spell name or spell id and an optional target.  Target can the usual UNIT tokens like "player", "target", "mouseover", etc or a unit guid.
+Takes a spell name or spell id and an optional target.  Target can be the usual UNIT tokens like "player", "target", "mouseover", etc or a GUID string.
 
 If using spell name it must be a spell you have in your spellbook.  If using spell id it can be any spell id.
 
-Returns 1 if the spell is in range, 0 if not in range, and -1 if the spell is not valid for this check (must be TARGET_UNIT_PET, TARGET_UNIT_TARGET_ENEMY, TARGET_UNIT_TARGET_ALLY, TARGET_UNIT_TARGET_ANY).
-This is because this uses the same underlying function as `IsActionInRange` which returns 1 for spells that are not single target which can be misleading.
+Returns 1 if the spell is in range, 0 if not in range or the target unit does not exist, and nil if the spell is not valid for this check, as `IsActionInRange` answers.
+A spell is valid when its first effect's implicit target is one that `IsActionInRange` gives a real answer for: an enemy (6), a friend (21), a game object (23), any unit (25), the locked target (26), a party member (35), a chain heal target (45), a raid member (57) or a raid member of a class (61).
+For any other target, such as the caster or its pet, the client's range check returns 1 without measuring, which can be misleading.
 
 On-next-swing spells (Heroic Strike, Raptor Strike, Maul, Cleave) are checked against melee swing range: the 2D distance to the target must be less than both units' combat reach plus 4/3 yards, and the range is never less than 5 yards. The client alone treats these spells as in range anywhere within 100 yards.
 
 Examples:
 ```
-/run local result=IsSpellInRange("Frostbolt"); if result == 1 then print("In range") else if result == 0 then print("Out of range") else print("Not single target") end
+/run local result=IsSpellInRange("Frostbolt"); if result == 1 then print("In range") elseif result == 0 then print("Out of range") else print("Not single target") end
 ```
 
 #### IsSpellUsable(spellName) or IsSpellUsable(spellId)
@@ -1060,12 +1063,12 @@ If using spell name it must be a spell you have in your spellbook.  If using spe
 
 Returns:
 
-1st param: 1 if the spell is usable, 0 if not usable.
-2nd param: Always 0 if spell is not usable for a different reason other than mana.  1 if out of mana, 0 if not out of mana.
+1st param: 1 if the spell is usable, nil if not usable.
+2nd param: 1 if out of mana, else nil.  Always nil when the spell is not usable for a reason other than mana.
 
 Examples:
 ```
-/run local result=IsSpellUsable("Frostbolt"); if result == 1 then print("Frostbolt usable") else print("Frostbolt not usable") end
+/run if IsSpellUsable("Frostbolt") then print("Frostbolt usable") else print("Frostbolt not usable") end
 ```
 
 ### Cast Information
@@ -1076,10 +1079,10 @@ Returns:
 1st param: Casting spell id or 0
 2nd param: Visual spell id or 0.  This won't always get cleared after a spell finishes.
 3rd param: Auto repeating spell id or 0.
-4th param: 1 if casting spell with a cast time, 0 if not.
-5th param: 1 if channeling, 0 if not.
-6th param: 1 if on swing spell is pending, 0 if not.
-7th param: 1 if auto attacking, 0 if not.
+4th param: 1 if casting spell with a cast time, else nil.
+5th param: 1 if channeling, else nil.
+6th param: 1 if on swing spell is pending, else nil.
+7th param: 1 if auto attacking, else nil.
 
 For normal spells these will be the same.  For some spells like auto-repeating and channeling spells only the visual spell id will be set.
 
@@ -1152,31 +1155,31 @@ Returns detailed cooldown information for a spell from the spell history. This p
 **Returns:**
 A Lua table reference with the following fields:
 
-- `isOnCooldown` (number): 1 if any cooldown is active, 0 otherwise
+- `isOnCooldown`: 1 if any cooldown is active, nil otherwise
 - `cooldownRemainingMs` (number): Maximum remaining time across all cooldown types in milliseconds
 - `itemId` (number): Item ID tied to the cooldown (0 if none)
-- `itemHasActiveSpell` (number): 1 if the item has an on-use spell, 0 otherwise
+- `itemHasActiveSpell`: 1 if the item has an on-use spell, nil otherwise
 - `itemActiveSpellId` (number): Spell ID of the active item spell (0 if none)
 
 **Individual Spell Cooldown:**
 - `individualStartS` (number): When the individual spell cooldown started (seconds, WoW time)
 - `individualDurationMs` (number): Total duration of the individual spell cooldown in milliseconds
 - `individualRemainingMs` (number): Milliseconds remaining on the individual spell cooldown
-- `isOnIndividualCooldown` (number): 1 if the spell-specific cooldown is active, 0 otherwise
+- `isOnIndividualCooldown`: 1 if the spell-specific cooldown is active, nil otherwise
 
 **Category Cooldown:**
 - `categoryId` (number): The cooldown category ID (0 if no category cooldown)
 - `categoryStartS` (number): When the category cooldown started (seconds, WoW time)
 - `categoryDurationMs` (number): Total duration of the category cooldown in milliseconds
 - `categoryRemainingMs` (number): Milliseconds remaining on the category cooldown
-- `isOnCategoryCooldown` (number): 1 if the category cooldown is active, 0 otherwise
+- `isOnCategoryCooldown`: 1 if the category cooldown is active, nil otherwise
 
 **GCD (Global Cooldown):**
 - `gcdCategoryId` (number): The GCD category ID (typically 133 for most spells)
 - `gcdCategoryStartS` (number): When the GCD started (seconds, WoW time)
 - `gcdCategoryDurationMs` (number): Total GCD duration in milliseconds (typically 1500ms)
 - `gcdCategoryRemainingMs` (number): Milliseconds remaining on the GCD
-- `isOnGcdCategoryCooldown` (number): 1 if the GCD is active, 0 otherwise
+- `isOnGcdCategoryCooldown`: 1 if the GCD is active, nil otherwise
 
 **Notes:**
 - Time fields ending in `S` are absolute timestamps in **seconds** to match GetTime() in Lua
@@ -1188,17 +1191,17 @@ A Lua table reference with the following fields:
 ```lua
 -- Check if Frostbolt is ready to cast
 local cd = GetSpellIdCooldown(116) -- Frostbolt
-if cd.isOnCooldown == 0 then
+if not cd.isOnCooldown then
     print("Frostbolt is ready!")
 else
     print("Frostbolt on cooldown for " .. cd.cooldownRemainingMs .. "ms")
-    if cd.isOnGcdCategoryCooldown == 1 then
+    if cd.isOnGcdCategoryCooldown then
         print("  GCD: " .. cd.gcdCategoryRemainingMs .. "ms remaining")
     end
-    if cd.isOnIndividualCooldown == 1 then
+    if cd.isOnIndividualCooldown then
         print("  Spell CD: " .. cd.individualRemainingMs .. "ms remaining")
     end
-    if cd.isOnCategoryCooldown == 1 then
+    if cd.isOnCategoryCooldown then
         print("  Category CD: " .. cd.categoryRemainingMs .. "ms remaining")
     end
 end
@@ -1214,15 +1217,16 @@ Returns detailed cooldown information for an item from the spell history. Works 
 A Lua table reference with the same structure as GetSpellIdCooldown (see above).
 
 **Notes:**
-- Returns the longest cooldown among all spells associated with the item
-- If the item has multiple on-use effects, returns information for the one with the longest remaining cooldown
+- Returns the cooldown of the item's first on-use spell, the spell the client's own item cooldown uses
+- An item with no on-use spell returns a table with `itemHasActiveSpell` = nil and no cooldown
+- An item spell cooldown of -1 in the item record means the spell's own cooldown, which the durations then show
 - Item cooldowns are tracked through their associated spell entries in the spell history
 
 **Example:**
 ```lua
 -- Check if a trinket is ready
 local cd = GetItemIdCooldown(12345) -- Replace with your trinket ID
-if cd.isOnCooldown == 0 then
+if not cd.isOnCooldown then
     print("Trinket is ready to use!")
 else
     print("Trinket on cooldown for " .. cd.cooldownRemainingMs .. "ms")
@@ -1235,7 +1239,7 @@ end
 Returns a table of trinkets from equipped trinket slots and carried bags.
 
 **Parameters:**
-- `[copy]` (number|boolean, optional): Pass `1` (or any truthy value) to force creation of a fresh Lua table. By default the function reuses an internal table and entry tables for performance.
+- `[copy]` (flag, optional): Pass `1` or `true` to force creation of a fresh Lua table. By default the function reuses an internal table and entry tables for performance.
 
 **Returns:**
 A Lua table where each entry contains:
@@ -1244,7 +1248,7 @@ A Lua table where each entry contains:
 - `texture` (string): Texture name for the item icon
 - `itemLevel` (number): Item level
 - `bagIndex` (number|nil): `nil` when equipped; `0` for backpack; `1-4` for equipped bags
-- `slotIndex` (number): Lua 1-based slot within the container (or 1/2 for equipped trinket slots)
+- `slotIndex` (number): Lua 1-based slot within the container, or 13/14 for the equipped trinket slots (the inventory slots `UseTrinket` takes)
 
 **Notes:**
 - Scans only equipped trinket slots and bags 0-4 (backpack + equipped bags). Does not scan bank or keyring.
@@ -1261,20 +1265,20 @@ Returns cooldown information for the equipped trinket(s) in slots 13 or 14. Acce
   - String => item name (case-insensitive) to match against trinket slots
 
 **Returns:**
-- If no matching trinket is equipped in slots 13/14: returns `-1`
+- If no matching trinket is equipped in slots 13/14: returns `nil`
 - Otherwise: a cooldown detail table with the same structure as `GetSpellIdCooldown` / `GetItemIdCooldown`
 
 **Example:**
 ```lua
 -- Get cooldown for first trinket slot
 local cd = GetTrinketCooldown(1)
-if cd ~= -1 and cd.isOnCooldown == 0 then
+if cd and not cd.isOnCooldown then
     print("Trinket ready")
 end
 
 -- Check by name
 local cd = GetTrinketCooldown("Royal Seal of Eldre'Thalas")
-if cd ~= -1 then
+if cd then
     print("Remaining: " .. cd.cooldownRemainingMs .. "ms")
 end
 ```
@@ -1288,12 +1292,11 @@ Uses a trinket from the equipped trinket slots (13 and 14 only).
   - `2` or `14` => use second trinket slot
   - Any other number => treat as item ID to find in trinket slots
   - String => item name (case-insensitive) to find in trinket slots
-- `target` (optional, string|number): Unit token or GUID. If omitted, uses `LockedTargetGuid` if set; otherwise falls back to active player GUID.
+- `target` (optional, string): Unit token or GUID string. If omitted or nil, uses the current target if there is one; otherwise the player.
 
 **Returns:**
-- `1` if the trinket was found and `CGItem_C::Use(...)` returned non-zero
-- `0` if the trinket was found but use returned zero
-- `-1` if no matching trinket was found in slots 13/14
+- `1` if the trinket was found and `CGItem_C::Use(...)` used it
+- `nil` if no matching trinket was found in slots 13/14 or the use failed
 
 **Examples:**
 ```lua
@@ -1394,7 +1397,7 @@ Learns a specific talent rank directly by tab/index.
 ---
 
 #### WriteCustomFile(filename, content, [mode])
-Writes text to a file in the `CustomData` directory.
+Writes a string to a file in the `CustomData` directory, byte for byte.
 
 **Availability:**
 - In-game Lua and GlueXML.
@@ -1404,7 +1407,6 @@ Writes text to a file in the `CustomData` directory.
 - `content` (string): Content to write.
 - `mode` (string, optional): One-character mode:
   - `"w"` = truncate/overwrite (default)
-  - `"b"` = write in binary mode
   - `"a"` = append
 
 **Returns:**
@@ -1414,18 +1416,19 @@ Writes text to a file in the `CustomData` directory.
 **Behavior:**
 - Paths are constrained to the `CustomData` directory.
 - If `mode` is omitted, `"w"` is used.
+- The content is written as it is, with no line-ending translation, so any bytes (including NUL) can be stored. `ReadCustomFile` returns exactly what was written.
 
 **Examples:**
 ```lua
 WriteCustomFile("notes.txt", "hello")
 WriteCustomFile("notes.txt", "more text\n", "a")
-WriteCustomFile("blob.bin", "raw-bytes", "b")
+WriteCustomFile("blob.bin", "raw\0bytes")
 ```
 
 ---
 
 #### ReadCustomFile(filename)
-Reads text from a file in the `CustomData` directory.
+Reads a file in the `CustomData` directory, byte for byte.
 
 **Availability:**
 - In-game Lua and GlueXML.
@@ -1440,6 +1443,7 @@ Reads text from a file in the `CustomData` directory.
 
 **Behavior:**
 - Paths are constrained to the `CustomData` directory.
+- The bytes are returned as they are. A file edited outside the game keeps its CRLF line endings.
 
 **Examples:**
 ```lua
@@ -1458,8 +1462,8 @@ Returns whether a file exists in the `CustomData` directory.
 - `filename` (string): File name only (must not contain path separators or invalid filename characters).
 
 **Returns:**
-- `true` if the file exists and is a regular file.
-- `false` if it does not exist.
+- `1` if the file exists and is a regular file.
+- `nil` if it does not exist or is a directory.
 - Raises a Lua error on invalid filename/path or stat failures.
 
 **Behavior:**
@@ -1647,7 +1651,7 @@ Automatically disenchants items in your inventory. Can disenchant a specific ite
 - `itemIdOrName` (number|string): Item ID (number) or item name (string)
   - Disenchants all copies of the specified item found in your bags
   - Works on any disenchantable item type (weapons, armor, etc.)
-- `includeSoulbound` (number, optional): Pass any non-zero value (e.g., `1`) to include soulbound items (defaults to `0`)
+- `includeSoulbound` (flag, optional): Pass `1` or `true` to include soulbound items
 
 **Mode 2: Disenchant by Quality** *(weapons and armor only)*
 - `quality` (string): Can be a single quality or combination (pipe-separated):
@@ -1658,11 +1662,11 @@ Automatically disenchants items in your inventory. Can disenchant a specific ite
   - `"blues|purples"` - Disenchants both blues and purples
   - `"greens|blues|purples"` - Disenchants greens, blues, and purples
   - Only affects **weapons** (class 2) and **armor** (class 4)
-- `includeSoulbound` (number, optional): Pass any non-zero value (e.g., `1`) to include soulbound items (defaults to `0`)
+- `includeSoulbound` (flag, optional): Pass `1` or `true` to include soulbound items
 
 **Returns:**
 - `1` if the first disenchant succeeded
-- `0` if no matching items were found or the disenchant failed
+- `nil` if no matching items were found or the disenchant failed
 
 **Behavior:**
 - Searches player inventory bags (backpack and bags 1-4) only - **equipped items, bank, and keyring are protected**
@@ -1707,18 +1711,20 @@ DisenchantAll("Glowing Brightwood Staff", 1)
 - When using item ID/name mode, any disenchantable item can be targeted
 - Make sure you have enough bag space for the disenchanting materials
 - The function will stop if you run out of matching items or if the disenchant spell fails
-- Displays chat messages: "Disenchanting [Item Link] move during cast to cancel.", "No more items to disenchant.", and "Disenchant interrupted or failed."
+- Displays system chat messages: "Disenchanting [Item Link] move during cast to cancel.", "No more items to disenchant.", and "Disenchant interrupted or failed."
+- Skips broken items, as the client's own inventory search does
 - **REVIEW YOUR BAGS CAREFULLY BEFORE USE** - disenchanting cannot be undone!
 
 #### GetQuestLogQuestIds([useCopy])
-Returns a table of real quest IDs from the current quest log, skipping category headers and invalid entries.
+Returns a table of the quest IDs in the quest log window, in the order the window shows them, skipping category headers.
 
 **Parameters:**
-- `useCopy` (number, optional): If non-zero, returns a fresh table each call. If omitted or 0, returns a reusable table reference that is updated in place (stale entries from removed quests are set to nil automatically).
+- `useCopy` (flag, optional): Pass `1` or `true` to get a fresh table each call. If omitted, returns a reusable table reference that is updated in place (stale entries from removed quests are set to nil automatically).
 
 **Returns:**
-- A Lua table indexed `1..N` containing quest IDs as numbers, with no gaps. Header rows and entries with an invalid quest ID are excluded.
-- Returns an empty table if the quest log is empty or contains more than 256 entries.
+- A Lua table indexed `1..N` containing quest IDs as numbers, with no gaps. Header rows are excluded.
+- Returns an empty table if the quest log is empty.
+- The table follows the rows of the quest log window. A quest whose quest record the client has not received yet has no row there, so it is missing until the record arrives and the log rebuilds (`QUEST_LOG_UPDATE`).
 
 **Examples:**
 ```lua
@@ -1744,7 +1750,7 @@ This is mainly useful while handling:
 
 **Returns:**
 - The current dialog quest ID as a number.
-- `nil` when no valid quest dialog is active.
+- `nil` when no quest dialog is open, or when the quest giver shows its greeting instead of a quest.
 
 **Examples:**
 ```

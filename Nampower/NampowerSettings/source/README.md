@@ -1,12 +1,13 @@
-### Nampower settings
-See https://gitea.com/avitasia/nampower or in game tooltip for description of each setting.
-Access settings in game by right clicking the minimap icon.
+# NampowerSettings has moved into nampower
 
-### Per Character settings
-You can now use different nampower settings for each character.  When you enable this option it will save all of your current nampower settings into 
-WTF\Account\YOUR_ACCOUNT\Nordanaar\YOUR_CHARACTER\SavedVariables\NampowerSettings.lua.  Then every time the game loads the settings in that file will overwrite both the nampower defaults and whatever cvars were saved in your main Config.wtf.  If you make changes to any settings while this option is enabled it will save to that character's settings file AS WELL AS the main Config.wtf.
+From nampower 5.0, the NampowerSettings addon is built into `nampower.dll`. Its source is in the nampower repository, at [`nampower/embed/NampowerSettings`](https://github.com/brues-code/nampower/tree/main/nampower/embed/NampowerSettings), and its history continues there.
 
-#### Queued spell icon display
-If you have superwow there is an option (default off) to display an icon for the most recently queued spell (the mini fireball in the castbar).  You can resize and position it anywhere.
+**You do not need to install it.** Download nampower from https://github.com/brues-code/nampower/releases and place `nampower.dll` next to `WoW.exe`. The settings UI loads from the dll, and the AddOns list shows it, so you can disable it there.
 
-![img.png](img.png)
+If you have an old `Interface/AddOns/NampowerSettings` folder, nampower 5.0 ignores it, so you can delete it.
+
+## nampower 4.x
+
+The [`4.6.1`](https://github.com/brues-code/NampowerSettings/tree/4.6.1) branch holds the last version of the addon for nampower 4.x.
+
+This repository is archived. Report issues and send changes to [nampower](https://github.com/brues-code/nampower).

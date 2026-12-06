@@ -6,26 +6,23 @@
 #include "misc_scripts.hpp"
 #include "logging.hpp"
 #include "offsets.hpp"
-#include "party_member_fields.hpp"
-#include "items.hpp"
-#include "dbc_fields.hpp"
-#include "unit_fields.hpp"
 #include "helper.hpp"
-#include "lua_refs.hpp"
 #include "auras.hpp"
 #include "registration.hpp"
-#include <algorithm>
-#include <cctype>
-#include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace Nampower {
-    CSimpleTop_OnKeyDownT CSimpleTop_OnKeyDownOriginal = nullptr;
-    CSimpleTop_OnKeyUpT CSimpleTop_OnKeyUpOriginal = nullptr;
+    using CSimpleTop_OnKeyT = bool (__fastcall *)(EVENT_DATA_KEY *param_1, int param_2);
 
-    bool gScriptQueued;
-    int gScriptPriority = 1;
-    char *queuedScript;
+    CSimpleTop_OnKeyT CSimpleTop_OnKeyDownOriginal = nullptr;
+    CSimpleTop_OnKeyT CSimpleTop_OnKeyUpOriginal = nullptr;
+
+    namespace {
+        // a copy, because Lua may collect the argument's string before the script runs
+        std::string queuedScript;
+        int gScriptPriority = 1;
+    }
 
     uint32_t __fastcall Script_GetNampowerVersion(uintptr_t *luaState) {
         lua_pushnumber(luaState, MAJOR_VERSION);
@@ -36,36 +33,33 @@ namespace Nampower {
     }
 
     uint32_t __fastcall Script_QueueScript(uintptr_t *luaState) {
-        DEBUG_LOG("Trying to queue script");
-
         auto const currentTime = GetTime();
         auto effectiveCastEndMs = EffectiveCastEndMs();
-        auto remainingEffectiveCastTime = (effectiveCastEndMs > currentTime) ? effectiveCastEndMs - currentTime : 0;
-        auto remainingGcd = (gCastData.gcdEndMs > currentTime) ? gCastData.gcdEndMs - currentTime : 0;
+        auto remainingEffectiveCastTime = RemainingMs(effectiveCastEndMs, currentTime);
+        auto remainingGcd = RemainingMs(gCastData.gcdEndMs, currentTime);
         auto inSpellQueueWindow = InSpellQueueWindow(remainingEffectiveCastTime, remainingGcd, false);
+
+        // processQueues runs a queued script only at priority 1, 2 or 3
+        auto const priority = lua_isnumber(luaState, 2) ? LuaToInt32(luaState, 2) : 1;
+        if (priority < 1 || priority > 3) {
+            luaL_error(luaState, "QueueScript: priority must be 1, 2 or 3");
+            return 0;
+        }
 
         if (inSpellQueueWindow) {
             // check if valid string
             if (lua_isstring(luaState, 1)) {
                 auto script = lua_tostring(luaState, 1);
 
-                if (script != nullptr && strlen(script) > 0) {
+                if (script[0] != '\0') {
                     // save the script to be run later
                     queuedScript = script;
-                    gScriptQueued = true;
-
-                    // check if priority is set
-                    if (lua_isnumber(luaState, 2)) {
-                        gScriptPriority = (int) lua_tonumber(luaState, 2);
-
-                        DEBUG_LOG("Queuing script priority " << gScriptPriority << ": " << script);
-                    } else {
-                        DEBUG_LOG("Queuing script: " << script);
-                    }
+                    gScriptPriority = priority;
+                    DEBUG_LOG("Queuing script priority " << gScriptPriority << ": " << queuedScript);
                 }
             } else {
                 DEBUG_LOG("Invalid script");
-                lua_error(luaState, "Usage: QueueScript(\"script\", (optional)priority)");
+                luaL_error(luaState, "Usage: QueueScript(\"script\", (optional)priority)");
             }
         } else {
             // just call regular runscript
@@ -77,18 +71,19 @@ namespace Nampower {
     }
 
     bool RunQueuedScript(int priority) {
-        if (gScriptQueued && gScriptPriority == priority) {
+        if (!queuedScript.empty() && gScriptPriority == priority) {
             auto currentTime = GetTime();
 
-            auto effectiveCastEndMs = EffectiveCastEndMs();
-            // get max of cooldown and gcd
-            auto delay = effectiveCastEndMs > gCastData.gcdEndMs ? effectiveCastEndMs : gCastData.gcdEndMs;
-
-            if (delay <= currentTime) {
+            // once both the cast and the gcd are over
+            if (Reached(LaterMs(EffectiveCastEndMs(), gCastData.gcdEndMs), currentTime)) {
                 DEBUG_LOG("Running queued script priority " << gScriptPriority << ": " << queuedScript);
-                LuaCall(queuedScript);
-                gScriptQueued = false;
+                // the script may queue another one
+                auto const script = std::move(queuedScript);
+                queuedScript.clear();
                 gScriptPriority = 1;
+                // runs as a chunk named "Unused" under the error handler
+                using ExecuteStringT = void (__fastcall *)(const char *code, const char *name);
+                reinterpret_cast<ExecuteStringT>(Offsets::FrameScript_ExecuteString)(script.c_str(), "Unused");
                 return true;
             }
         }
@@ -98,16 +93,12 @@ namespace Nampower {
 
     uint32_t __fastcall Script_IsAuraHidden(uintptr_t *luaState) {
         if (!lua_isnumber(luaState, 1)) {
-            lua_error(luaState, "Usage: IsAuraHidden(spellId)");
+            luaL_error(luaState, "Usage: IsAuraHidden(spellId)");
             return 0;
         }
 
-        auto const spellId = static_cast<uint32_t>(lua_tonumber(luaState, 1));
-        if (IsAuraHiddenForLua(spellId)) {
-            lua_pushnumber(luaState, 1);
-        } else {
-            lua_pushnil(luaState);
-        }
+        auto const spellId = LuaToUInt32(luaState, 1);
+        PushLuaBool(luaState, IsAuraHiddenForLua(spellId));
         return 1;
     }
 
@@ -120,15 +111,12 @@ namespace Nampower {
     }
 
     void EmitKeyEvent(CustomEvent event, EVENT_DATA_KEY *keyData) {
-        // don't trigger events until player exists as event won't be registered
-        if (!gUserSettings.enableKeyPressEvents || keyData == nullptr || game::ClntObjMgrGetActivePlayerGuid() == 0) {
+        if (keyData == nullptr || !CustomEventHasListeners(event)) {
             return;
         }
 
-        static char format[] = "%d%d%d%d";
         FireCustomEvent(
             event,
-            format,
             keyData->key,
             keyData->metaKeyState,
             keyData->repeat,
