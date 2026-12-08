@@ -887,6 +887,33 @@
       "active": true,
       "kind": "DLL",
       "site": "https://vanilla-addon-index.github.io/dll/octowow-manager"
+    },
+    {
+      "id": 1137,
+      "name": "DucielPerf",
+      "folder": "DucielPerf",
+      "components": [
+        {
+          "originalUrl": "https://octowow.st/git/Hapto/DucielPerf",
+          "folder": "",
+          "source": {
+            "kind": "repository",
+            "host": "octowow.st",
+            "owner": "Hapto",
+            "repo": "DucielPerf",
+            "name": "DucielPerf",
+            "url": "https://octowow.st/git/Hapto/DucielPerf",
+            "api": "https://octowow.st/git/api/v1/repos/Hapto/DucielPerf"
+          },
+          "status": "mirrored",
+          "error": null,
+          "active": true,
+          "license": "GPL"
+        }
+      ],
+      "active": true,
+      "kind": "DLL",
+      "site": "https://vanilla-addon-index.github.io/dll/ducielperf"
     }
   ]
 }

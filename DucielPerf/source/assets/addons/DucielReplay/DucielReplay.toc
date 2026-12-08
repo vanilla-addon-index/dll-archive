@@ -1,0 +1,7 @@
+## Interface: 11200
+## Title: DucielReplay
+## Notes: Record, watch and benchmark world replays (ducielperf.dll). /replay
+## Version: 1.1
+## SavedVariables: DucielReplayDB
+
+DucielReplay.lua

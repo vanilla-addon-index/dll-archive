@@ -35,5 +35,6 @@ See [OPERATIONS.md](OPERATIONS.md) for backup, schedules and recovery.
 | [GlueXML](GlueXML/) | MPQ | 1 | mirrored |
 | [RaidVisuals-OctoWoW](RaidVisuals-OctoWoW/) | MPQ | 2 | mirrored |
 | [OctoWoW-Manager](OctoWoW-Manager/) | DLL | 2 | mirrored |
+| [DucielPerf](DucielPerf/) | DLL | 1 | mirrored |
 
 This repository’s automation is MIT licensed. Mirrored source and release files retain their upstream license notices when provided.

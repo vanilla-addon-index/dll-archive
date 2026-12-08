@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DucielPerf: Windows Performance Recorder profile for WoW 1.12.1 + DXVK.
+  How to use it: docs/measuring.md, "Windows Performance Recorder".
+
+  One timeline for every thread of WoW.exe (main, DXVK CS / submit / present /
+  compiler threads, the async loader, FMOD, the network thread and the threads
+  of the other DLLs) with:
+    - context switches and ready-thread events with stacks (who waits on whom,
+      on which CPU, with which priority / ideal processor),
+    - 1 kHz CPU sampling with stacks,
+    - hard and soft page faults (hard ones with stacks), VirtualAlloc with stacks,
+      working set (MemoryInfoWS),
+    - image loads (Loader), disk and file I/O with stacks for reads,
+    - DPC/ISR time and CPU configuration (core types, P/E cores),
+    - GPU queues and present (DxgKrnl, DXGI): the GPU side of DXVK's submissions.
+
+  Keyword, stack and provider names are the ones Windows' built-in CPU, GPU,
+  DiskIO, FileIO and VirtualAllocation profiles use (exported with
+  `wpr -exportprofile` from WPR 10.0.26100).
+
+  Start (elevated prompt):
+    wpr -start docs\wpr\ducielperf.wprp!DucielPerf -filemode    record everything until -stop
+    wpr -start docs\wpr\ducielperf.wprp!DucielPerf              ring buffer in memory: keeps the last ~20-60 s
+  Stop:
+    wpr -stop D:\traces\wow.etl
+-->
+<WindowsPerformanceRecorder Version="1.0" Author="DucielPerf" Comments="WoW 1.12.1 + DXVK: threads, CPU placement, page faults, loader, GPU queue">
+  <Profiles>
+    <SystemCollector Id="DP_SystemCollector" Name="DucielPerf System Collector">
+      <BufferSize Value="1024" />
+      <Buffers Value="256" />
+    </SystemCollector>
+    <EventCollector Id="DP_EventCollector" Name="DucielPerf Event Collector">
+      <BufferSize Value="1024" />
+      <Buffers Value="64" />
+    </EventCollector>
+
+    <SystemProvider Id="DP_SystemProvider">
+      <Keywords>
+        <Keyword Value="ProcessThread" />
+        <Keyword Value="Loader" />
+        <Keyword Value="CSwitch" />
+        <Keyword Value="ReadyThread" />
+        <Keyword Value="SampledProfile" />
+        <Keyword Value="ThreadPriority" />
+        <Keyword Value="IdealProcessor" />
+        <Keyword Value="CpuConfig" />
+        <Keyword Value="Power" />
+        <Keyword Value="DPC" />
+        <Keyword Value="Interrupt" />
+        <Keyword Value="HardFaults" />
+        <Keyword Value="AllFaults" />
+        <Keyword Value="VirtualAllocation" />
+        <Keyword Value="MemoryInfo" />
+        <Keyword Value="MemoryInfoWS" />
+        <Keyword Value="ProcessCounter" />
+        <Keyword Value="DiskIO" />
+        <Keyword Value="DiskIOInit" />
+        <Keyword Value="FileIO" />
+        <Keyword Value="FileIOInit" />
+      </Keywords>
+      <Stacks>
+        <Stack Value="CSwitch" />
+        <Stack Value="ReadyThread" />
+        <Stack Value="SampledProfile" />
+        <Stack Value="PagefaultHard" />
+        <Stack Value="VirtualAllocation" />
+        <Stack Value="ThreadCreate" />
+        <Stack Value="DiskReadInit" />
+        <Stack Value="FileCreate" />
+        <Stack Value="FileRead" />
+      </Stacks>
+    </SystemProvider>
+
+    <!-- Microsoft-Windows-DxgKrnl: GPU queue packets, VSync, present, as in the built-in GPU profile. -->
+    <EventProvider Id="DP_DxgKrnl" Name="802ec45a-1e99-4b83-9920-87c98277ba9d" NonPagedMemory="true" Stack="true" Level="5" Strict="true">
+      <Keywords>
+        <Keyword Value="0x0000000000000277" />
+      </Keywords>
+      <CaptureStateOnStart Timeout="30">
+        <Keyword Value="0x0000000000000277" />
+      </CaptureStateOnStart>
+    </EventProvider>
+    <!-- Microsoft-Windows-DXGI: present calls (NVIDIA's Vulkan presents through a DXGI swap chain). -->
+    <EventProvider Id="DP_Dxgi" Name="ca11c036-0102-4a2d-a6ad-f03cfed5d3c9" NonPagedMemory="true" Stack="true" Level="6">
+      <Keywords>
+        <Keyword Value="0x000000000000000f" />
+      </Keywords>
+      <CaptureStateOnStart Timeout="30">
+        <Keyword Value="0x000000000000000f" />
+      </CaptureStateOnStart>
+    </EventProvider>
+
+    <Profile Id="DucielPerf.Verbose.File" Name="DucielPerf" Description="WoW 1.12.1 + DXVK: all threads, CPU placement, page faults, loader, GPU queue" LoggingMode="File" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="DP_SystemCollector">
+          <SystemProviderId Value="DP_SystemProvider" />
+        </SystemCollectorId>
+        <EventCollectorId Value="DP_EventCollector">
+          <EventProviders>
+            <EventProviderId Value="DP_DxgKrnl" />
+            <EventProviderId Value="DP_Dxgi" />
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+
+    <Profile Id="DucielPerf.Verbose.Memory" Name="DucielPerf" Description="WoW 1.12.1 + DXVK: all threads, CPU placement, page faults, loader, GPU queue" LoggingMode="Memory" DetailLevel="Verbose" Base="DucielPerf.Verbose.File" />
+  </Profiles>
+</WindowsPerformanceRecorder>

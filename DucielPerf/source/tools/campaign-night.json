@@ -1,0 +1,218 @@
+{
+ "name": "night-5rec",
+ "game": "D:\\OctoWoW",
+ "order": "interleave",
+ "run_s": 130,
+ "login_run_s": 100,
+ "stall_min": 8,
+ "cfg": {
+  "framestats": 1,
+  "wr_counters": 1,
+  "wr_deep": 0,
+  "wr_m2": 0,
+  "scripttime": 0,
+  "alloctrack": 0,
+  "watchdog": 0,
+  "tracy": 0,
+  "chunkcull_verify": 0,
+  "capi_cbtime": 0,
+  "capi_count": 0,
+  "netplay_modsample": 0,
+  "netplay_wd_ms": 0,
+  "pfui_ab": 31,
+  "inflate": 1,
+  "filecache": 1,
+  "walkskip": 1,
+  "loadbar": 1,
+  "loadsleep": 1,
+  "luacache": 1,
+  "svwrite": 1,
+  "gcload": 1,
+  "gcload_mb": 384,
+  "luastrings": 1,
+  "strlit": 1,
+  "strbuf": 1,
+  "methodcache": 1,
+  "allocidx": 1,
+  "framelevel": 1,
+  "layoutqueue": 1,
+  "uimerge": 1,
+  "hiddenunitevents": 1,
+  "rostercoalesce": 0,
+  "coalesce_aura": 0,
+  "coalesce_health": 0,
+  "coalesce_power": 0,
+  "coalesce_bags": 0,
+  "visibleitem_skipui": 1,
+  "gcdefer": 1,
+  "gcdefer_mb": 128,
+  "gcdefer_group": 1,
+  "chunkcull": 1,
+  "chunkcull_depth": 1,
+  "chunkcull_3d": 1,
+  "m2animlod": 1,
+  "m2anim_threads": -1,
+  "mousepick_ms": 50,
+  "os_pcores": 1,
+  "os_nothrottle": 1,
+  "os_timer": 1,
+  "os_wsmin_mb": 0,
+  "os_mmcss": 0,
+  "luavm": 0,
+  "luahget": 0,
+  "shadow_particlefill": 0,
+  "fxcache": 0,
+  "wmosort": 0,
+  "chunkthrottle": 0,
+  "weakfix": 1,
+  "uifixes": 1,
+  "ft_life_ms": 0,
+  "ft_cap": 0,
+  "ft_merge": 0,
+  "ft_mergeheals": 1,
+  "ft_projcache": 0,
+  "vamp_hide": 0
+ },
+ "segments": [
+  {
+   "name": "razorgore",
+   "recording": "2026-12-03_195606.bin",
+   "fight": 1,
+   "run_s": 210,
+   "note": "Lua and addons, heavy addon messages",
+   "experiments": [
+    {
+     "name": "lua",
+     "mode": "session",
+     "runs": 12,
+     "sessions": 2,
+     "variants": [
+      "base",
+      "luavm=1 luahget=1",
+      "methodcache=0",
+      "luastrings=0",
+      "allocidx=0",
+      "gcdefer=0"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "vael",
+   "recording": "2026-12-03_195606.bin",
+   "fight": 2,
+   "run_s": 110,
+   "note": "combat log and event coalescing",
+   "experiments": [
+    {
+     "name": "events",
+     "mode": "session",
+     "runs": 18,
+     "sessions": 2,
+     "variants": [
+      "base",
+      "luavm=1 luahget=1",
+      "luastrings=0",
+      "strlit=0",
+      "methodcache=0",
+      "allocidx=0",
+      "rostercoalesce=1",
+      "coalesce_aura=1 coalesce_health=1 coalesce_power=1",
+      "hiddenunitevents=0"
+     ]
+    },
+    {
+     "name": "threads",
+     "mode": "login",
+     "runs": 6,
+     "variants": [
+      "base",
+      "m2anim_threads=0"
+     ],
+     "sessions": 2
+    },
+    {
+     "name": "loading",
+     "mode": "login",
+     "runs": 6,
+     "variants": [
+      "base",
+      "inflate=0 filecache=0 loadbar=0 loadsleep=0 luacache=0"
+     ],
+     "sessions": 2
+    }
+   ]
+  },
+  {
+   "name": "nef",
+   "recording": "2026-12-03_195606.bin",
+   "fight": 10,
+   "run_s": 205,
+   "note": "render, damage numbers",
+   "experiments": [
+    {
+     "name": "render",
+     "mode": "session",
+     "runs": 12,
+     "sessions": 2,
+     "variants": [
+      "base",
+      "m2animlod=0",
+      "shadow_particlefill=1",
+      "fxcache=1",
+      "ft_merge=1",
+      "ft_projcache=1"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "firemaw",
+   "recording": "2026-11-26_195731.bin",
+   "fight": 4,
+   "run_s": 130,
+   "note": "UI, the reference window since 27 Nov",
+   "experiments": [
+    {
+     "name": "ui",
+     "mode": "session",
+     "runs": 16,
+     "sessions": 2,
+     "variants": [
+      "base",
+      "uimerge=0",
+      "framelevel=0",
+      "layoutqueue=0",
+      "visibleitem_skipui=0",
+      "uifixes=0",
+      "weakfix=0",
+      "gcdefer=0"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "hakkar",
+   "recording": "2026-11-26_225040.bin",
+   "fight": 9,
+   "run_s": 155,
+   "note": "ZG, outdoor: chunkcull",
+   "experiments": [
+    {
+     "name": "outdoor",
+     "mode": "session",
+     "runs": 12,
+     "sessions": 2,
+     "variants": [
+      "base",
+      "chunkcull=0",
+      "chunkcull_3d=0",
+      "chunkthrottle=1",
+      "wmosort=1",
+      "m2animlod=0"
+     ]
+    }
+   ]
+  }
+ ]
+}

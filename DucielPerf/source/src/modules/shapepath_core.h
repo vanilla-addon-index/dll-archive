@@ -1,0 +1,157 @@
+// Shape spec -> generated file path and back (no game dependencies: tests/test_ringmodel.cpp).
+//
+//   normalizeSpec(s)          rounds and clamps so the same request always gives the same path
+//   shapePath(out, n, s)      Spells\DPRingS_<kind>_<a>_<b>_<c>_<RRGGBB>_<FILL><EDGE>[suffixes].m2
+//   parseShapePath(rest, &s)  the spec back from the path after "Spells\DPRing" (only paths
+//                             shapePath hands out: anything else is not ours)
+//
+// Suffixes, each only when not the default, so a spec without them keeps its old path:
+//   _R<deg>                    rotation (whole degrees 1-359)
+//   _S<w>_<gap>_<deg>_<AA>     0.9.63: stripes, yards (0.1), angle 0-179, stripe alpha (1/255)
+//   _D<dash>_<gap>             0.9.63: dashed edge, yards (0.1)
+//   _E<AA>                     0.9.63: fill fading to this alpha (1/255) at the far end
+//   _T                         0.9.59: drawn through walls
+#pragma once
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ringmodel.h"
+
+namespace shapepath {
+
+constexpr float MIN_SIZE = 0.5f, MAX_SIZE = 100.0f;
+
+inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+inline float tenth(float v) { return (float)((int)(v * 10.0f + 0.5f)) / 10.0f; }
+inline uint8_t byte01(float v) { return (uint8_t)((v < 0 ? 0 : v > 1 ? 1 : v) * 255.0f + 0.5f); }
+inline float unbyte(float v) { return byte01(v) / 255.0f; }
+inline bool upperIs(char c, char want) { return c == want || c == want + 32; }
+
+inline bool normalizeSpec(ringmodel::ShapeSpec &s) {
+    s.r = unbyte(s.r), s.g = unbyte(s.g), s.bl = unbyte(s.bl);
+    s.fill = unbyte(s.fill), s.edge = unbyte(s.edge);
+    // Whole degrees in 0..359: -90 and 270 are the same shape and share a file.
+    int rot = (int)floorf(clampf(s.rot, -360, 360) + 0.5f) % 360;
+    s.rot = (float)(rot < 0 ? rot + 360 : rot);
+    switch (s.kind) {
+    case ringmodel::CIRCLE:
+        s.a = tenth(clampf(s.a, MIN_SIZE, MAX_SIZE));
+        s.b = tenth(clampf(s.b, 0, s.a - 0.5f));
+        s.c = 0;
+        s.stripeAngle += s.rot; // a turned circle only shows in its stripes
+        s.rot = 0;              // a full circle looks the same turned
+        break;
+    case ringmodel::CONE:
+        s.a = tenth(clampf(s.a, MIN_SIZE, MAX_SIZE));
+        s.b = (float)(int)(clampf(s.b, 1, 360) + 0.5f);
+        s.c = tenth(clampf(s.c, 0, s.a - 0.5f));
+        break;
+    case ringmodel::RECT:
+        s.a = tenth(clampf(s.a, 0, MAX_SIZE));
+        s.b = tenth(clampf(s.b, 0, MAX_SIZE));
+        s.c = tenth(clampf(s.c, MIN_SIZE, MAX_SIZE));
+        if (s.a + s.b < MIN_SIZE) s.a = MIN_SIZE - s.b;
+        break;
+    default:
+        return false;
+    }
+    // 0.9.63 patterns. Stripes: angle in whole degrees 0..179 (a stripe centred on the
+    // point looks the same turned half a turn).
+    if (s.stripe >= 0.05f) {
+        s.stripe = tenth(clampf(s.stripe, 0.1f, MAX_SIZE));
+        s.stripeGap = tenth(clampf(s.stripeGap, 0.1f, MAX_SIZE));
+        int a = (int)floorf(clampf(s.stripeAngle, -720, 720) + 0.5f) % 180;
+        s.stripeAngle = (float)(a < 0 ? a + 180 : a);
+        s.stripeFill = unbyte(s.stripeFill);
+    } else {
+        s.stripe = s.stripeGap = s.stripeAngle = s.stripeFill = 0;
+    }
+    if (s.dash >= 0.05f && s.edge > 0) {
+        s.dash = tenth(clampf(s.dash, 0.1f, MAX_SIZE));
+        s.dashGap = tenth(clampf(s.dashGap, 0.1f, MAX_SIZE));
+    } else {
+        s.dash = s.dashGap = 0;
+    }
+    s.fillEnd = s.fillEnd < 0 ? -1.0f : unbyte(s.fillEnd);
+    if (s.fillEnd == s.fill) s.fillEnd = -1; // no fade: the old path
+    return true;
+}
+
+inline void shapePath(char *out, size_t n, const ringmodel::ShapeSpec &s) {
+    int k = snprintf(out, n, "Spells\\DPRingS_%c_%g_%g_%g_%02X%02X%02X_%02X%02X", s.kind, (double)s.a, (double)s.b,
+                     (double)s.c, byte01(s.r), byte01(s.g), byte01(s.bl), byte01(s.fill), byte01(s.edge));
+    auto add = [&](int w) { k = w < 0 || (size_t)(k + w) >= n ? (int)n : k + w; };
+    if (k < 0 || (size_t)k >= n) return;
+    if (s.rot != 0) add(snprintf(out + k, n - k, "_R%d", (int)s.rot));
+    if ((size_t)k < n && s.stripe > 0)
+        add(snprintf(out + k, n - k, "_S%g_%g_%d_%02X", (double)s.stripe, (double)s.stripeGap, (int)s.stripeAngle,
+                     byte01(s.stripeFill)));
+    if ((size_t)k < n && s.dash > 0) add(snprintf(out + k, n - k, "_D%g_%g", (double)s.dash, (double)s.dashGap));
+    if ((size_t)k < n && s.fillEnd >= 0) add(snprintf(out + k, n - k, "_E%02X", byte01(s.fillEnd)));
+    if ((size_t)k < n) snprintf(out + k, n - k, "%s.m2", s.top ? "_T" : "");
+}
+
+inline bool sameSpec(const ringmodel::ShapeSpec &a, const ringmodel::ShapeSpec &b) {
+    return a.kind == b.kind && a.a == b.a && a.b == b.b && a.c == b.c && a.r == b.r && a.g == b.g && a.bl == b.bl &&
+           a.fill == b.fill && a.edge == b.edge && a.rot == b.rot && a.top == b.top && a.stripe == b.stripe &&
+           a.stripeGap == b.stripeGap && a.stripeAngle == b.stripeAngle && a.stripeFill == b.stripeFill &&
+           a.dash == b.dash && a.dashGap == b.dashGap && a.fillEnd == b.fillEnd;
+}
+
+// A size as %g writes it: digits, then optionally a dot and digits. sscanf's %f would
+// also take "1." out of "1.m2".
+inline bool readSize(const char *&p, float *out) {
+    const char *q = p;
+    while (*q >= '0' && *q <= '9') q++;
+    if (q == p) return false;
+    if (q[0] == '.' && q[1] >= '0' && q[1] <= '9')
+        for (q++; *q >= '0' && *q <= '9';) q++;
+    *out = (float)atof(p);
+    p = q;
+    return true;
+}
+
+// rest: the path after "Spells\DPRing" ("S_...").
+inline bool parseShapePath(const char *rest, ringmodel::ShapeSpec *s) {
+    *s = ringmodel::ShapeSpec{};
+    char kind = 0;
+    unsigned int rgb = 0, fill = 0, edge = 0;
+    int used = 0;
+    if (sscanf(rest, "S_%c_%f_%f_%f_%6x_%2x%2x%n", &kind, &s->a, &s->b, &s->c, &rgb, &fill, &edge, &used) != 7)
+        return false;
+    rest += used;
+    if (rest[0] == '_' && upperIs(rest[1], 'R')) {
+        int rot = 0;
+        if (sscanf(rest + 2, "%d%n", &rot, &used) != 1 || rot == 0) return false;
+        s->rot = (float)rot, rest += 2 + used;
+    }
+    if (rest[0] == '_' && upperIs(rest[1], 'S')) {
+        int angle = 0;
+        unsigned int a = 0;
+        used = 0;
+        if (sscanf(rest + 2, "%f_%f_%d_%2x%n", &s->stripe, &s->stripeGap, &angle, &a, &used) != 4 || !used) return false;
+        s->stripeAngle = (float)angle, s->stripeFill = (float)a / 255.0f, rest += 2 + used;
+    }
+    if (rest[0] == '_' && upperIs(rest[1], 'D')) {
+        rest += 2;
+        if (!readSize(rest, &s->dash) || *rest++ != '_' || !readSize(rest, &s->dashGap)) return false;
+    }
+    if (rest[0] == '_' && upperIs(rest[1], 'E')) {
+        unsigned int a = 0;
+        used = 0;
+        if (sscanf(rest + 2, "%2x%n", &a, &used) != 1 || used != 2) return false;
+        s->fillEnd = (float)a / 255.0f, rest += 4;
+    }
+    if (rest[0] == '_' && upperIs(rest[1], 'T')) s->top = true, rest += 2; // 0.9.59
+    if (strlen(rest) != 3 || rest[0] != '.' || !upperIs(rest[1], 'M') || rest[2] != '2') return false;
+    s->kind = kind >= 'a' ? (char)(kind - 32) : kind;
+    s->r = (float)(rgb >> 16) / 255.0f, s->g = (float)((rgb >> 8) & 0xFF) / 255.0f, s->bl = (float)(rgb & 0xFF) / 255.0f;
+    s->fill = (float)fill / 255.0f, s->edge = (float)edge / 255.0f;
+    // Only paths this DLL hands out (already normalized): anything else is not ours.
+    ringmodel::ShapeSpec n = *s;
+    return normalizeSpec(n) && sameSpec(n, *s);
+}
+
+} // namespace shapepath

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pfUI changes, measured</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:wght@400;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a plain, well-set engineering memo for an addon author.
+   IDEA: a measurement sheet: finding first, one summary table, then each change.
+   PICTURE: the summary table of before / after, set large.
+   COLOUR and TYPE: white and ink, one slate accent; Source Serif 4 titles, Inter text.
+   LAYOUT: one 760px column, tables full column width, stacked on phones. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e8edf0);--mute:light-dark(#555c61,#9aa7ae);--rule:light-dark(#d9dee1,#2a3840);--acc:light-dark(#2e6f8e,#7fb6d1);--panel:light-dark(#eef3f5,#16232a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:760px;margin:0 auto;padding:clamp(28px,5vw,64px) max(5vw,16px)}
+h1,h2{font-family:"Source Serif 4",Georgia,serif;font-weight:600;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(30px,5vw,44px);margin:0 0 12px}
+h2{font-size:24px;margin:44px 0 10px;padding-top:20px;border-top:1px solid var(--rule)}
+p{margin:0 0 14px}
+.lede{font-size:17px;color:var(--mute)}
+code{font:14px "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;margin:14px 0 18px;font-size:15px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+th{font-weight:600;font-size:14px;color:var(--mute)}
+td.n,th.n{text-align:right;white-space:nowrap}
+.sum{background:var(--panel);border-radius:6px;padding:6px 14px 2px;margin:24px 0}
+.sum td:first-child{font-weight:600}
+.gain{color:var(--acc);font-weight:600;white-space:nowrap}
+.note{font-size:14px;color:var(--mute)}
+.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+<h1>Five small pfUI changes save 0.33 ms a frame and three raid spikes</h1>
+<p class="lede">Measured in a modified pfUI (Duciel fork), 1–2 Dec 2026. Every change is marked <code>(Duciel)</code> in the code.</p>
+
+<div class="sum">
+<table class="stack">
+<thead><tr><th>Change</th><th class="n">Before</th><th class="n">After</th><th class="n">Gain</th></tr></thead>
+<tbody>
+<tr><td>Animation groups owned by frames</td><td class="n">7.100 ms avg frame</td><td class="n">6.766 ms</td><td class="n"><span class="gain">−0.33 ms every frame</span></td></tr>
+<tr><td>Boss frames built at instance entry</td><td class="n">11.5–11.8 ms at the pull</td><td class="n">0.8 ms</td><td class="n"><span class="gain">−11 ms, pull frame</span></td></tr>
+<tr><td>Inspect / talent skins at first show</td><td class="n">38.6 ms frame</td><td class="n">34.8 ms</td><td class="n"><span class="gain">−3.8 ms, load frame</span></td></tr>
+<tr><td>updatenotify on a plain frame</td><td class="n">0.229 ms/frame</td><td class="n">0.198 ms/frame</td><td class="n"><span class="gain">≈ −2 ms a second</span></td></tr>
+<tr><td>2 ms budget for the unit frame flusher</td><td class="n">6.5–12.0 ms worst</td><td class="n">2.0–2.1 ms</td><td class="n"><span class="gain">no long flush frame</span></td></tr>
+</tbody></table>
+</div>
+
+<p><strong>How it was measured.</strong> A recording of a 37-player Blackwing Lair raid, replayed by DucielPerf on the OctoWoW client with ClassicAPI loaded, camera and cursor held still: 176 s of the first fight, and 103 s of the fourth fight for the skins. Each change could be switched on or off without editing files, through one DucielPerf setting (<code>pfui_ab</code>, one bit per change), so both sides use the same build and the same replay. At least 5 runs each way; ranges are the lowest and highest run. Changes 1–3 used a new login per run; 4 and 5 ran in one game session.</p>
+
+<h2>1. Animation groups owned by frames, not by textures or font strings</h2>
+<p>ClassicAPI's <code>OnLayerUpdate</code> hook walks every region of every shown frame once any region (a texture or font string) owns an animation group. pfUI had several: the hit indicator text on unit frames, the action button press animation, the tracking icon pulse, the <code>/pfui</code> search flash and the unlock mode readout. Each now sits on a small Frame that owns the group, as pfUI's glow pulse already did. The hit indicator's group is also made at a unit frame's first hit instead of at its creation.</p>
+<div class="scroll"><table>
+<thead><tr><th>per frame</th><th class="n">before</th><th class="n">after</th></tr></thead>
+<tbody>
+<tr><td>region lookups by ClassicAPI</td><td class="n">3,552–3,934</td><td class="n">0</td></tr>
+<tr><td>animation groups owned by regions</td><td class="n">90</td><td class="n">0</td></tr>
+<tr><td><code>OnUpdate</code> time, all frames</td><td class="n">0.680–0.694 ms</td><td class="n">0.428–0.431 ms</td></tr>
+<tr><td>UI update</td><td class="n">1.036–1.059 ms</td><td class="n">0.783–0.790 ms</td></tr>
+<tr><td><strong>average frame</strong></td><td class="n"><strong>7.041–7.144 ms</strong></td><td class="n"><strong>6.754–6.786 ms</strong></td></tr>
+<tr><td>95th / 99th percentile</td><td class="n">12.52–12.70 / 16.84–17.15</td><td class="n">12.19–12.27 / 16.52–16.72</td></tr>
+</tbody></table></div>
+<p><strong>−0.33 ms per frame (−4.7%)</strong>; the ranges do not overlap. “Before” restores pfUI's original unit frame and action button code; the tracking, search and unlock changes are on in both columns.</p>
+
+<h2>2. Boss frames built when entering an instance, not at the pull</h2>
+<p>The five boss frames were built by the first <code>INSTANCE_ENCOUNTER_ENGAGE_UNIT</code>, inside the pull's frame. They are now built at <code>PLAYER_ENTERING_WORLD</code> in a raid or dungeon, behind the loading screen, and still on demand elsewhere so a <code>/reload</code> in town does not pay for them.</p>
+<div class="scroll"><table>
+<thead><tr><th><code>boss.lua</code> engage callback, per fight</th><th class="n">built at the pull</th><th class="n">built at entry</th></tr></thead>
+<tbody><tr><td>total time</td><td class="n">11.51–11.84 ms</td><td class="n">0.81–0.85 ms</td></tr></tbody></table></div>
+<p>About <strong>−11 ms in the pull's frame</strong>, timed by wrapping pfUI's event callbacks. The average frame does not move (6.705–6.750 against 6.736–6.757 ms).</p>
+
+<h2>3. Inspect and talent skins applied when the frame first shows</h2>
+<p>On this server a FrameXML script loads <code>Blizzard_InspectUI</code> and <code>Blizzard_TalentUI</code> with <code>LoadAddOn</code> when an addon whisper arrives, mid-fight, and pfUI skinned both frames in that same frame. A new helper, <code>pfUI.api.SkinOnFirstShow</code>, runs the skin in the frame's first <code>OnShow</code> instead, or at once if the frame is already shown.</p>
+<div class="scroll"><table>
+<thead><tr><th>frame of the mid-fight load</th><th class="n">skin at load</th><th class="n">skin at first show</th></tr></thead>
+<tbody>
+<tr><td><code>ADDON_LOADED</code> callbacks</td><td class="n">3.03–3.22 ms</td><td class="n">0.06 ms</td></tr>
+<tr><td>the whole frame</td><td class="n">37.38–40.61 ms</td><td class="n">32.79–36.80 ms</td></tr>
+</tbody></table></div>
+<p>About <strong>−3.8 ms in that frame</strong>. The skin now runs when the player first opens the window, outside combat in most cases.</p>
+<p class="note">One catch: by the first <code>OnShow</code>, Blizzard has already filled the inspect item slots, and the skin's <code>StripTextures</code> cleared their icons (the first inspect showed empty slots until a tab change). The skin now calls <code>InspectPaperDollItemSlotButton_Update</code> on each slot after skinning. Any other skin moved to first show needs the same care.</p>
+
+<h2>4. updatenotify listens to <code>CHAT_MSG_ADDON</code> on its own frame</h2>
+<p>In a raid <code>CHAT_MSG_ADDON</code> fires many times a second. Through the event registry, every message ran the callback machinery for a prefix check; a plain frame with an <code>OnEvent</code> script now calls the check directly.</p>
+<div class="scroll"><table>
+<thead><tr><th>per frame</th><th class="n">registry</th><th class="n">plain frame</th></tr></thead>
+<tbody>
+<tr><td>callback registry</td><td class="n">0.019–0.020 ms</td><td class="n">0.007 ms</td></tr>
+<tr><td>ClassicAPI total</td><td class="n">0.228–0.231 ms</td><td class="n">0.197–0.198 ms</td></tr>
+</tbody></table></div>
+<p>About 2 ms saved per second of raid; the average frame moved within run-to-run noise.</p>
+
+<h2>5. A time budget for the unit frame flusher</h2>
+<p>The flusher stops after 2 ms in one frame (<code>debugprofilestop</code>) and continues with the remaining unit frames in the next.</p>
+<div class="scroll"><table>
+<thead><tr><th></th><th class="n">no budget</th><th class="n">2 ms budget</th></tr></thead>
+<tbody>
+<tr><td>flusher's worst frame</td><td class="n">6.45–12.00 ms</td><td class="n">2.01–2.08 ms</td></tr>
+<tr><td>frames over 16 ms, per run</td><td class="n">310</td><td class="n">293</td></tr>
+<tr><td>99th percentile</td><td class="n">16.96 ms</td><td class="n">16.83 ms</td></tr>
+<tr><td>average frame</td><td class="n">6.559 ms</td><td class="n">6.548 ms</td></tr>
+</tbody></table></div>
+<p>The total work is the same; it is spread out so a burst of unit events no longer makes one long frame.</p>
+</main>
+</body>
+</html>

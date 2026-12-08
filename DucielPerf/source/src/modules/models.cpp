@@ -1,0 +1,1871 @@
+// World models: lets addons place client-side 3D models in the world (the way
+// world markers are drawn), optionally following a unit, plus generated ground
+// rings of any radius and colour. Nothing is spawned unless an addon asks.
+//
+// Lua API (globals):
+//   DP_SpawnModel(path, x, y, z [, facing]) -> id | nil, reason
+//   DP_SetModelPosition(id, x, y, z [, facing])
+//   DP_AttachModel(id, unit [, zOffset [, followFacing]]) -> 1 | nil, reason
+//                                          follow a unit ("target", "0xF130..." GUID...)
+//                                          every frame (followFacing: also turn with it);
+//                                          nil unit detaches. The model is removed when
+//                                          the unit is no longer known.
+//   DP_RemoveModel(id), DP_RemoveAllModels()
+//   DP_ModelExists(id) -> 1, drawn, respawnIn, culls | nil (0.9.58: drawn = 1 when the game
+//                                          has its entity, else nil; respawnIn = seconds
+//                                          before a culled model is made again; culls = times
+//                                          the game culled it)
+//
+// 0.9.58: one pool of MAX_MODELS (512) slots for every addon, and no addon may hold
+// more than models_addon_cap percent of it (default 50; modelpool_core.h). A refused
+// spawn returns nil and the reason: "pool full", "addon cap", "not in game",
+// "ground shapes full", "bad spec", "bad path" (counted in DP_GetModelStats, logged).
+//   DP_RingModelPath(radius, r, g, b [, a]) -> path of a generated flat ring (r,g,b,a 0..1)
+//   DP_DRingModelPath(front, back, r, g, b [, a]) -> path of a generated D ring: radius
+//                                          `front` ahead of the facing, `back` behind
+//   DP_GetNearbyCreatures(range [, unit]) -> { guid, ... }, ok: creatures (NPCs, pets) within
+//                                          range yards of you, or of unit (token or "0x..."
+//                                          GUID, 1.0); ok false: unit not found, centred on
+//                                          you. The centre creature is listed, players never
+//   DP_ScanCreatures(out [, range [, names]]) -> n: creatures into out[1..n] = { guid, name, dead,
+//                                          combat, hp, hpMax, x, y, z }, tables reused (0.9.64)
+//   DP_UnitWorldPosition(unit) -> x, y, z, facing, boundingRadius
+//   DP_UnitTarget(unit or GUID) -> "0x..." GUID of its target (UNIT_FIELD_TARGET), or nil
+//   DP_GetModelStats() -> models, drawn, created, culled, respawned, update time (0.9.29);
+//                                          0.9.58: capacity, addonCap, peak, refusals[reason],
+//                                          byAddon[name] = { models, drawn, refused, spawned }
+//   DP_ShapeModelPath(spec) -> path of a flat filled circle / cone / rectangle (spec table:
+//                                          shape, sizes, r, g, b, fill, edge, rotation; see readSpec)
+//   DP_SpawnGroundShape(spec, x, y [, z [, facing]]) -> id | nil: the shape laid over the
+//                                          ground and buildings (sampled once, at spawn)
+//   DP_AttachGroundShape(spec, unit [, turn [, interval [, move]]]) -> id | nil, reason: a
+//                                          ground shape that follows a unit and is fitted to
+//                                          the ground again as it moves or turns (0.9.63)
+//   DP_UpdateGroundShape(id, spec) -> 1 | nil, reason: a new spec for a ground shape, fitted
+//                                          again without removing it (0.9.64)
+//   0.9.64: ground shapes are fitted in the world update, not in the Lua call: shown flat
+//   until then, within a per-frame budget (frame counters wuModels, groundFit, modelCreate)
+//   DP_GroundHeight(x, y [, z]) -> height of the ground under x, y near z
+//   DP_GetAreaEffects([range]) -> spell areas (dynamic objects): spellId, caster, x, y, z,
+//                                          radius...
+//   DP_ScanAreaEffects(out [, range [, filter]]) -> n: the same into the addon's own tables (0.9.39)
+//   DP_GetGameObjects([range [, filter]]) -> { { guid, entry, name, x, y, z, facing, state,
+//                                          flags, dynFlags, type, displayId, animProgress, artKit,
+//                                          faction, level }, ... } game objects within range (0.9.59);
+//                                          filter: entry, name, or a table of entries / names
+//   DP_ScanGameObjects(out [, range [, filter]]) -> n: the same into the addon's own tables (0.9.59)
+//   Shape specs take onTop = true (0.9.59): drawn through walls (no depth test, m2patch_core.h)
+//   0.9.63: and patterns: stripes, stripeGap, stripeAngle, stripeFill (stripes across the
+//   fill), dash, dashGap (a dashed edge), fillEnd (a fill that fades); ringmodel.h builds
+//   them into the mesh, shapepath_core.h puts them in the file name
+//
+// Ring paths are Spells\DPRing_<radius>_<RRGGBBAA>.m2 and
+// Spells\DPRingD_<front>_<back>_<RRGGBBAA>.m2 (radius 0.5-100 yards); they are built
+// in memory the first time the game loads them (ringmodel.h).
+//
+// Hitbox selection circle (setting hitbox_circle): the game's own red/green circle
+// under the target is drawn by CGUnit_C::RenderSelectionCircle (0x608E00) with radius
+// unit[+0xCF0] * OBJECT_FIELD_SCALE_X, where +0xCF0 comes from the model's size. The
+// detour puts the unit's combat reach (1) or bounding radius (2) there for that one
+// call and restores it; 0 leaves the game's circle alone.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <string>
+#include <vector>
+
+#include "../core/core.h"
+#include "../core/embedded.h"
+#include "../core/game.h"
+#include "../core/lua.h"
+#include "modules.h"
+#include "facing_core.h"
+#include "groundcache_core.h"
+#include "shapepath_core.h"
+#include "modelpool_core.h"
+#include "unitarg_core.h"
+#include "ringmodel.h"
+#include "framestats.h"
+#include "../core/timing.h"
+
+namespace models {
+namespace {
+
+// --- Addresses (same functions as worldmarkers.cpp) ------------------------------------
+constexpr uintptr_t FN_CREATE_ENTITY_INSTANCE = 0x006707c0; // __fastcall(path, pos*, [facing, flags, updateNow, 0, 0])
+constexpr uintptr_t FN_CLEANUP_WORLD_AND_ENTITIES = 0x0066fc40;
+constexpr uintptr_t FN_CLEANUP_ENTITY = 0x00670d50;         // __fastcall(entity)
+constexpr uintptr_t FN_ON_WORLD_UPDATE = 0x00482EA0;
+constexpr uintptr_t FN_SET_UNIT_POSITION = 0x00698e20;      // __fastcall(entity, pos*, [facing])
+constexpr uintptr_t FN_RENDER_SELECTION_CIRCLE = 0x00608E00; // CGUnit_C, __thiscall(unit)
+constexpr uintptr_t UNIT_SELECTION_RADIUS = 0xCF0;           // float, times the object scale
+constexpr uint32_t TYPE_UNIT = 3;
+constexpr uintptr_t MOVEMENT_FACING = 0x1C;                  // float radians, after MOVEMENT_POS_Z
+constexpr uintptr_t DESC_UNIT_LEVEL = 0x22 * 4;               // UNIT_FIELD_LEVEL (uint32)
+// UNIT_FIELD_TARGET (uint64): unit field 0x0A, size 2, in the client's field table (0x83A4E4).
+constexpr uintptr_t DESC_UNIT_TARGET = 0x10 * 4;
+
+constexpr uintptr_t FN_WORLD_INTERSECT = 0x00672170; // __fastcall(start*, end*, 0, hit*, fraction*, flags) -> al, ret 0x10
+constexpr uint32_t GROUND_FLAGS = 0x100111;          // terrain, buildings (WMO), doodad collision: as the client's LOS checks
+constexpr uint32_t TYPE_DYNAMICOBJECT = 6;
+constexpr uintptr_t DESC_DYN_CASTER = 0x06 * 4;      // uint64
+constexpr uintptr_t DESC_DYN_BYTES = 0x08 * 4;
+constexpr uintptr_t DESC_DYN_SPELL = 0x09 * 4;
+constexpr uintptr_t DESC_DYN_RADIUS = 0x0A * 4;      // float
+constexpr uintptr_t DESC_DYN_POS = 0x0B * 4;         // x, y, z, facing (floats)
+
+// 0.9.59: game objects (type 5). Fields from the client's own field table
+// (0x83B894...: name, index after OBJECT_END = 6, size): DISPLAYID 2, FLAGS 3,
+// ROTATION 4 (4), STATE 8, POS_X..Z 9-11, FACING 12, DYN_FLAGS 13, FACTION 14,
+// TYPE_ID 15, LEVEL 16, ARTKIT 17, ANIMPROGRESS 18. OBJECT_FIELD_ENTRY is 3.
+constexpr uint32_t TYPE_GAMEOBJECT = 5;
+constexpr uintptr_t DESC_ENTRY = 0x03 * 4;
+constexpr uintptr_t DESC_GO_DISPLAYID = 0x08 * 4, DESC_GO_FLAGS = 0x09 * 4, DESC_GO_STATE = 0x0E * 4,
+                    DESC_GO_POS = 0x0F * 4, DESC_GO_FACING = 0x12 * 4, DESC_GO_DYN_FLAGS = 0x13 * 4,
+                    DESC_GO_FACTION = 0x14 * 4, DESC_GO_TYPE = 0x15 * 4, DESC_GO_LEVEL = 0x16 * 4,
+                    DESC_GO_ARTKIT = 0x17 * 4, DESC_GO_ANIMPROGRESS = 0x18 * 4;
+// CGGameObject_C name: 0x5F8100 __thiscall(go) is `mov eax,[ecx+0x214]; test eax,eax;
+// jz; mov eax,[eax+8]; ret` (the cached GameObject info, its name). Read the same way.
+constexpr uintptr_t FN_GO_GET_NAME = 0x5F8100, GO_INFO = 0x214, GO_INFO_NAME = 0x08;
+const uint8_t k_go_name[] = {0x8B, 0x81, 0x14, 0x02, 0x00, 0x00, 0x85, 0xC0, 0x74, 0x04, 0x8B, 0x40, 0x08, 0xC3};
+
+// 0.9.58: 128 -> 512. Free slots cost a branch per frame; the per-frame work grows
+// with the models alive (an attached one: an object lookup and a position set), and
+// creations stay at CREATES_PER_FRAME. 512 x 136 bytes.
+constexpr int MAX_MODELS = 512;
+constexpr int MAX_GENERATED = 2048;
+constexpr int MAX_DRAPED = 1024;   // ground shapes (each is its own file, kept for the session)
+constexpr int LOG_DRAPED = 40;     // first ground shapes logged with their cost
+constexpr uint32_t ZOMBIE_CHECK_INTERVAL_MS = 1000;
+constexpr float MIN_RING = 0.5f, MAX_RING = 100.0f;
+
+// --- Generated ring files ---------------------------------------------------------------
+
+CRITICAL_SECTION g_files_lock;
+EmbeddedFile *g_generated[MAX_GENERATED];
+int g_generated_count;
+EmbeddedFile g_texture;
+EmbeddedFile g_fill_texture;
+// Ground shapes (0.9.31: freed when unused). Each is its own file,
+// Spells\DPRingG_<serial>.m2, the serial always growing (the client caches
+// models by path: a reused name could show an old mesh). refs = model slots
+// using the file; at 0 the file is freed DRAPED_GRACE_MS later (the game reads
+// the file when it creates the model, including a respawn after a cull, so
+// only unused files go). MAX_DRAPED counts the files kept: in use or waiting.
+struct Draped {
+    std::string key, path; // key: spec + spot; path: the file's name
+    EmbeddedFile *file;
+    int refs;
+    uint32_t free_at; // refs == 0: GetTickCount after which it is freed
+};
+std::vector<Draped> g_draped; // under g_files_lock (findGeneratedFile reads it from file threads)
+uint32_t g_draped_serial;     // files made this session
+uint64_t g_draped_freed;
+constexpr uint32_t DRAPED_GRACE_MS = 10000;
+constexpr const char *DRAPED_PREFIX = "Spells\\DPRingG_";
+
+bool startsWithNoCase(const char *s, const char *prefix) {
+    for (; *prefix; s++, prefix++) {
+        char a = *s, b = *prefix;
+        if (a == '/') a = '\\';
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != b) return false;
+    }
+    return true;
+}
+
+bool equalsNoCase(const char *a, const char *b) { return startsWithNoCase(a, b) && strlen(a) == strlen(b); }
+
+// Bytes and path live for the whole process (the game may keep pointers to served data).
+EmbeddedFile *keep(const char *path, const std::vector<uint8_t> &bytes) {
+    EmbeddedFile *f = (EmbeddedFile *)calloc(1, sizeof(EmbeddedFile));
+    unsigned char *p = (unsigned char *)malloc(bytes.size());
+    char *pp = _strdup(path);
+    if (!f || !p || !pp) return nullptr;
+    memcpy(p, bytes.data(), bytes.size());
+    f->path = pp;
+    f->data = p;
+    f->end = p + bytes.size();
+    f->module = MOD_MODELS;
+    return f;
+}
+
+void ringPath(char *out, size_t n, float radius, uint32_t rgba) {
+    // %g keeps "18" for whole radii; one decimal is plenty.
+    snprintf(out, n, "Spells\\DPRing_%g_%08X.m2", (double)((int)(radius * 10.0f + 0.5f)) / 10.0, rgba);
+}
+
+// One decimal for both radii, like ringPath.
+float tenth(float v) { return (float)((int)(v * 10.0f + 0.5f)) / 10.0f; }
+void dRingPath(char *out, size_t n, float front, float back, uint32_t rgba) {
+    snprintf(out, n, "Spells\\DPRingD_%g_%g_%08X.m2", (double)tenth(front), (double)tenth(back), rgba);
+}
+
+// Filled shapes: Spells\DPRingS_<kind>_<a>_<b>_<c>_<RRGGBB>_<FILL><EDGE>.m2
+float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+// Spec <-> path: shapepath_core.h (0.9.63: stripes, dashes and fade go in the path too).
+using shapepath::normalizeSpec;
+using shapepath::parseShapePath;
+using shapepath::shapePath;
+
+// --- Ground --------------------------------------------------------------------------------
+
+// Vertical ray from top down to bottom at (x, y): the first terrain / building / doodad hit.
+bool groundRay(float x, float y, float top, float bottom, float *z) {
+    float s[3] = {x, y, top}, e[3] = {x, y, bottom}, hit[3] = {0, 0, 0}, frac = 1.0f;
+    uint32_t ok = fn<uint32_t(__fastcall *)(float *, float *, int, float *, float *, uint32_t)>(FN_WORLD_INTERSECT)(
+        s, e, 0, hit, &frac, GROUND_FLAGS);
+    if ((ok & 0xFF) == 0) return false;
+    // 0.9.30: the hit point's z, as the client's own vertical ray does (0x4EEEE3 reads
+    // the hit point after 0x672170). 0.9.27-0.9.29 computed it from the fraction.
+    bool have_hit = hit[0] != 0 || hit[1] != 0 || hit[2] != 0;
+    float from_frac = frac >= 0 && frac <= 1 ? top + (bottom - top) * frac : hit[2];
+    *z = have_hit ? hit[2] : from_frac;
+    static int logged;
+    if (have_hit && fabsf(hit[2] - from_frac) > 0.05f && logged < 10) {
+        logged++;
+        LOG("models: ground ray at %.1f, %.1f (%.2f down to %.2f): hit z %.3f, from the fraction %.3f (fraction %.4f)",
+            (double)x, (double)y, (double)top, (double)bottom, (double)hit[2], (double)from_frac, (double)frac);
+    }
+    return true;
+}
+
+// Ground under (x, y) near height z: first just above z (so an upper floor or a ceiling
+// is skipped), then from higher up.
+bool groundHeight(float x, float y, float z, float *out) {
+    return groundRay(x, y, z + 3.0f, z - 60.0f, out) || groundRay(x, y, z + 50.0f, z - 60.0f, out);
+}
+
+// Rays of the ground shapes, remembered (groundcache_core.h): a shape fitted again a
+// yard further casts rays only for the cells it did not cover yet. Main thread only.
+groundcache::Cache g_ground;
+// 0.9.64: rays cast in a frame stop at g_ray_deadline (QPC ticks; 0 = no limit). After
+// it, a ray the cache cannot answer is refused (g_ray_refused) and the fit that asked is
+// made again on a later frame, the rays it cast so far answered by the cache.
+int64_t g_ray_deadline;
+bool g_ray_refused;
+bool cachedGroundRay(float x, float y, float top, float bottom, float *z) {
+    bool may = !g_ray_deadline || timing::now() < g_ray_deadline;
+    return g_ground.ray(x, y, top, bottom, z, GetTickCount(), &groundRay, may, &g_ray_refused);
+}
+
+// 0.9.64: flat meshes of the ground shapes (before draping), by spec and sample step:
+// a refit or a ring of the same size and colour reuses one. Main thread only.
+struct FlatMesh {
+    char key[96];
+    float step;
+    ringmodel::Mesh mesh;
+    uint32_t used;
+};
+constexpr size_t FLAT_MAX = 64;
+std::vector<FlatMesh> g_flat;
+uint32_t g_flat_clock;
+uint64_t g_flat_hits, g_flat_built;
+// The reference is valid until the next call.
+const ringmodel::Mesh &flatMesh(const ringmodel::ShapeSpec &s, float step) {
+    char key[96];
+    shapePath(key, sizeof key, s);
+    for (FlatMesh &f : g_flat)
+        if (f.step == step && strcmp(f.key, key) == 0) {
+            f.used = ++g_flat_clock;
+            g_flat_hits++;
+            return f.mesh;
+        }
+    FlatMesh *slot;
+    if (g_flat.size() < FLAT_MAX) {
+        g_flat.emplace_back();
+        slot = &g_flat.back();
+    } else {
+        slot = &g_flat[0];
+        for (FlatMesh &f : g_flat)
+            if (f.used < slot->used) slot = &f;
+    }
+    snprintf(slot->key, sizeof slot->key, "%s", key);
+    slot->step = step;
+    slot->mesh = ringmodel::shapeMesh(s, step);
+    slot->used = ++g_flat_clock;
+    g_flat_built++;
+    return slot->mesh;
+}
+
+// --- Models -------------------------------------------------------------------------------
+
+struct Model {
+    int id; // 0: free slot
+    char path[96];
+    Vec3 pos;
+    float facing;
+    uint64_t attach;
+    bool follow_facing; // attached: turn with the unit
+    float z_offset;
+    uint32_t map;
+    void *entity;
+    uint32_t retry_at; // GetTickCount: no new entity before (after repeated culls)
+    uint8_t culls;     // culled by the game in a row (reset when an entity survives a check)
+    int16_t addon;     // 0.9.58: owner in g_pool, -1 none
+    uint32_t culls_total; // 0.9.58: culled by the game since it was spawned
+    // DP_AttachGroundShape: a ground shape on a unit, fitted again as it moves. Between
+    // two fits the entity follows the unit (and turns with it); the mesh was fitted
+    // around drape_at with drape_facing baked in.
+    // 0.9.64: fits are made in the world update within a per-frame budget. Until the
+    // first one (fitted false) the slot shows the flat shape (DPRingS_, facing not
+    // baked: drape_facing is the facing to show). A fit laying the same heights as the
+    // last (fit_key) keeps its file and entity: drape_facing stays the baked one, and
+    // drape_at / fit_facing (where and how the unit stood at the last fit) move on.
+    bool drape;
+    bool fitted;    // the slot's file is a fit (else the flat shape)
+    bool force_fit; // DP_UpdateGroundShape: fit at once, even unmoved and with the same heights
+    ringmodel::ShapeSpec spec;
+    Vec3 drape_at;
+    float drape_facing;
+    float fit_facing;
+    uint64_t fit_key;    // ringmodel::heightKey of the fit in use
+    uint32_t drape_next; // GetTickCount: no new fit before
+    uint16_t drape_ms;   // at least this long between two fits
+    float drape_move;    // yards moved before a new fit
+};
+
+// Bounds on the per-frame work (0.9.29). Creating an entity loads its model
+// (a ground shape: ~60 KB of mesh, new GPU buffers) inside the world update.
+// At most CREATES_PER_FRAME per frame; the others wait for the next frames.
+// A model the game culls again and again (out of range) is respawned at
+// once the first time, then after 1, 2, 4, 8, 16 s.
+constexpr int CREATES_PER_FRAME = 4;
+// Attached ground shapes: at most REFITS_PER_FRAME new fits a frame (each counts as a
+// creation too), none once the update has taken REFIT_BUDGET_MS. A replaced file is
+// no longer asked for by anything: freed after REFIT_GRACE_MS (the game reads it when
+// it creates the entity, synchronously or just after).
+// 0.9.64: and rays are cast for at most GROUND_RAY_MS a frame (a fit that needs more
+// goes on next frame, from the ground cache); the shapes waiting longest go first.
+constexpr int REFITS_PER_FRAME = 4;
+constexpr double REFIT_BUDGET_MS = 3.0;
+constexpr double GROUND_RAY_MS = 2.0;
+constexpr uint32_t REFIT_FAIL_MS = 1000;
+constexpr uint32_t REFIT_GRACE_MS = 2000;
+constexpr float REFIT_TURN = 8.0f * 3.14159265f / 180.0f; // radians turned before a new fit
+constexpr float REFIT_RISE = 1.0f;                         // yards up or down before a new fit
+constexpr uint8_t CULLS_MAX = 6;
+constexpr double SLOW_UPDATE_MS = 20.0; // logged (at most every 10 s)
+
+struct UpdateStats {
+    uint64_t created = 0, respawned = 0, deferred = 0, culled = 0, refits = 0, refit_misses = 0;
+    // 0.9.64: fits that kept their file (same heights), fits cut short by the frame's
+    // ray budget, DP_UpdateGroundShape changes.
+    uint64_t refits_same = 0, fits_pending = 0, updates = 0;
+    uint32_t slow = 0;
+    double last_ms = 0, max_ms = 0;
+} g_ustats;
+uint32_t g_last_slow_log;
+Model g_models[MAX_MODELS];
+// Slots at g_models_end and after are free (spawn raises it, freeModel trims it):
+// the per-frame loops and id lookups skip the unused tail of the 512 slots.
+int g_models_end;
+struct UsedSlots {
+    Model *begin() const { return g_models; }
+    Model *end() const { return g_models + g_models_end; }
+};
+inline UsedSlots usedSlots() { return {}; }
+int g_next_id = 1;
+modelpool::Pool g_pool; // 0.9.58
+uint32_t g_refusal_logged[modelpool::R_COUNT]; // GetTickCount of the last log, per reason
+uint32_t g_last_zombie;
+
+void setPosition(void *e, float *pos, float facing);
+
+// 0.9.30: creation snaps the position to the terrain grid (the world markers have
+// re-applied it since WeirdUtils); a model that never moves afterwards (spawned at a
+// spot, ground shapes) was drawn up to a grid cell away. Re-apply the exact position,
+// from a copy: the creation may change the array it is given.
+void *createEntity(const char *path, float *pos, float facing) {
+    const int64_t ft = fstats::begin(); // 0.9.64: frame counter modelCreate
+    float exact[3] = {pos[0], pos[1], pos[2]};
+    uint32_t r = fn<uint32_t(__fastcall *)(const char *, float *, float, uint32_t, uint32_t, uint32_t, uint32_t)>(
+        FN_CREATE_ENTITY_INSTANCE)(path, pos, facing, 0, 1, 0, 0);
+    if (r) setPosition((void *)(uintptr_t)r, exact, facing);
+    fstats::end(fstats::MODEL_CREATE, ft);
+    return (void *)(uintptr_t)r;
+}
+void cleanupEntity(void *e) { fn<void(__fastcall *)(void *)>(FN_CLEANUP_ENTITY)(e); }
+void setPosition(void *e, float *pos, float facing) {
+    fn<void(__fastcall *)(void *, float *, float)>(FN_SET_UNIT_POSITION)(e, pos, facing);
+}
+
+void dropEntity(Model &m) {
+    if (m.entity) cleanupEntity(m.entity);
+    m.entity = nullptr;
+}
+void freeFile(EmbeddedFile *f) {
+    if (!f) return;
+    free((void *)f->data);
+    free((void *)f->path);
+    free(f);
+}
+
+// A model slot starts (+1) or stops (-1) using `path`: counts ground shape files.
+void drapedRef(const char *path, int delta, uint32_t grace = DRAPED_GRACE_MS) {
+    if (!startsWithNoCase(path, DRAPED_PREFIX)) return;
+    EnterCriticalSection(&g_files_lock);
+    for (Draped &d : g_draped)
+        if (equalsNoCase(path, d.path.c_str())) {
+            d.refs += delta;
+            if (d.refs <= 0) d.refs = 0, d.free_at = GetTickCount() + grace;
+            break;
+        }
+    LeaveCriticalSection(&g_files_lock);
+}
+
+// Frees the unused ground shape files whose grace time is over; with `force`,
+// also the oldest unused one when none is due (the cache is full).
+void reapDraped(bool force) {
+    uint32_t now = GetTickCount();
+    EnterCriticalSection(&g_files_lock);
+    int oldest = -1;
+    for (size_t i = 0; i < g_draped.size();) {
+        Draped &d = g_draped[i];
+        if (d.refs == 0 && (int32_t)(now - d.free_at) >= 0) {
+            freeFile(d.file);
+            g_draped.erase(g_draped.begin() + i);
+            g_draped_freed++;
+            force = false;
+            continue;
+        }
+        if (d.refs == 0 && (oldest < 0 || (int32_t)(d.free_at - g_draped[oldest].free_at) < 0)) oldest = (int)i;
+        i++;
+    }
+    if (force && oldest >= 0) {
+        freeFile(g_draped[oldest].file);
+        g_draped.erase(g_draped.begin() + oldest);
+        g_draped_freed++;
+    }
+    LeaveCriticalSection(&g_files_lock);
+}
+
+void freeModel(Model &m) {
+    dropEntity(m);
+    if (m.id) drapedRef(m.path, -1), g_pool.removed(m.addon);
+    m.id = 0;
+    while (g_models_end > 0 && !g_models[g_models_end - 1].id) g_models_end--;
+}
+void destroyEntities() {
+    for (Model &m : usedSlots())
+        if (m.id) dropEntity(m);
+}
+void removeAll() {
+    for (Model &m : usedSlots())
+        if (m.id) freeModel(m);
+}
+
+Model *findModel(int id) {
+    if (id <= 0) return nullptr;
+    for (Model &m : usedSlots())
+        if (m.id == id) return &m;
+    return nullptr;
+}
+
+// "0x" GUID strings (SuperWoW style) or unit tokens.
+uint64_t resolveUnit(const char *unit) {
+    return unitarg::resolve(unit, [](const char *t) { return wow::unitGUID(t); });
+}
+
+facing::MoveTracker g_moves;
+
+// The unit's target as a position, if it is another unit the client knows.
+bool targetPosition(uint32_t obj, uint64_t self, Vec3 *out) {
+    uint32_t d = wow::getDescriptor(obj);
+    if (!wow::isValidPtr(d)) return false;
+    uint64_t t = rd<uint64_t>(d + DESC_UNIT_TARGET);
+    if (!t || t == self) return false;
+    uint32_t to = wow::getObjectByGUID(t);
+    if (!to) return false;
+    uint32_t type = rd<uint32_t>(to + addr::OBJECT_TYPE_OFFSET);
+    if (type != TYPE_UNIT && type != 4) return false;
+    *out = wow::getUnitPosition(to);
+    return out->x != 0 || out->y != 0;
+}
+
+// facing: the facing the unit shows (facing_core.h): for an NPC standing still
+// with a target, the direction toward it; else the movement facing.
+bool unitPosition(uint64_t guid, Vec3 *out, float *facing = nullptr, float *bounding = nullptr) {
+    uint32_t obj = wow::getObjectByGUID(guid);
+    if (!obj) return false;
+    uint32_t type = rd<uint32_t>(obj + addr::OBJECT_TYPE_OFFSET);
+    if (type != TYPE_UNIT && type != 4 /* player */) return false;
+    *out = wow::getUnitPosition(obj);
+    if (facing) {
+        uint32_t mv = rd<uint32_t>(obj + addr::UNIT_MOVEMENT_OFFSET);
+        float move_facing = mv >= 0x10000 ? rd<float>(mv + MOVEMENT_FACING) : 0.0f;
+        *facing = move_facing;
+        if (type == TYPE_UNIT) {
+            bool moving = g_moves.moving(guid, out->x, out->y, GetTickCount());
+            Vec3 t;
+            bool has_target = !moving && targetPosition(obj, guid, &t);
+            *facing = facing::shown(true, moving, has_target, out->x, out->y, has_target ? t.x : 0,
+                                    has_target ? t.y : 0, move_facing);
+        }
+    }
+    if (bounding) {
+        uint32_t d = wow::getDescriptor(obj);
+        *bounding = wow::isValidPtr(d) ? rd<float>(d + addr::DESC_UNIT_BOUNDING_RADIUS) : 0.0f;
+    }
+    return out->x != 0 || out->y != 0 || out->z != 0;
+}
+
+// The GUID of the unit (token or GUID string) at Lua argument i, 0 if none: what
+// DP_UnitWorldPosition and DP_GetNearbyCreatures(range, unit) read.
+uint64_t argUnit(lua_State L, int i) { return lua::isstring(L, i) ? resolveUnit(lua::tostring(L, i)) : 0; }
+
+// A fit of a ground shape (fitShape): a file to use, the heights of the file in use, or
+// not now (the frame's rays are spent: again next frame), or no room for a file.
+enum FitResult { FIT_NEW, FIT_SAME, FIT_PENDING, FIT_FULL };
+FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t same, uint64_t *key, char *path,
+                   size_t n);
+
+double msSince(int64_t t0) { return timing::msSince(t0); }
+
+// An attached ground shape moved, rose or turned enough since its last fit.
+bool needsRefit(const Model &m, Vec3 p, float facing) {
+    float dx = p.x - m.drape_at.x, dy = p.y - m.drape_at.y;
+    return dx * dx + dy * dy >= m.drape_move * m.drape_move || fabsf(p.z - m.drape_at.z) >= REFIT_RISE ||
+           fabsf(remainderf(facing - m.fit_facing, 6.2831853f)) >= REFIT_TURN;
+}
+
+// The facing to give the entity: the facing to show less the one baked in the fit.
+inline float entityFacing(const Model &m, float want) { return want - (m.fitted ? m.drape_facing : 0.0f); }
+
+// Fits a ground shape (again) at p: a new file (most rays from the ground cache), a new
+// entity made before the old one goes, so it never blinks out; or (0.9.64) the file in
+// use when the heights are the same. False when nothing changed: the frame's rays are
+// spent (the fit goes on next frame), no room for a file, or the entity was not made.
+// The old fit (or the flat shape) stays and keeps following the unit.
+bool refit(Model &m, Vec3 p, float facing, uint32_t now) {
+    uint64_t key = 0;
+    char path[sizeof m.path];
+    FitResult r = fitShape(m.spec, p, facing, m.fitted && !m.force_fit ? m.fit_key : 0, &key, path, sizeof path);
+    if (r == FIT_PENDING) return g_ustats.fits_pending++, false; // drape_next unchanged: next frame
+    // A failed fit (no room for a file, entity refused) is not tried again for a second.
+    const uint32_t retry = now + (m.drape_ms > REFIT_FAIL_MS ? m.drape_ms : REFIT_FAIL_MS);
+    m.drape_next = now + m.drape_ms;
+    if (r == FIT_FULL) return m.drape_next = retry, g_ustats.refit_misses++, false;
+    if (r == FIT_NEW && !equalsNoCase(path, m.path)) {
+        if (m.entity) {
+            float pos[3] = {p.x, p.y, p.z + m.z_offset};
+            void *e = createEntity(path, pos, 0.0f);
+            if (!e) return m.drape_next = retry, g_ustats.refit_misses++, false; // the unused file goes after its grace time
+            dropEntity(m);
+            m.entity = e;
+            g_ustats.created++;
+        } // else: no entity now (culled, waiting): made from the new path by tick()
+        drapedRef(path, +1);
+        drapedRef(m.path, -1, REFIT_GRACE_MS);
+        strcpy(m.path, path);
+    }
+    if (r == FIT_NEW) {
+        m.drape_facing = facing;
+        m.fit_key = key;
+        m.fitted = true;
+        g_ustats.refits++;
+    } else {
+        g_ustats.refits_same++; // the file in use lays the same heights: drape_facing stays its own
+    }
+    m.drape_at = p;
+    m.fit_facing = facing;
+    m.force_fit = false;
+    return true;
+}
+
+// A ground shape waiting for a fit this frame (tick).
+struct FitWanted {
+    Model *m;
+    Vec3 p;
+    float want;
+};
+std::vector<FitWanted> g_fit_wanted;
+
+void tickModels();
+void tick() {
+    if (!wow::isInGame()) return;
+    const int64_t ft = fstats::begin(); // 0.9.64: frame counter wuModels
+    tickModels();
+    fstats::end(fstats::WU_MODELS, ft);
+}
+
+void tickModels() {
+    const int64_t t0 = timing::now();
+    uint32_t now = GetTickCount();
+    int created = 0, deferred = 0, refits = 0;
+    if (now - g_last_zombie >= ZOMBIE_CHECK_INTERVAL_MS) {
+        g_last_zombie = now;
+        reapDraped(false); // 0.9.31: unused ground shape files past their grace time
+        // Entities culled by the game drop to refcount 1: destroy, respawned below
+        // (later and later when it keeps happening).
+        for (Model &m : usedSlots()) {
+            if (!m.id || !m.entity) continue;
+            if (rd<uint16_t>((uintptr_t)m.entity + 0x0E) > 1) {
+                m.culls = 0;
+                continue;
+            }
+            dropEntity(m);
+            g_ustats.culled++;
+            m.culls_total++;
+            if (m.culls < CULLS_MAX) m.culls++;
+            m.retry_at = now + modelpool::respawnDelay(m.culls);
+        }
+    }
+    uint32_t map = wow::getMapId();
+    g_ground.setMap(map); // cached rays are per map
+    g_fit_wanted.clear();
+    for (Model &m : usedSlots()) {
+        if (!m.id) continue;
+        if (m.drape && !m.attach && (!m.fitted || m.force_fit) && m.map == map) // DP_SpawnGroundShape
+            g_fit_wanted.push_back({&m, Vec3{m.pos.x, m.pos.y, m.pos.z - m.z_offset}, m.drape_facing});
+        if (m.attach) {
+            Vec3 p;
+            float facing = m.facing;
+            if (!unitPosition(m.attach, &p, &facing)) {
+                freeModel(m); // the unit is gone
+                continue;
+            }
+            if (m.drape) {
+                // A fit at most every drape_ms, within the frame's budget (after this
+                // loop); in between, the last fit follows the unit (moved, and turned by
+                // the difference). An unmoved unit asks for nothing.
+                float want = m.follow_facing ? facing : m.drape_facing;
+                if ((int32_t)(now - m.drape_next) >= 0 && (!m.fitted || m.force_fit || needsRefit(m, p, want)))
+                    g_fit_wanted.push_back({&m, p, want});
+                m.facing = entityFacing(m, want);
+            } else if (m.follow_facing) {
+                m.facing = facing;
+            }
+            m.pos = Vec3{p.x, p.y, p.z + m.z_offset};
+            m.map = map;
+        }
+        if (m.map != map) {
+            dropEntity(m);
+            continue;
+        }
+        float pos[3] = {m.pos.x, m.pos.y, m.pos.z};
+        if (m.entity) {
+            if (m.attach) setPosition(m.entity, pos, m.facing);
+            continue;
+        }
+        if ((int32_t)(now - m.retry_at) < 0) continue; // culled again and again: later
+        if (created >= CREATES_PER_FRAME) {
+            deferred++;
+            continue;
+        }
+        m.entity = createEntity(m.path, pos, m.facing);
+        created++;
+        g_ustats.created++;
+        if (m.culls) g_ustats.respawned++;
+    }
+    g_ustats.deferred += deferred;
+
+    // 0.9.64: the fits, those waiting longest first, within the frame's budgets: fits,
+    // entities, the update's time, and GROUND_RAY_MS of rays (a fit cut short by it goes
+    // on next frame from the ground cache, and no other is tried this frame).
+    if (!g_fit_wanted.empty()) {
+        std::sort(g_fit_wanted.begin(), g_fit_wanted.end(), [](const FitWanted &a, const FitWanted &b) {
+            return (int32_t)(a.m->drape_next - b.m->drape_next) < 0;
+        });
+        g_ray_deadline = timing::now() + (int64_t)(GROUND_RAY_MS * (double)timing::freq() / 1000.0);
+        for (const FitWanted &w : g_fit_wanted) {
+            if (refits >= REFITS_PER_FRAME || created >= CREATES_PER_FRAME || msSince(t0) >= REFIT_BUDGET_MS) break;
+            Model &m = *w.m;
+            bool had = m.entity != nullptr;
+            void *before = m.entity;
+            g_ray_refused = false;
+            if (refit(m, w.p, w.want, now)) {
+                refits++;
+                if (m.entity != before) created += had;
+                if (m.attach) m.facing = entityFacing(m, w.want);
+                else m.facing = 0.0f; // the facing is in the fit
+                if (m.entity) {
+                    float pos[3] = {w.p.x, w.p.y, w.p.z + m.z_offset};
+                    setPosition(m.entity, pos, m.facing);
+                }
+            } else if (g_ray_refused) {
+                break;
+            }
+        }
+        g_ray_deadline = 0;
+    }
+
+    double ms = msSince(t0);
+    g_ustats.last_ms = ms;
+    if (ms > g_ustats.max_ms) g_ustats.max_ms = ms;
+    if (ms >= SLOW_UPDATE_MS) {
+        g_ustats.slow++;
+        if (now - g_last_slow_log >= 10000) {
+            g_last_slow_log = now;
+            int alive = 0, entities = 0;
+            for (const Model &m : usedSlots())
+                if (m.id) alive++, entities += m.entity != nullptr;
+            LOG("models: slow update %.1f ms: %d models (%d drawn), %d entities created this frame (%d ground "
+                "shapes fitted again), %d waiting; so far %llu created, %llu culled by the game, %llu respawned",
+                ms, alive, entities, created, refits, deferred, (unsigned long long)g_ustats.created,
+                (unsigned long long)g_ustats.culled, (unsigned long long)g_ustats.respawned);
+        }
+    }
+}
+
+// --- Lua -----------------------------------------------------------------------------------
+
+float argf(lua_State L, int i, float def) { return lua::isnumber(L, i) ? (float)lua::tonumber(L, i) : def; }
+
+Model *freeSlot() {
+    for (Model &m : g_models)
+        if (!m.id) return &m;
+    return nullptr;
+}
+
+// 0.9.58: the addon of the Lua function that called this C function: the first
+// Lua function down the call stack (as alloctrack_core.h's currentBucket), its
+// chunk name "@Interface\AddOns\<Name>\...". -1 when it isn't in an addon folder.
+int callerAddon(lua_State Lp) {
+    uint32_t L = (uint32_t)(uintptr_t)Lp;
+    if (L < 0x10000) return -1;
+    uint32_t ci = rd<uint32_t>(L + 0x14), base_ci = rd<uint32_t>(L + 0x28), end_ci = rd<uint32_t>(L + 0x24);
+    uint32_t stack = rd<uint32_t>(L + 0x1C), stack_last = rd<uint32_t>(L + 0x18);
+    if (ci < base_ci || ci > end_ci || ((ci - base_ci) % 0x18) != 0) return -1;
+    for (int i = 0; i < 8 && ci > base_ci; i++, ci -= 0x18) {
+        uint32_t base = rd<uint32_t>(ci);
+        if (base < stack + 16 || base > stack_last) return -1;
+        uint32_t func = base - 16;
+        if (rd<uint32_t>(func) != 6) continue; // not a function slot
+        uint32_t cl = rd<uint32_t>(func + 8);
+        if (cl < 0x10000 || rd<uint8_t>(cl + 6)) continue; // C function (this one): its caller
+        uint32_t proto = rd<uint32_t>(cl + 0x0C);
+        uint32_t src = proto >= 0x10000 ? rd<uint32_t>(proto + 0x20) : 0;
+        if (src < 0x10000) return -1;
+        char name[modelpool::NAME];
+        if (!modelpool::addonOfChunk((const char *)(uintptr_t)(src + 0x10), name, sizeof name)) return -1;
+        return g_pool.addonIndex(name);
+    }
+    return -1;
+}
+
+// A refused spawn: counted, and logged at most every 10 s per reason with what holds the pool.
+int refuse(int reason, int addon) {
+    g_pool.refuse(reason, addon);
+    uint32_t now = GetTickCount();
+    if ((reason == modelpool::R_POOL_FULL || reason == modelpool::R_ADDON_CAP || reason == modelpool::R_GROUND_FULL) &&
+        now - g_refusal_logged[reason] >= 10000) {
+        g_refusal_logged[reason] = now;
+        char who[256] = "";
+        size_t k = 0;
+        for (int i = 0; i < g_pool.n && k < sizeof who - 64; i++)
+            if (g_pool.a[i].models)
+                k += (size_t)snprintf(who + k, sizeof who - k, "%s%s %d", k ? ", " : "", g_pool.a[i].name, g_pool.a[i].models);
+        LOG("models: spawn refused (%s) for %s: %d of %d models alive, addon cap %d; held by %s; %u refused for this reason so far",
+            modelpool::reasonText(reason), addon >= 0 ? g_pool.a[addon].name : "(no addon)", g_pool.alive,
+            g_pool.capacity, g_pool.addonCap(), k ? who : "no addon", g_pool.refusals[reason]);
+    }
+    return reason;
+}
+
+// Room for a new model of `addon`: -1, else the reason (counted).
+int admit(int addon) {
+    if (!wow::isInGame()) return refuse(modelpool::R_NOT_IN_GAME, addon);
+    int r = g_pool.admit(addon);
+    if (r < 0 && !freeSlot()) r = modelpool::R_POOL_FULL; // should not happen: the counts follow the slots
+    return r < 0 ? -1 : refuse(r, addon);
+}
+
+// -> model id, 0 when refused (*reason set)
+int spawn(const char *path, Vec3 p, float facing, int addon, int *reason) {
+    if (!path || strlen(path) >= sizeof g_models[0].path) return *reason = refuse(modelpool::R_BAD_PATH, addon), 0;
+    int r = admit(addon);
+    if (r >= 0) return *reason = r, 0;
+    Model *slot = freeSlot();
+    memset(slot, 0, sizeof *slot);
+    strcpy(slot->path, path);
+    slot->pos = p;
+    slot->facing = facing;
+    slot->map = wow::getMapId();
+    slot->id = g_next_id++;
+    if (slot - g_models >= g_models_end) g_models_end = (int)(slot - g_models) + 1;
+    slot->addon = (int16_t)addon;
+    g_pool.added(addon);
+    drapedRef(slot->path, +1);
+    float pos[3] = {p.x, p.y, p.z};
+    slot->entity = createEntity(slot->path, pos, facing);
+    return slot->id;
+}
+
+// Table field (the table is at a positive stack index).
+float fieldf(lua_State L, int t, const char *key, float def) {
+    lua::pushstring(L, key);
+    lua::gettable(L, t);
+    float v = argf(L, -1, def);
+    lua::pop(L, 1);
+    return v;
+}
+
+// { shape = "circle" | "cone" | "rect", radius, inner, angle, length, back, width,
+//   r, g, b, fill, edge, rotation } at stack index t.
+bool readSpec(lua_State L, int t, ringmodel::ShapeSpec *s) {
+    if (lua::type(L, t) != lua::TTABLE) return false;
+    lua::pushstring(L, "shape");
+    lua::gettable(L, t);
+    char shape[16] = "circle";
+    if (lua::isstring(L, -1)) snprintf(shape, sizeof shape, "%s", lua::tostring(L, -1));
+    lua::pop(L, 1);
+    memset(s, 0, sizeof *s);
+    if (equalsNoCase(shape, "circle")) {
+        s->kind = ringmodel::CIRCLE;
+        s->a = fieldf(L, t, "radius", 5);
+        s->b = fieldf(L, t, "inner", 0);
+    } else if (equalsNoCase(shape, "cone")) {
+        s->kind = ringmodel::CONE;
+        s->a = fieldf(L, t, "radius", 10);
+        s->b = fieldf(L, t, "angle", 90);
+        s->c = fieldf(L, t, "inner", 0);
+    } else if (equalsNoCase(shape, "rect")) {
+        s->kind = ringmodel::RECT;
+        s->a = fieldf(L, t, "length", 10);
+        s->b = fieldf(L, t, "back", 0);
+        s->c = fieldf(L, t, "width", 4);
+    } else {
+        return false;
+    }
+    s->r = fieldf(L, t, "r", 1);
+    s->g = fieldf(L, t, "g", 1);
+    s->bl = fieldf(L, t, "b", 1);
+    s->fill = fieldf(L, t, "fill", 0.25f);
+    s->edge = fieldf(L, t, "edge", 0.9f);
+    s->rot = fieldf(L, t, "rotation", 0);
+    // 0.9.63 patterns (absent: none, the same file as before).
+    s->stripe = fieldf(L, t, "stripes", 0);
+    s->stripeGap = fieldf(L, t, "stripeGap", s->stripe);
+    s->stripeAngle = fieldf(L, t, "stripeAngle", 45);
+    s->stripeFill = fieldf(L, t, "stripeFill", fminf(clampf(s->fill, 0, 1) + 0.3f, 1.0f));
+    s->dash = fieldf(L, t, "dash", 0);
+    s->dashGap = fieldf(L, t, "dashGap", s->dash);
+    s->fillEnd = fieldf(L, t, "fillEnd", -1);
+    // 0.9.59: onTop = true (or non-zero): drawn through walls, terrain and units.
+    lua::pushstring(L, "onTop");
+    lua::gettable(L, t);
+    s->top = lua::isnumber(L, -1) ? lua::tonumber(L, -1) != 0 : lua::toboolean(L, -1);
+    lua::pop(L, 1);
+    return normalizeSpec(*s);
+}
+
+const char *SHAPE_USAGE = "{ shape = \"circle\" | \"cone\" | \"rect\", radius, inner, angle, length, back, width, "
+                          "r, g, b, fill, edge, rotation, onTop, stripes, stripeGap, stripeAngle, stripeFill, "
+                          "dash, dashGap, fillEnd }";
+
+// DP_ShapeModelPath(spec) -> path of a flat filled shape, for DP_SpawnModel / DP_AttachModel
+int __fastcall luaShapeModelPath(lua_State L) {
+    ringmodel::ShapeSpec s;
+    if (!readSpec(L, 1, &s)) {
+        char msg[400];
+        snprintf(msg, sizeof msg, "Usage: DP_ShapeModelPath(%s)", SHAPE_USAGE);
+        lua::error(L, msg);
+        return 0;
+    }
+    char path[96];
+    shapePath(path, sizeof path, s);
+    lua::pushstring(L, path);
+    return 1;
+}
+
+// DP_GroundHeight(x, y [, z]) -> ground height near z (default: your height), or nil
+int __fastcall luaGroundHeight(lua_State L) {
+    uint32_t player = wow::getLocalPlayer();
+    if (!lua::isnumber(L, 1) || !lua::isnumber(L, 2) || !wow::isInGame() || !player) return 0;
+    float z = argf(L, 3, wow::getUnitPosition(player).z), out;
+    if (!groundHeight(argf(L, 1, 0), argf(L, 2, 0), z, &out)) return 0;
+    lua::pushnumber(L, out);
+    return 1;
+}
+
+// The ground shape for this spec at this spot (0.9.64: in the world update, within the
+// frame's ray budget). *key: the heights of the mesh (ringmodel::heightKey). FIT_SAME:
+// they are `same` (non-zero), no file made. FIT_NEW: *path is the file, built now or
+// one kept for the same spec at the same spot.
+FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t same, uint64_t *key_out, char *path_out,
+                   size_t path_n) {
+    char key[160];
+    shapePath(key, sizeof key, s);
+    size_t kl = strlen(key);
+    snprintf(key + kl, sizeof key - kl, "@%.1f,%.1f,%.1f,%.2f", (double)p.x, (double)p.y, (double)p.z, (double)facing);
+    // Same spec at the same spot while its file is kept (in use or waiting): reuse it.
+    EnterCriticalSection(&g_files_lock);
+    bool hit = false;
+    for (const Draped &d : g_draped)
+        if (d.key == key) {
+            snprintf(path_out, path_n, "%s", d.path.c_str());
+            hit = true;
+            break;
+        }
+    LeaveCriticalSection(&g_files_lock);
+    if (hit && !same) return *key_out = 0, FIT_NEW; // (a key of 0: a later fit makes a file)
+
+    const int64_t ft = fstats::begin(); // frame counter groundFit
+    const int64_t t0 = timing::now();
+    int rays = 0, misses = 0;
+    ringmodel::DrapeHeights h = {};
+    g_ground.setMap(wow::getMapId());
+    uint64_t cast0 = g_ground.stats.cast;
+    const float step = ringmodel::drapeStep(ringmodel::shapeExtent(s));
+    g_ray_refused = false;
+    ringmodel::Mesh mesh =
+        ringmodel::drapeMesh(flatMesh(s, step), step, p.x, p.y, p.z, facing, &cachedGroundRay, &rays, &misses, &h);
+    int cast = (int)(g_ground.stats.cast - cast0);
+    if (g_ray_refused) { // out of rays this frame: again next frame, these from the cache
+        fstats::add(fstats::GROUND_FIT, 0, (uint64_t)cast, ft);
+        return FIT_PENDING;
+    }
+    *key_out = ringmodel::heightKey(mesh);
+    if (same && *key_out == same) {
+        fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
+        return FIT_SAME;
+    }
+    if (hit) {
+        fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
+        return FIT_NEW;
+    }
+    EnterCriticalSection(&g_files_lock);
+    size_t kept = g_draped.size();
+    LeaveCriticalSection(&g_files_lock);
+    if ((int)kept >= MAX_DRAPED) {
+        reapDraped(true); // make room from the unused ones
+        EnterCriticalSection(&g_files_lock);
+        kept = g_draped.size();
+        LeaveCriticalSection(&g_files_lock);
+        if ((int)kept >= MAX_DRAPED) { // all in use
+            fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
+            return FIT_FULL;
+        }
+    }
+    std::vector<uint8_t> bytes = ringmodel::drapedFile(s, mesh);
+    const double fit_ms = timing::msSince(t0);
+
+    char path[64];
+    snprintf(path, sizeof path, "%s%u.m2", DRAPED_PREFIX, (unsigned)(g_draped_serial + 1));
+    bool out = false;
+    EnterCriticalSection(&g_files_lock);
+    if (EmbeddedFile *file = keep(path, bytes)) {
+        g_draped_serial++;
+        // refs 0 until a slot counts it; freed after the grace time if never used.
+        g_draped.push_back(Draped{key, path, file, 0, GetTickCount() + DRAPED_GRACE_MS});
+        snprintf(path_out, path_n, "%s", path);
+        out = true;
+    }
+    LeaveCriticalSection(&g_files_lock);
+    fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
+    // 0.9.30: heights too. The z given vs the ground found under the centre, the
+    // vertices (ground + DRAPE_LIFT), and DP_GroundHeight's answer for the centre.
+    // Only for the log: its two rays are not spent on every fit.
+    bool odd = fabsf(h.centre - p.z) > 0.5f;
+    static int odd_logged;
+    if (out && ((int)g_draped_serial <= LOG_DRAPED || (odd && odd_logged < 40))) {
+        if (odd) odd_logged++;
+        float gh = 0;
+        bool have_gh = groundHeight(p.x, p.y, p.z, &gh);
+        char ghs[24];
+        if (have_gh) snprintf(ghs, sizeof ghs, "%.2f", (double)gh);
+        else snprintf(ghs, sizeof ghs, "none");
+        log_write("models: ground shape %s: %d rays (%d cast, the others cached; %d without ground), %.2f ms, %u "
+                  "bytes; z given %.2f, ground under the centre %.2f (DP_GroundHeight %s), vertices %.2f to %.2f",
+                  key, rays, cast, misses, fit_ms,
+                  (unsigned)bytes.size(), (double)p.z, (double)h.centre, ghs, (double)h.lo, (double)h.hi);
+    }
+    return out ? FIT_NEW : FIT_FULL;
+}
+
+// DP_SpawnGroundShape(spec, x, y [, z [, facing]]) -> id | nil: the shape laid over the
+// ground and buildings around (x, y). z: a height near the ground there (default: the
+// ground under x, y near your height).
+// nil and the reason of a refused spawn.
+int pushRefused(lua_State L, int reason) {
+    lua::pushnil(L);
+    lua::pushstring(L, modelpool::reasonText(reason));
+    return 2;
+}
+
+// 0.9.64: a ground shape slot, shown flat (the DPRingS_ file of the spec, turned by
+// `facing`) until the world update fits it to the ground (tick: within the frame's
+// budget, the shapes waiting longest first). Nothing is sampled in the Lua call.
+Model *spawnGroundShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, int addon, int *reason) {
+    char flat[96];
+    shapePath(flat, sizeof flat, s);
+    int id = spawn(flat, p, facing, addon, reason);
+    if (!id) return nullptr;
+    Model *m = findModel(id);
+    m->drape = true;
+    m->spec = s;
+    m->drape_at = p;
+    m->drape_facing = m->fit_facing = facing;
+    m->drape_ms = 0;
+    m->drape_move = 1;
+    m->drape_next = GetTickCount();
+    return m;
+}
+
+int __fastcall luaSpawnGroundShape(lua_State L) {
+    ringmodel::ShapeSpec s;
+    if (lua::type(L, 1) != lua::TTABLE || !lua::isnumber(L, 2) || !lua::isnumber(L, 3)) {
+        char msg[400];
+        snprintf(msg, sizeof msg, "Usage: DP_SpawnGroundShape(%s, x, y [, z [, facing]])", SHAPE_USAGE);
+        lua::error(L, msg);
+        return 0;
+    }
+    int addon = callerAddon(L);
+    if (!readSpec(L, 1, &s)) return pushRefused(L, refuse(modelpool::R_BAD_SPEC, addon)); // unknown shape
+    uint32_t player = wow::getLocalPlayer();
+    if (!player) return pushRefused(L, refuse(modelpool::R_NOT_IN_GAME, addon));
+    int r = admit(addon); // before building the shape's file
+    if (r >= 0) return pushRefused(L, r);
+    Vec3 p = {argf(L, 2, 0), argf(L, 3, 0), 0};
+    if (lua::isnumber(L, 4)) p.z = argf(L, 4, 0);
+    else if (!groundHeight(p.x, p.y, wow::getUnitPosition(player).z, &p.z)) p.z = wow::getUnitPosition(player).z;
+    float facing = argf(L, 5, 0);
+    Model *m = spawnGroundShape(s, p, facing, addon, &r);
+    if (!m) return pushRefused(L, r);
+    lua::pushnumber(L, m->id);
+    return 1;
+}
+
+// DP_AttachGroundShape(spec, unit [, turn [, interval [, move]]]) -> id | nil, reason:
+// a ground shape that follows a unit (GUID "0x..." or unit token) and is fitted to the
+// ground again when the unit has moved `move` yards (default 1, 0.2-20), risen or sunk
+// a yard, or (turn) turned 8 degrees; at most every `interval` ms (default 100,
+// 0-5000). Between two fits the last one follows the unit. turn: cones and rects turn
+// with the unit; else they keep the unit's facing at this call. Removed like any model
+// (DP_RemoveModel), and when the unit is no longer known. Reasons: those of
+// DP_SpawnGroundShape, and "no unit".
+int __fastcall luaAttachGroundShape(lua_State L) {
+    if (lua::type(L, 1) != lua::TTABLE || !lua::isstring(L, 2)) {
+        char msg[400];
+        snprintf(msg, sizeof msg, "Usage: DP_AttachGroundShape(%s, unit [, turn [, interval [, move]]])", SHAPE_USAGE);
+        lua::error(L, msg);
+        return 0;
+    }
+    int addon = callerAddon(L);
+    ringmodel::ShapeSpec s;
+    if (!readSpec(L, 1, &s)) return pushRefused(L, refuse(modelpool::R_BAD_SPEC, addon));
+    if (!wow::getLocalPlayer()) return pushRefused(L, refuse(modelpool::R_NOT_IN_GAME, addon));
+    uint64_t guid = resolveUnit(lua::tostring(L, 2));
+    Vec3 p;
+    float facing = 0;
+    if (!guid || !unitPosition(guid, &p, &facing)) {
+        lua::pushnil(L);
+        lua::pushstring(L, "no unit");
+        return 2;
+    }
+    bool turn = lua::isnumber(L, 3) ? argf(L, 3, 0) != 0 : lua::toboolean(L, 3);
+    int r = admit(addon);
+    if (r >= 0) return pushRefused(L, r);
+    Model *m = spawnGroundShape(s, p, facing, addon, &r);
+    if (!m) return pushRefused(L, r);
+    m->attach = guid;
+    m->follow_facing = turn;
+    m->drape_ms = (uint16_t)clampf(argf(L, 4, 100), 0, 5000);
+    m->drape_move = clampf(argf(L, 5, 1), 0.2f, 20);
+    lua::pushnumber(L, m->id);
+    return 1;
+}
+
+// DP_UpdateGroundShape(id, spec) -> 1 | nil, reason (0.9.64): a new spec (colour, size,
+// shape...) for a ground shape (DP_SpawnGroundShape / DP_AttachGroundShape), without
+// removing it: fitted again at once (within the frame's budget), the old fit shown until
+// the new one is made. The same spec does nothing. Reasons: "no model", "not a ground
+// shape", "bad spec".
+int __fastcall luaUpdateGroundShape(lua_State L) {
+    if (!lua::isnumber(L, 1) || lua::type(L, 2) != lua::TTABLE) {
+        char msg[400];
+        snprintf(msg, sizeof msg, "Usage: DP_UpdateGroundShape(id, %s)", SHAPE_USAGE);
+        lua::error(L, msg);
+        return 0;
+    }
+    Model *m = findModel((int)lua::tonumber(L, 1));
+    if (!m || !m->drape) {
+        lua::pushnil(L);
+        lua::pushstring(L, m ? "not a ground shape" : "no model");
+        return 2;
+    }
+    ringmodel::ShapeSpec s;
+    if (!readSpec(L, 2, &s)) return pushRefused(L, refuse(modelpool::R_BAD_SPEC, callerAddon(L)));
+    if (memcmp(&s, &m->spec, sizeof s) != 0) {
+        m->spec = s;
+        m->force_fit = true;
+        m->drape_next = GetTickCount();
+        g_ustats.updates++;
+    }
+    lua::pushnumber(L, 1);
+    return 1;
+}
+
+using lua::setField;
+
+// DP_GetAreaEffects([range]) -> { { guid, caster, spellId, radius, x, y, z, facing, bytes }, ... }
+// The spell areas (dynamic objects: Rain of Fire, Blizzard, Consecration, ground
+// patches...) the client knows within range yards of you (default 100).
+int __fastcall luaGetAreaEffects(lua_State L) {
+    lua::newtable(L);
+    uint32_t om = rd<uint32_t>(addr::OBJECT_MANAGER_PTR);
+    uint32_t player = wow::getLocalPlayer();
+    if (!om || !player) return 1;
+    float range = argf(L, 1, 100), range_sq = range * range;
+    Vec3 pp = wow::getUnitPosition(player);
+    int n = 0;
+    for (uint32_t cur = rd<uint32_t>(om + addr::OBJECT_LIST_OFFSET); cur != 0 && (cur & 1) == 0;
+         cur = rd<uint32_t>(cur + 0x3C)) {
+        if (!wow::isValidPtr(cur) || rd<uint32_t>(cur + addr::OBJECT_TYPE_OFFSET) != TYPE_DYNAMICOBJECT) continue;
+        uint32_t d = wow::getDescriptor(cur);
+        if (!wow::isValidPtr(d)) continue;
+        float x = rd<float>(d + DESC_DYN_POS), y = rd<float>(d + DESC_DYN_POS + 4), z = rd<float>(d + DESC_DYN_POS + 8);
+        float dx = x - pp.x, dy = y - pp.y, dz = z - pp.z;
+        if (dx * dx + dy * dy + dz * dz > range_sq) continue;
+        char guid[24], caster[24];
+        snprintf(guid, sizeof guid, "0x%016llX", (unsigned long long)rd<uint64_t>(cur + addr::OBJECT_GUID_OFFSET));
+        snprintf(caster, sizeof caster, "0x%016llX", (unsigned long long)rd<uint64_t>(d + DESC_DYN_CASTER));
+        lua::pushnumber(L, ++n);
+        lua::newtable(L);
+        setField(L, "guid", guid);
+        setField(L, "caster", caster);
+        setField(L, "spellId", rd<uint32_t>(d + DESC_DYN_SPELL));
+        setField(L, "radius", rd<float>(d + DESC_DYN_RADIUS));
+        setField(L, "x", x);
+        setField(L, "y", y);
+        setField(L, "z", z);
+        setField(L, "facing", rd<float>(d + DESC_DYN_POS + 12));
+        setField(L, "bytes", rd<uint32_t>(d + DESC_DYN_BYTES));
+        lua::settable(L, -3);
+    }
+    return 1;
+}
+
+// DP_ScanAreaEffects(out, [range], [filter]) -> n (0.9.39): DP_GetAreaEffects for
+// addons that poll. out[1..n] are filled with the same fields, reusing the tables
+// already there (a new one only where out[i] is not a table); entries past n are
+// left as they are. filter: a table whose keys are spell ids; others are skipped
+// before anything is pushed. Once out holds tables for the usual count, a scan
+// allocates nothing: the field names are constant strings, and the GUID strings
+// of areas still listed are already interned (out holds them).
+int __fastcall luaScanAreaEffects(lua_State L) {
+    if (lua::type(L, 1) != lua::TTABLE) {
+        lua::error(L, "Usage: DP_ScanAreaEffects(out [, range [, filter]]) -> n");
+        return 0;
+    }
+    float range = lua::isnumber(L, 2) ? (float)lua::tonumber(L, 2) : 100.0f, range_sq = range * range;
+    bool filter = lua::type(L, 3) == lua::TTABLE;
+    lua::settop(L, 3);
+    int n = 0;
+    uint32_t om = rd<uint32_t>(addr::OBJECT_MANAGER_PTR);
+    uint32_t player = wow::getLocalPlayer();
+    if (om && player) {
+        Vec3 pp = wow::getUnitPosition(player);
+        for (uint32_t cur = rd<uint32_t>(om + addr::OBJECT_LIST_OFFSET); cur != 0 && (cur & 1) == 0;
+             cur = rd<uint32_t>(cur + 0x3C)) {
+            if (!wow::isValidPtr(cur) || rd<uint32_t>(cur + addr::OBJECT_TYPE_OFFSET) != TYPE_DYNAMICOBJECT) continue;
+            uint32_t d = wow::getDescriptor(cur);
+            if (!wow::isValidPtr(d)) continue;
+            float x = rd<float>(d + DESC_DYN_POS), y = rd<float>(d + DESC_DYN_POS + 4), z = rd<float>(d + DESC_DYN_POS + 8);
+            float dx = x - pp.x, dy = y - pp.y, dz = z - pp.z;
+            if (dx * dx + dy * dy + dz * dz > range_sq) continue;
+            uint32_t spell = rd<uint32_t>(d + DESC_DYN_SPELL);
+            if (filter) {
+                lua::pushnumber(L, spell);
+                lua::gettable(L, 3);
+                bool keep = lua::type(L, -1) != lua::TNIL;
+                lua::pop(L, 1);
+                if (!keep) continue;
+            }
+            n++;
+            lua::pushnumber(L, n);
+            lua::gettable(L, 1); // out[n]
+            if (lua::type(L, -1) != lua::TTABLE) {
+                lua::pop(L, 1);
+                lua::pushnumber(L, n);
+                lua::newtable(L);
+                lua::settable(L, 1); // out[n] = {}
+                lua::pushnumber(L, n);
+                lua::gettable(L, 1);
+            }
+            char guid[24], caster[24];
+            snprintf(guid, sizeof guid, "0x%016llX", (unsigned long long)rd<uint64_t>(cur + addr::OBJECT_GUID_OFFSET));
+            snprintf(caster, sizeof caster, "0x%016llX", (unsigned long long)rd<uint64_t>(d + DESC_DYN_CASTER));
+            setField(L, "guid", guid);
+            setField(L, "caster", caster);
+            setField(L, "spellId", spell);
+            setField(L, "radius", rd<float>(d + DESC_DYN_RADIUS));
+            setField(L, "x", x);
+            setField(L, "y", y);
+            setField(L, "z", z);
+            setField(L, "facing", rd<float>(d + DESC_DYN_POS + 12));
+            setField(L, "bytes", rd<uint32_t>(d + DESC_DYN_BYTES));
+            lua::pop(L, 1);
+        }
+    }
+    lua::settop(L, 0);
+    lua::pushnumber(L, n);
+    return 1;
+}
+
+// --- Game objects (0.9.59) --------------------------------------------------------------
+
+// The game object's name from the client's object cache, "" when not known yet.
+const char *goName(uint32_t obj) {
+    static int ok = -1;
+    if (ok < 0) ok = memcmp((const void *)FN_GO_GET_NAME, k_go_name, sizeof k_go_name) == 0;
+    if (!ok) return "";
+    uint32_t info = rd<uint32_t>(obj + GO_INFO);
+    if (!wow::isValidPtr(info)) return "";
+    uint32_t p = rd<uint32_t>(info + GO_INFO_NAME);
+    return wow::isValidPtr(p) ? (const char *)(uintptr_t)p : "";
+}
+
+bool equalsFold(const char *a, const char *b) {
+    for (;; a++, b++) {
+        char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a, y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
+        if (x != y) return false;
+        if (!x) return true;
+    }
+}
+
+// Filter at stack index f: a number (entry), a string (name, any case) or a table
+// whose keys are entries or names (exact). Absent: everything.
+bool goMatches(lua_State L, int f, uint32_t entry, const char *name) {
+    int t = lua::type(L, f);
+    if (t == lua::TNIL || t == lua::TNONE) return true;
+    if (t == lua::TNUMBER) return (uint32_t)lua::tonumber(L, f) == entry;
+    if (t == lua::TSTRING) return equalsFold(lua::tostring(L, f), name);
+    if (t != lua::TTABLE) return true;
+    lua::pushnumber(L, entry);
+    lua::gettable(L, f);
+    bool keep = lua::type(L, -1) != lua::TNIL;
+    lua::pop(L, 1);
+    if (keep || !*name) return keep;
+    lua::pushstring(L, name);
+    lua::gettable(L, f);
+    keep = lua::type(L, -1) != lua::TNIL;
+    lua::pop(L, 1);
+    return keep;
+}
+
+// Fields of one game object into the table on top of the stack.
+void goFields(lua_State L, uint32_t obj, uint32_t d, const char *name) {
+    char guid[24];
+    snprintf(guid, sizeof guid, "0x%016llX", (unsigned long long)rd<uint64_t>(obj + addr::OBJECT_GUID_OFFSET));
+    setField(L, "guid", guid);
+    setField(L, "entry", rd<uint32_t>(d + DESC_ENTRY));
+    setField(L, "name", name);
+    setField(L, "x", rd<float>(d + DESC_GO_POS));
+    setField(L, "y", rd<float>(d + DESC_GO_POS + 4));
+    setField(L, "z", rd<float>(d + DESC_GO_POS + 8));
+    setField(L, "facing", rd<float>(d + DESC_GO_FACING));
+    setField(L, "state", rd<uint32_t>(d + DESC_GO_STATE));
+    setField(L, "flags", rd<uint32_t>(d + DESC_GO_FLAGS));
+    setField(L, "dynFlags", rd<uint32_t>(d + DESC_GO_DYN_FLAGS));
+    setField(L, "type", rd<uint32_t>(d + DESC_GO_TYPE));
+    setField(L, "displayId", rd<uint32_t>(d + DESC_GO_DISPLAYID));
+    setField(L, "animProgress", rd<uint32_t>(d + DESC_GO_ANIMPROGRESS));
+    setField(L, "artKit", rd<uint32_t>(d + DESC_GO_ARTKIT));
+    setField(L, "faction", rd<uint32_t>(d + DESC_GO_FACTION));
+    setField(L, "level", rd<uint32_t>(d + DESC_GO_LEVEL));
+}
+
+// Walks the game objects within range of you that pass the filter at index f;
+// for each, `each(obj, descriptor, name)`.
+template <typename F> void forGameObjects(lua_State L, float range, int f, F each) {
+    uint32_t om = rd<uint32_t>(addr::OBJECT_MANAGER_PTR);
+    uint32_t player = wow::getLocalPlayer();
+    if (!om || !player) return;
+    float range_sq = range * range;
+    Vec3 pp = wow::getUnitPosition(player);
+    for (uint32_t cur = rd<uint32_t>(om + addr::OBJECT_LIST_OFFSET); cur != 0 && (cur & 1) == 0;
+         cur = rd<uint32_t>(cur + 0x3C)) {
+        if (!wow::isValidPtr(cur) || rd<uint32_t>(cur + addr::OBJECT_TYPE_OFFSET) != TYPE_GAMEOBJECT) continue;
+        uint32_t d = wow::getDescriptor(cur);
+        if (!wow::isValidPtr(d)) continue;
+        float dx = rd<float>(d + DESC_GO_POS) - pp.x, dy = rd<float>(d + DESC_GO_POS + 4) - pp.y,
+              dz = rd<float>(d + DESC_GO_POS + 8) - pp.z;
+        if (dx * dx + dy * dy + dz * dz > range_sq) continue;
+        const char *name = goName(cur);
+        if (!goMatches(L, f, rd<uint32_t>(d + DESC_ENTRY), name)) continue;
+        each(cur, d, name);
+    }
+}
+
+// DP_GetGameObjects([range [, filter]]) -> { { guid, entry, name, x, y, z, facing, state,
+// flags, dynFlags, type, displayId, animProgress, artKit, faction, level }, ... }
+// range: yards from you (default 100). filter: entry, name, or a table of entries / names.
+int __fastcall luaGetGameObjects(lua_State L) {
+    float range = lua::isnumber(L, 1) ? (float)lua::tonumber(L, 1) : 100.0f;
+    lua::settop(L, 2);
+    lua::newtable(L); // 3
+    int n = 0;
+    forGameObjects(L, range, 2, [&](uint32_t obj, uint32_t d, const char *name) {
+        lua::pushnumber(L, ++n);
+        lua::newtable(L);
+        goFields(L, obj, d, name);
+        lua::settable(L, 3);
+    });
+    return 1;
+}
+
+// DP_ScanGameObjects(out [, range [, filter]]) -> n: the same into out[1..n], reusing
+// the tables already there (like DP_ScanAreaEffects); entries past n are left as they are.
+int __fastcall luaScanGameObjects(lua_State L) {
+    if (lua::type(L, 1) != lua::TTABLE) {
+        lua::error(L, "Usage: DP_ScanGameObjects(out [, range [, filter]]) -> n");
+        return 0;
+    }
+    float range = lua::isnumber(L, 2) ? (float)lua::tonumber(L, 2) : 100.0f;
+    lua::settop(L, 3);
+    int n = 0;
+    forGameObjects(L, range, 3, [&](uint32_t obj, uint32_t d, const char *name) {
+        n++;
+        lua::pushnumber(L, n);
+        lua::gettable(L, 1);
+        if (lua::type(L, -1) != lua::TTABLE) {
+            lua::pop(L, 1);
+            lua::pushnumber(L, n);
+            lua::newtable(L);
+            lua::settable(L, 1);
+            lua::pushnumber(L, n);
+            lua::gettable(L, 1);
+        }
+        goFields(L, obj, d, name);
+        lua::pop(L, 1);
+    });
+    lua::settop(L, 0);
+    lua::pushnumber(L, n);
+    return 1;
+}
+
+int __fastcall luaSpawnModel(lua_State L) {
+    if (!lua::isstring(L, 1) || !lua::isnumber(L, 2) || !lua::isnumber(L, 3) || !lua::isnumber(L, 4)) {
+        lua::error(L, "Usage: DP_SpawnModel(path, x, y, z [, facing])");
+        return 0;
+    }
+    const char *path = lua::tostring(L, 1);
+    Vec3 p = {argf(L, 2, 0), argf(L, 3, 0), argf(L, 4, 0)};
+    int reason = -1;
+    int id = spawn(path, p, argf(L, 5, 0), callerAddon(L), &reason);
+    // 0.9.30: for generated shapes and rings spawned at a fixed spot (not at
+    // 0,0,0 to be attached), the z given vs the ground under it (first 40).
+    static int flat_logged;
+    if (id && flat_logged < 40 && startsWithNoCase(path, "Spells\\DPRing") && (p.x != 0 || p.y != 0)) {
+        flat_logged++;
+        float gh = 0;
+        if (groundHeight(p.x, p.y, p.z, &gh))
+            log_write("models: flat model %s at %.1f, %.1f: z given %.2f, ground %.2f (%+.2f)", path, (double)p.x,
+                      (double)p.y, (double)p.z, (double)gh, (double)(p.z - gh));
+        else
+            log_write("models: flat model %s at %.1f, %.1f: z given %.2f, no ground found", path, (double)p.x,
+                      (double)p.y, (double)p.z);
+    }
+    if (!id) return pushRefused(L, reason);
+    lua::pushnumber(L, id);
+    return 1;
+}
+
+int __fastcall luaSetModelPosition(lua_State L) {
+    Model *m = findModel((int)argf(L, 1, 0));
+    if (!m || !lua::isnumber(L, 2) || !lua::isnumber(L, 3) || !lua::isnumber(L, 4)) return 0;
+    m->attach = 0;
+    m->pos = Vec3{argf(L, 2, 0), argf(L, 3, 0), argf(L, 4, 0)};
+    m->facing = argf(L, 5, m->facing);
+    m->map = wow::getMapId();
+    float pos[3] = {m->pos.x, m->pos.y, m->pos.z};
+    if (m->entity) setPosition(m->entity, pos, m->facing);
+    return 0;
+}
+
+// -> 1 | nil, "no model" (unknown id) | nil, "no unit" (a unit given that the client
+// doesn't know: the model is left detached, as before 0.9.58)
+int __fastcall luaAttachModel(lua_State L) {
+    Model *m = findModel((int)argf(L, 1, 0));
+    if (!m) {
+        lua::pushnil(L);
+        lua::pushstring(L, "no model");
+        return 2;
+    }
+    bool want = lua::isstring(L, 2);
+    m->attach = want ? resolveUnit(lua::tostring(L, 2)) : 0;
+    m->z_offset = argf(L, 3, 0);
+    m->follow_facing = lua::isnumber(L, 4) ? argf(L, 4, 0) != 0 : lua::toboolean(L, 4);
+    if (want && !m->attach) {
+        lua::pushnil(L);
+        lua::pushstring(L, "no unit");
+        return 2;
+    }
+    lua::pushnumber(L, 1);
+    return 1;
+}
+
+int __fastcall luaRemoveModel(lua_State L) {
+    if (Model *m = findModel((int)argf(L, 1, 0))) freeModel(*m);
+    return 0;
+}
+
+int __fastcall luaRemoveAllModels(lua_State L) {
+    removeAll();
+    return 0;
+}
+
+// -> 1, drawn (1 | nil), respawnIn (s), culls | nil. Not drawn with respawnIn 0: about
+// to be made (at most CREATES_PER_FRAME a frame) or on another map.
+int __fastcall luaModelExists(lua_State L) {
+    const Model *m = findModel((int)argf(L, 1, 0));
+    if (!m) {
+        lua::pushnil(L);
+        return 1;
+    }
+    lua::pushnumber(L, 1);
+    if (m->entity) lua::pushnumber(L, 1);
+    else lua::pushnil(L);
+    int32_t wait = m->entity ? 0 : (int32_t)(m->retry_at - GetTickCount());
+    lua::pushnumber(L, wait > 0 ? wait / 1000.0 : 0.0);
+    lua::pushnumber(L, m->culls_total);
+    return 4;
+}
+
+uint32_t channel(lua_State L, int i, float def) {
+    float v = argf(L, i, def);
+    v = v < 0 ? 0 : v > 1 ? 1 : v;
+    return (uint32_t)(v * 255.0f + 0.5f);
+}
+
+int __fastcall luaRingModelPath(lua_State L) {
+    float radius = argf(L, 1, 0);
+    if (radius < MIN_RING) radius = MIN_RING;
+    if (radius > MAX_RING) radius = MAX_RING;
+    uint32_t rgba = channel(L, 2, 1) << 24 | channel(L, 3, 1) << 16 | channel(L, 4, 1) << 8 | channel(L, 5, 1);
+    char path[64];
+    ringPath(path, sizeof path, radius, rgba);
+    lua::pushstring(L, path);
+    return 1;
+}
+
+// DP_DRingModelPath(front, back, r, g, b [, a]): radius `front` ahead of the model's
+// facing, `back` behind (0 to front). Spawn it facing like the unit, or attach with followFacing.
+int __fastcall luaDRingModelPath(lua_State L) {
+    float front = argf(L, 1, 0), back = argf(L, 2, 0);
+    if (front < MIN_RING) front = MIN_RING;
+    if (front > MAX_RING) front = MAX_RING;
+    if (back < 0) back = 0;
+    if (back > front) back = front;
+    uint32_t rgba = channel(L, 3, 1) << 24 | channel(L, 4, 1) << 16 | channel(L, 5, 1) << 8 | channel(L, 6, 1);
+    char path[80];
+    dRingPath(path, sizeof path, front, back, rgba);
+    lua::pushstring(L, path);
+    return 1;
+}
+
+// DP_GetNearbyCreatures(range [, unit]) -> { guid, ... }, ok: the creatures (type unit:
+// NPCs, pets, guardians, mind-controlled creatures; never players, you included) within
+// range yards (default 50) of you, or of unit (token or GUID string, 1.0). ok: true
+// without unit or when unit was found; false when unit was given but not found (the
+// scan is then centred on you) or out of the world (empty table). The centre unit, if
+// a creature, is in the result (distance 0); your own body is not (a player).
+int __fastcall luaGetNearbyCreatures(lua_State L) {
+    int unit_type = lua::type(L, 2);
+    bool given = unit_type != lua::TNIL && unit_type != lua::TNONE;
+    lua::newtable(L);
+    uint32_t om = rd<uint32_t>(addr::OBJECT_MANAGER_PTR);
+    uint32_t player = wow::getLocalPlayer();
+    if (!om || !player) {
+        lua::pushboolean(L, false);
+        return 2;
+    }
+    float range = argf(L, 1, 50), range_sq = range * range;
+    Vec3 pp;
+    bool ok = unitarg::centre(given, given ? argUnit(L, 2) : 0, [](uint64_t g, Vec3 *o) { return unitPosition(g, o); },
+                              wow::getUnitPosition(player), &pp);
+    int n = 0;
+    for (uint32_t cur = rd<uint32_t>(om + addr::OBJECT_LIST_OFFSET); cur != 0 && (cur & 1) == 0;
+         cur = rd<uint32_t>(cur + 0x3C)) {
+        if (!wow::isValidPtr(cur) || rd<uint32_t>(cur + addr::OBJECT_TYPE_OFFSET) != TYPE_UNIT) continue;
+        Vec3 p = wow::getUnitPosition(cur);
+        float dx = p.x - pp.x, dy = p.y - pp.y, dz = p.z - pp.z;
+        if (dx * dx + dy * dy + dz * dz > range_sq) continue;
+        char guid[24];
+        snprintf(guid, sizeof guid, "0x%016llX", (unsigned long long)rd<uint64_t>(cur + addr::OBJECT_GUID_OFFSET));
+        lua::pushnumber(L, ++n);
+        lua::pushstring(L, guid);
+        lua::settable(L, -3);
+    }
+    lua::pushboolean(L, ok);
+    return 2;
+}
+
+// --- DP_ScanCreatures (0.9.64) -----------------------------------------------------------
+
+// Unit update fields (index after OBJECT_END = 6, x 4): UNIT_FIELD_HEALTH 0x10,
+// UNIT_FIELD_MAXHEALTH 0x16, UNIT_FIELD_FLAGS 0x28, UNIT_DYNAMIC_FLAGS 0x89.
+constexpr uintptr_t DESC_UNIT_HEALTH = 0x16 * 4, DESC_UNIT_MAXHEALTH = 0x1C * 4, DESC_UNIT_FLAGS = 0x2E * 4;
+constexpr uint32_t UNIT_FLAG_IN_COMBAT = 0x80000; // what UnitAffectingCombat reads
+constexpr uint32_t UNIT_DYNFLAG_DEAD = 0x20;
+
+void setBool(lua_State L, const char *k, bool v) {
+    lua::pushstring(L, k);
+    lua::pushboolean(L, v);
+    lua::settable(L, -3);
+}
+
+// The string keys of the table at index t (names -> true), for comparing in C. The
+// pointers are the table's own strings: valid while the table is on the stack.
+std::vector<const char *> g_scan_names;
+void readNames(lua_State L, int t) {
+    g_scan_names.clear();
+    lua::pushnil(L);
+    while (lua::next(L, t)) {
+        if (lua::type(L, -2) == lua::TSTRING) g_scan_names.push_back(lua::tostring(L, -2)); // no conversion: a string
+        lua::pop(L, 1); // the value; the key stays for next
+    }
+}
+bool nameListed(const char *name) {
+    for (const char *n : g_scan_names)
+        if (strcmp(n, name) == 0) return true;
+    return false;
+}
+
+// DP_ScanCreatures(out [, range [, names]]) -> n: the creatures (NPCs) within range yards
+// of you (default 50, as DP_GetNearbyCreatures) into out[1..n] = { guid, name, dead,
+// combat, hp, hpMax, x, y, z }, reusing the tables already there (like
+// DP_ScanGameObjects); entries past n are left as they are. names: a table whose keys
+// are creature names (exact); others are skipped, compared in C before anything is
+// pushed (no string is made for a creature not listed). A bad argument returns 0.
+int __fastcall luaScanCreatures(lua_State L) {
+    int range_type = lua::type(L, 2), names_type = lua::type(L, 3);
+    bool bad = lua::type(L, 1) != lua::TTABLE ||
+               (range_type != lua::TNIL && range_type != lua::TNONE && range_type != lua::TNUMBER) ||
+               (names_type != lua::TNIL && names_type != lua::TNONE && names_type != lua::TTABLE);
+    float range = range_type == lua::TNUMBER ? (float)lua::tonumber(L, 2) : 50.0f, range_sq = range * range;
+    bool filter = names_type == lua::TTABLE;
+    lua::settop(L, 3);
+    int n = 0;
+    uint32_t om = rd<uint32_t>(addr::OBJECT_MANAGER_PTR);
+    uint32_t player = wow::getLocalPlayer();
+    if (!bad && om && player) {
+        if (filter) readNames(L, 3);
+        Vec3 pp = wow::getUnitPosition(player);
+        for (uint32_t cur = rd<uint32_t>(om + addr::OBJECT_LIST_OFFSET); cur != 0 && (cur & 1) == 0;
+             cur = rd<uint32_t>(cur + 0x3C)) {
+            if (!wow::isValidPtr(cur) || rd<uint32_t>(cur + addr::OBJECT_TYPE_OFFSET) != TYPE_UNIT) continue;
+            uint32_t d = wow::getDescriptor(cur);
+            if (!wow::isValidPtr(d)) continue;
+            Vec3 p = wow::getUnitPosition(cur);
+            float dx = p.x - pp.x, dy = p.y - pp.y, dz = p.z - pp.z;
+            if (dx * dx + dy * dy + dz * dz > range_sq) continue;
+            const char *name = wow::getNameByObject(cur);
+            if (filter && (g_scan_names.empty() || !*name || !nameListed(name))) continue;
+            n++;
+            lua::pushnumber(L, n);
+            lua::gettable(L, 1); // out[n]
+            if (lua::type(L, -1) != lua::TTABLE) {
+                lua::pop(L, 1);
+                lua::pushnumber(L, n);
+                lua::newtable(L);
+                lua::settable(L, 1); // out[n] = {}
+                lua::pushnumber(L, n);
+                lua::gettable(L, 1);
+            }
+            char guid[24];
+            snprintf(guid, sizeof guid, "0x%016llX", (unsigned long long)rd<uint64_t>(cur + addr::OBJECT_GUID_OFFSET));
+            uint32_t hp = rd<uint32_t>(d + DESC_UNIT_HEALTH);
+            setField(L, "guid", guid);
+            setField(L, "name", name);
+            setBool(L, "dead", hp == 0 || (rd<uint32_t>(d + addr::DESC_UNIT_DYNAMIC_FLAGS) & UNIT_DYNFLAG_DEAD) != 0);
+            setBool(L, "combat", (rd<uint32_t>(d + DESC_UNIT_FLAGS) & UNIT_FLAG_IN_COMBAT) != 0);
+            setField(L, "hp", (double)hp);
+            setField(L, "hpMax", (double)rd<uint32_t>(d + DESC_UNIT_MAXHEALTH));
+            setField(L, "x", p.x);
+            setField(L, "y", p.y);
+            setField(L, "z", p.z);
+            lua::pop(L, 1);
+        }
+        g_scan_names.clear(); // no pointer into the table kept past the call
+    }
+    lua::settop(L, 0);
+    lua::pushnumber(L, n);
+    return 1;
+}
+
+// DP_UnitLevel(unit or GUID): the level the server sent. The client's UnitLevel
+// returns -1 ("??") for units 10+ levels above you; the descriptor has the real one.
+int __fastcall luaUnitLevel(lua_State L) {
+    if (!lua::isstring(L, 1)) return 0;
+    uint32_t obj = wow::getObjectByGUID(resolveUnit(lua::tostring(L, 1)));
+    if (!obj) return 0;
+    uint32_t type = rd<uint32_t>(obj + addr::OBJECT_TYPE_OFFSET);
+    uint32_t d = wow::getDescriptor(obj);
+    if ((type != TYPE_UNIT && type != 4) || !wow::isValidPtr(d)) return 0;
+    lua::pushnumber(L, rd<uint32_t>(d + DESC_UNIT_LEVEL));
+    return 1;
+}
+
+// DP_UnitTarget(unit or GUID) -> "0x..." GUID of its target, or nil: the
+// target the server sent in the unit's update fields, for any unit the client
+// knows (no need for anyone to target it). nil: unknown or despawned GUID, not
+// a unit, or no target.
+int __fastcall luaUnitTarget(lua_State L) {
+    if (!lua::isstring(L, 1)) return 0;
+    uint32_t obj = wow::getObjectByGUID(resolveUnit(lua::tostring(L, 1)));
+    if (!obj) return 0;
+    uint32_t type = rd<uint32_t>(obj + addr::OBJECT_TYPE_OFFSET);
+    uint32_t d = wow::getDescriptor(obj);
+    if ((type != TYPE_UNIT && type != 4) || !wow::isValidPtr(d)) return 0;
+    uint64_t target = rd<uint64_t>(d + DESC_UNIT_TARGET);
+    if (!target) return 0;
+    char guid[24];
+    snprintf(guid, sizeof guid, "0x%016llX", (unsigned long long)target);
+    lua::pushstring(L, guid);
+    return 1;
+}
+
+// DP_GetModelStats() -> { models, drawn, groundShapes, created, culled, respawned,
+//   deferred, slowUpdates, lastUpdateMs, maxUpdateMs } (0.9.29)
+int __fastcall luaGetModelStats(lua_State L) {
+    int alive = 0, drawn = 0;
+    for (const Model &m : usedSlots())
+        if (m.id) alive++, drawn += m.entity != nullptr;
+    lua::newtable(L);
+    setField(L, "models", (double)alive);
+    setField(L, "drawn", (double)drawn);
+    // 0.9.31: ground shape files: in use, waiting to be freed, made and freed this
+    // session, bytes held; and the game's used address space (MB), to watch the
+    // client's own model cache in a long test.
+    int live = 0, waiting = 0;
+    double bytes = 0;
+    EnterCriticalSection(&g_files_lock);
+    for (const Draped &d : g_draped) {
+        if (d.refs > 0) live++;
+        else waiting++;
+        bytes += (double)(d.file->end - d.file->data);
+    }
+    LeaveCriticalSection(&g_files_lock);
+    setField(L, "groundShapes", (double)live);
+    setField(L, "groundShapesWaiting", (double)waiting);
+    setField(L, "groundShapesMade", (double)g_draped_serial);
+    setField(L, "groundShapesFreed", (double)g_draped_freed);
+    setField(L, "groundShapeKB", bytes / 1024.0);
+    // Attached ground shapes (DP_AttachGroundShape): fits made again, and not made (no
+    // room, entity refused); ground rays cast and answered from the cache.
+    setField(L, "groundRefits", (double)g_ustats.refits);
+    setField(L, "groundRefitMisses", (double)g_ustats.refit_misses);
+    setField(L, "groundRaysCast", (double)g_ground.stats.cast);
+    setField(L, "groundRaysCached", (double)g_ground.stats.cached);
+    setField(L, "groundCacheCells", (double)g_ground.cells.size());
+    // 0.9.64: fits that kept their file (same heights), fits cut short by the frame's ray
+    // budget (made on a later frame), rays not cast for that, DP_UpdateGroundShape
+    // changes, flat meshes built and reused.
+    setField(L, "groundRefitsSame", (double)g_ustats.refits_same);
+    setField(L, "groundFitsPending", (double)g_ustats.fits_pending);
+    setField(L, "groundRaysRefused", (double)g_ground.stats.refused);
+    setField(L, "groundUpdates", (double)g_ustats.updates);
+    setField(L, "groundMeshesBuilt", (double)g_flat_built);
+    setField(L, "groundMeshesReused", (double)g_flat_hits);
+    setField(L, "generatedFiles", (double)g_generated_count);
+    MEMORYSTATUSEX ms = {};
+    ms.dwLength = sizeof ms;
+    if (GlobalMemoryStatusEx(&ms)) setField(L, "addressSpaceMB", (double)(ms.ullTotalVirtual - ms.ullAvailVirtual) / 1048576.0);
+    setField(L, "created", (double)g_ustats.created);
+    setField(L, "culled", (double)g_ustats.culled);
+    setField(L, "respawned", (double)g_ustats.respawned);
+    setField(L, "deferred", (double)g_ustats.deferred);
+    setField(L, "slowUpdates", (double)g_ustats.slow);
+    setField(L, "lastUpdateMs", g_ustats.last_ms);
+    setField(L, "maxUpdateMs", g_ustats.max_ms);
+    // 0.9.58: the pool, refusals since the game started, models by addon.
+    setField(L, "capacity", (double)g_pool.capacity);
+    setField(L, "addonCap", (double)g_pool.addonCap());
+    setField(L, "peak", (double)g_pool.peak);
+    lua::pushstring(L, "refusals");
+    lua::newtable(L);
+    for (int r = 0; r < modelpool::R_COUNT; r++) setField(L, modelpool::reasonText(r), (double)g_pool.refusals[r]);
+    lua::settable(L, -3);
+    int adrawn[modelpool::ADDONS] = {};
+    for (const Model &m : usedSlots())
+        if (m.id && m.entity && m.addon >= 0) adrawn[m.addon]++;
+    lua::pushstring(L, "byAddon");
+    lua::newtable(L);
+    for (int i = 0; i < g_pool.n; i++) {
+        const modelpool::Addon &a = g_pool.a[i];
+        lua::pushstring(L, a.name);
+        lua::newtable(L);
+        setField(L, "models", (double)a.models);
+        setField(L, "drawn", (double)adrawn[i]);
+        setField(L, "refused", (double)a.refused);
+        setField(L, "spawned", (double)a.spawned);
+        lua::settable(L, -3);
+    }
+    lua::settable(L, -3);
+    return 1;
+}
+
+// x, y, z, facing (radians, 0 = +x), bounding radius (yards, scaled)
+int __fastcall luaUnitWorldPosition(lua_State L) {
+    Vec3 p;
+    float facing = 0, bounding = 0;
+    if (!unitPosition(argUnit(L, 1), &p, &facing, &bounding)) return 0;
+    lua::pushnumber(L, p.x);
+    lua::pushnumber(L, p.y);
+    lua::pushnumber(L, p.z);
+    lua::pushnumber(L, facing);
+    lua::pushnumber(L, bounding);
+    return 5;
+}
+
+// --- Hooks (only when world markers does not already own them) --------------------------------
+
+typedef void(__fastcall *WorldUpdateFn)(uint32_t);
+WorldUpdateFn o_worldUpdate;
+void __fastcall worldUpdateDetour(uint32_t frame) {
+    models::onWorldUpdate();
+    o_worldUpdate(frame);
+}
+typedef void(__stdcall *WorldCleanupFn)();
+WorldCleanupFn o_worldCleanup;
+void __stdcall worldCleanupDetour() {
+    models::onWorldCleanup();
+    o_worldCleanup();
+}
+
+// --- Hitbox selection circle ---------------------------------------------------------------
+
+typedef void(__fastcall *RenderCircleFn)(uint32_t unit, int edx);
+RenderCircleFn o_renderCircle;
+
+void __fastcall renderCircleDetour(uint32_t unit, int edx) {
+    int mode = g_hitbox_circle;
+    uint32_t d = mode ? wow::getDescriptor(unit) : 0;
+    if (!wow::isValidPtr(d)) return o_renderCircle(unit, edx);
+    float hitbox = rd<float>(d + (mode == 2 ? addr::DESC_UNIT_BOUNDING_RADIUS : addr::DESC_UNIT_COMBAT_REACH));
+    float scale = rd<float>(d + addr::DESC_SCALE_X);
+    // Unset or odd values: keep the game's circle.
+    if (!(hitbox > 0.05f && hitbox < 200.0f) || !(scale > 0.01f && scale < 100.0f)) return o_renderCircle(unit, edx);
+    float *radius = (float *)(uintptr_t)(unit + UNIT_SELECTION_RADIUS);
+    float saved = *radius;
+    *radius = hitbox / scale; // the field values are already scaled; the game multiplies by scale again
+    o_renderCircle(unit, edx);
+    *radius = saved;
+}
+
+} // namespace
+
+volatile int g_hitbox_circle = 1;
+
+const EmbeddedFile *findGeneratedFile(const char *path) {
+    if (!g_module_active[MOD_MODELS] || path == nullptr || !startsWithNoCase(path, "Spells\\DPRing")) return nullptr;
+    const EmbeddedFile *out = nullptr;
+    EnterCriticalSection(&g_files_lock);
+    if (equalsNoCase(path, ringmodel::TEXTURE_PATH)) {
+        if (!g_texture.data) {
+            if (EmbeddedFile *f = keep(ringmodel::TEXTURE_PATH, ringmodel::ringTexture())) g_texture = *f;
+        }
+        out = g_texture.data ? &g_texture : nullptr;
+    } else if (equalsNoCase(path, ringmodel::FILL_TEXTURE_PATH)) {
+        if (!g_fill_texture.data) {
+            if (EmbeddedFile *f = keep(ringmodel::FILL_TEXTURE_PATH, ringmodel::fillTexture())) g_fill_texture = *f;
+        }
+        out = g_fill_texture.data ? &g_fill_texture : nullptr;
+    } else if (startsWithNoCase(path, DRAPED_PREFIX)) {
+        // Ground shapes (0.9.31): only the files still kept; a freed one is not served.
+        for (const Draped &d : g_draped)
+            if (equalsNoCase(path, d.path.c_str())) {
+                out = d.file;
+                break;
+            }
+    } else {
+        for (int i = 0; i < g_generated_count && !out; i++)
+            if (equalsNoCase(path, g_generated[i]->path)) out = g_generated[i];
+        float radius = 0;
+        unsigned int rgba = 0;
+        int used = 0;
+        const char *rest = path + strlen("Spells\\DPRing");
+        if (!out && g_generated_count < MAX_GENERATED && sscanf(rest, "_%f_%8x%n", &radius, &rgba, &used) == 2 &&
+            equalsNoCase(rest + used, ".m2") && radius >= MIN_RING && radius <= MAX_RING) {
+            ringmodel::Rgba c = {(float)(rgba >> 24) / 255.0f, (float)((rgba >> 16) & 0xFF) / 255.0f,
+                                 (float)((rgba >> 8) & 0xFF) / 255.0f, (float)(rgba & 0xFF) / 255.0f};
+            if (EmbeddedFile *f = keep(path, ringmodel::ringModel(radius, c))) out = g_generated[g_generated_count++] = f;
+        }
+        float back = 0;
+        if (!out && g_generated_count < MAX_GENERATED &&
+            sscanf(rest, "D_%f_%f_%8x%n", &radius, &back, &rgba, &used) == 3 && equalsNoCase(rest + used, ".m2") &&
+            radius >= MIN_RING && radius <= MAX_RING && back >= 0 && back <= radius) {
+            ringmodel::Rgba c = {(float)(rgba >> 24) / 255.0f, (float)((rgba >> 16) & 0xFF) / 255.0f,
+                                 (float)((rgba >> 8) & 0xFF) / 255.0f, (float)(rgba & 0xFF) / 255.0f};
+            if (EmbeddedFile *f = keep(path, ringmodel::dRingModel(radius, back, c)))
+                out = g_generated[g_generated_count++] = f;
+        }
+        ringmodel::ShapeSpec spec;
+        if (!out && g_generated_count < MAX_GENERATED && parseShapePath(rest, &spec)) {
+            if (EmbeddedFile *f = keep(path, ringmodel::filledModel(spec))) out = g_generated[g_generated_count++] = f;
+        }
+    }
+    LeaveCriticalSection(&g_files_lock);
+    return out;
+}
+
+void onWorldUpdate() {
+    if (g_module_active[MOD_MODELS]) tick();
+}
+
+void onWorldCleanup() {
+    if (g_module_active[MOD_MODELS]) destroyEntities(); // definitions stay, respawned on the next update
+}
+
+void setAddonCap(int pct) { g_pool.capPct = pct; }
+int addonCap() { return g_pool.capPct; }
+
+bool install(bool world_hooks_shared) {
+    InitializeCriticalSection(&g_files_lock);
+    g_pool.capacity = MAX_MODELS;
+    bool ok = hook(FN_RENDER_SELECTION_CIRCLE, &renderCircleDetour, &o_renderCircle, "RenderSelectionCircle");
+    if (world_hooks_shared) return ok; // worldmarkers' detours call onWorldUpdate / onWorldCleanup
+    ok &= hook(FN_ON_WORLD_UPDATE, &worldUpdateDetour, &o_worldUpdate, "OnWorldUpdate (models)");
+    ok &= hook(FN_CLEANUP_WORLD_AND_ENTITIES, &worldCleanupDetour, &o_worldCleanup, "CleanupWorldAndEntities (models)");
+    return ok;
+}
+
+void registerLua() {
+    // 0.9.58: the last session's pool use, for raid logs.
+    if (g_pool.peak || g_pool.refusals[modelpool::R_POOL_FULL] || g_pool.refusals[modelpool::R_ADDON_CAP]) {
+        char who[256] = "";
+        size_t k = 0;
+        for (int i = 0; i < g_pool.n && k < sizeof who - 64; i++)
+            if (g_pool.a[i].spawned)
+                k += (size_t)snprintf(who + k, sizeof who - k, "%s%s %u (%u refused)", k ? ", " : "", g_pool.a[i].name,
+                                      g_pool.a[i].spawned, g_pool.a[i].refused);
+        LOG("models: so far: peak %d of %d models alive (addon cap %d), max update %.2f ms; refused: %u pool full, "
+            "%u addon cap, %u ground shapes full; spawned by %s",
+            g_pool.peak, g_pool.capacity, g_pool.addonCap(), g_ustats.max_ms, g_pool.refusals[modelpool::R_POOL_FULL],
+            g_pool.refusals[modelpool::R_ADDON_CAP], g_pool.refusals[modelpool::R_GROUND_FULL], k ? who : "no addon");
+    }
+    removeAll();
+    lua::registerFunction("DP_SpawnModel", &luaSpawnModel);
+    lua::registerFunction("DP_SetModelPosition", &luaSetModelPosition);
+    lua::registerFunction("DP_AttachModel", &luaAttachModel);
+    lua::registerFunction("DP_RemoveModel", &luaRemoveModel);
+    lua::registerFunction("DP_RemoveAllModels", &luaRemoveAllModels);
+    lua::registerFunction("DP_ModelExists", &luaModelExists);
+    lua::registerFunction("DP_RingModelPath", &luaRingModelPath);
+    lua::registerFunction("DP_DRingModelPath", &luaDRingModelPath);
+    lua::registerFunction("DP_GetNearbyCreatures", &luaGetNearbyCreatures);
+    lua::registerFunction("DP_ScanCreatures", &luaScanCreatures);
+    lua::registerFunction("DP_UnitWorldPosition", &luaUnitWorldPosition);
+    lua::registerFunction("DP_UnitLevel", &luaUnitLevel);
+    lua::registerFunction("DP_UnitTarget", &luaUnitTarget);
+    lua::registerFunction("DP_GetModelStats", &luaGetModelStats);
+    lua::registerFunction("DP_ShapeModelPath", &luaShapeModelPath);
+    lua::registerFunction("DP_SpawnGroundShape", &luaSpawnGroundShape);
+    lua::registerFunction("DP_AttachGroundShape", &luaAttachGroundShape);
+    lua::registerFunction("DP_UpdateGroundShape", &luaUpdateGroundShape);
+    lua::registerFunction("DP_GroundHeight", &luaGroundHeight);
+    lua::registerFunction("DP_GetAreaEffects", &luaGetAreaEffects);
+    lua::registerFunction("DP_ScanAreaEffects", &luaScanAreaEffects);
+    lua::registerFunction("DP_GetGameObjects", &luaGetGameObjects);
+    lua::registerFunction("DP_ScanGameObjects", &luaScanGameObjects);
+}
+
+void remove() { destroyEntities(); }
+
+} // namespace models

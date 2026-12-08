@@ -1,0 +1,42 @@
+{
+  "name": "v1-defaults",
+  "game": "D:\\OctoWoW",
+  "recording": "2026-11-26_195731.bin",
+  "fight": 4,
+  "run_s": 130,
+  "login_run_s": 160,
+  "stall_min": 8,
+  "cfg": {
+    "framestats": 1, "wr_counters": 1, "wr_deep": 0, "wr_m2": 0,
+    "scripttime": 0, "alloctrack": 0, "watchdog": 0, "tracy": 0,
+    "capi_cbtime": 0, "capi_count": 0, "netplay_modsample": 0, "netplay_wd_ms": 0,
+    "pfui_ab": 31,
+
+    "uimerge": 1, "chunkcull": 1, "m2animlod": 1, "methodcache": 1, "hiddenunitevents": 1,
+    "visibleitem_skipui": 1, "framelevel": 1, "layoutqueue": 1, "luastrings": 1, "strlit": 1,
+    "allocidx": 1, "gcdefer": 1, "uifixes": 1, "weakfix": 1, "strbuf": 1,
+    "inflate": 1, "filecache": 1, "luacache": 1, "loadsleep": 1, "walkskip": 1, "loadbar": 1,
+    "m2anim_threads": 3, "mousepick_ms": 50, "gcdefer_group": 1,
+
+    "shadow_particlefill": 0, "fxcache": 0, "luavm": 0, "luahget": 0, "wmosort": 0, "chunkthrottle": 0,
+    "rostercoalesce": 0, "coalesce_aura": 0, "coalesce_health": 0, "coalesce_power": 0, "coalesce_bags": 0
+  },
+  "experiments": [
+    { "name": "cand-render", "mode": "session", "runs": 12, "sessions": 2,
+      "variants": ["base", "shadow_particlefill=1", "fxcache=1", "wmosort=1", "chunkthrottle=1", "luavm=1 luahget=1"] },
+    { "name": "cand-events", "mode": "session", "runs": 12, "sessions": 2,
+      "variants": ["base", "rostercoalesce=1", "coalesce_aura=1", "coalesce_health=1", "coalesce_power=1", "coalesce_bags=1"] },
+    { "name": "m2anim_threads", "mode": "login", "runs": 6, "variants": ["base", "m2anim_threads=0"] },
+    { "name": "mousepick_ms", "mode": "login", "runs": 6, "variants": ["base", "mousepick_ms=0"] },
+    { "name": "loo-a", "mode": "session", "runs": 12, "sessions": 2,
+      "variants": ["base", "uimerge=0", "chunkcull=0", "m2animlod=0", "methodcache=0", "hiddenunitevents=0"] },
+    { "name": "loo-b", "mode": "session", "runs": 12, "sessions": 2,
+      "variants": ["base", "visibleitem_skipui=0", "framelevel=0", "layoutqueue=0", "luastrings=0", "strlit=0"] },
+    { "name": "loo-c", "mode": "session", "runs": 10, "sessions": 2,
+      "variants": ["base", "allocidx=0", "gcdefer=0", "uifixes=0", "weakfix=0"] },
+    { "name": "gcdefer_group", "mode": "login", "runs": 6, "variants": ["base", "gcdefer_group=0"] },
+    { "name": "loading", "mode": "login", "runs": 6,
+      "variants": ["base", "inflate=0 filecache=0 luacache=0 loadsleep=0 walkskip=0 loadbar=0"] },
+    { "name": "strbuf", "mode": "login", "runs": 6, "variants": ["base", "strbuf=0"] }
+  ]
+}
