@@ -12,10 +12,10 @@ The newest stable release is selected by publication date; projects with only pr
 
 ## Automatic checks
 
-- **Discover new client mods:** nightly at 01:23 UTC (02:23 in Copenhagen winter time, 03:23 in summer). Reads the site's published shared `addons.json`; adds new DLL-section entries and new repository links. Retries fetch errors. Existing mirrors are refreshed by the weekly job. A new catalogue entry will be discovered after the site's next successful snapshot publication.
+- **Discover new client mods:** nightly at 01:23 UTC (02:23 in Copenhagen winter time, 03:23 in summer). Reads the site's published shared `addons.json`; adds new DLL-section entries and new repository links. Retries fetch errors and unavailable upstreams. Existing mirrors are refreshed by the weekly job. A new catalogue entry will be discovered after the site's next successful snapshot publication.
 - **Update covered mirrors:** Sundays at 02:41 UTC (03:41 winter / 04:41 summer in Copenhagen). Reconciles the list, checks current source commits, and archives the latest published release and its assets. Source-tag archives and assets without trusted SHA-256 digests are downloaded again to detect replacements. Replaced files move into `revisions/<old-sha256>/`.
 - Both workflows have a **Run workflow** button. A shared writer lock prevents concurrent commits. Unchanged content produces no commit. GitHub schedule times are best effort, not an exact-time guarantee.
-- A removed listing or link is marked inactive but its backup is retained. Upstream failures preserve the last successful component and fail the run visibly. Other successful components are still saved.
+- A removed listing or link is marked inactive but its backup is retained. When a repository, file, or release becomes unavailable, the workflow reports it, verifies the last successful snapshot, and retries on later runs. First-time mirror failures and integrity errors fail the run. Other successful components are still saved.
 
 ## Copying to your local Git server
 
@@ -36,7 +36,7 @@ GitHub Actions deliberately checks out LFS pointers rather than downloading all 
 
 ## Configuration
 
-`config.json` selects the catalogue, source overrides, extra companion repositories and intentionally excluded sources. `excludedSources` is keyed by stable site ID; an excluded upstream is removed from the registry and skipped even while it remains in the published catalogue. Remove its existing folder when applying an exclusion. To retain a verified snapshot while suspending upstream checks, add its original URL and a reason to `pausedSources`. Remove that entry to resume checks on the next run. Automation code, tests and registry data live under `.github/`; `.github/state/registry.json` maps stable site IDs and upstream URLs to persistent folders, while `.github/state/objects.json` records unique content hashes and cumulative logical bytes. `mirror.json` and `SHA256SUMS` record component provenance and integrity.
+`config.json` selects the catalogue, source overrides, extra companion repositories and intentionally excluded sources. `excludedSources` is keyed by stable site ID; an excluded upstream is removed from the registry and skipped even while it remains in the published catalogue. Remove its existing folder when applying an exclusion. Automation code, tests and registry data live under `.github/`; `.github/state/registry.json` maps stable site IDs and upstream URLs to persistent folders, while `.github/state/objects.json` records unique content hashes and cumulative logical bytes. `mirror.json` and `SHA256SUMS` record component provenance and integrity.
 
 PerfBoost's individually linked backup files are scoped file mirrors rather than copies of the entire unrelated backup repository. No1600x1200 is scoped to its DLL. SuperAPI and PandaConquest Companion are explicitly included with their parent entries. New source hosts or unusual URL formats produce an unsupported status until a provider or override is added.
 

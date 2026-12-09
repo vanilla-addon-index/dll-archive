@@ -682,8 +682,8 @@
             "url": "https://octowow.st/git/octoadmin/LeviFix",
             "api": "https://octowow.st/git/api/v1/repos/octoadmin/LeviFix"
           },
-          "status": "paused",
-          "error": "Upstream repository currently returns HTTP 404. Last verified snapshot retained.",
+          "status": "unavailable",
+          "error": "HTTP 404: https://octowow.st/git/api/v1/repos/octoadmin/LeviFix",
           "active": true,
           "license": "MIT"
         }

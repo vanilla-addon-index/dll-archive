@@ -28,7 +28,7 @@ See [OPERATIONS.md](OPERATIONS.md) for backup, schedules and recovery.
 | [No1600x1200](No1600x1200/) | DLL | 1 | mirrored |
 | [VanillaMultiMonitorFix](VanillaMultiMonitorFix/) | DLL | 1 | mirrored |
 | [Interact](Interact/) | DLL | 1 | mirrored |
-| [LeviFix](LeviFix/) | DLL | 1 | paused |
+| [LeviFix](LeviFix/) | DLL | 1 | unavailable |
 | [WeirdUtils](WeirdUtils/) | DLL | 1 | mirrored |
 | [WowPresence](WowPresence/) | DLL | 1 | mirrored |
 | [Modernization-Tool](Modernization-Tool/) | Util | 1 | mirrored |

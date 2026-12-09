@@ -41,16 +41,6 @@ export function reconcile(registry,rows,config){
    c.active=true;
   }
  }
- for(const e of entries)for(const c of e.components){
-  const reason=config.pausedSources?.[c.originalUrl];
-  if(reason){
-   c.status='paused';
-   c.error=reason;
-  }else if(c.status==='paused'){
-   c.status='new';
-   c.error=null;
-  }
- }
  return {version:1,entries:entries.sort((a,b)=>a.id-b.id)};
 }
 
@@ -109,7 +99,7 @@ export async function syncComponent(root,e,c,config,objects,provider=upstream){
   if(c.source.kind==='repository'){
    const info=await provider.sourceInfo(c.source);
    checkout=await provider.temporaryCheckout(c.source);
-   const docs=await rootDocs(checkout.root);c.license=detectLicense(docs,info.license)??'Unspecified';
+   const docs=await rootDocs(checkout.root);const license=detectLicense(docs,info.license)??'Unspecified';
    const list=selectReleases(await provider.releases(c.source),config.releaseScope);
    stage=await fs.mkdtemp(path.join(os.tmpdir(),'dll-mirror-stage-'));const work=path.join(stage,'component');
    if(await exists(dest))await fs.cp(dest,work,{recursive:true});else await fs.mkdir(work,{recursive:true});
@@ -150,7 +140,7 @@ export async function syncComponent(root,e,c,config,objects,provider=upstream){
     const metadata={id:release.id,tag:release.tag,name:release.name,body:release.body,published:release.published,prerelease:release.prerelease,url:release.url};
     await write(path.join(dir,'release.json'),json(metadata));state.releases[release.id]=saved;
    }
-   c.status='mirrored';c.error=null;
+   c.license=license;c.status='mirrored';c.error=null;
   }else{
    stage=await fs.mkdtemp(path.join(os.tmpdir(),'dll-mirror-stage-'));const work=path.join(stage,'component');
    if(await exists(dest))await fs.cp(dest,work,{recursive:true});else await fs.mkdir(work,{recursive:true});
@@ -166,7 +156,12 @@ export async function syncComponent(root,e,c,config,objects,provider=upstream){
   // Replace only owned component content. Root components can also have sibling components and the project README.
   await fs.mkdir(dest,{recursive:true});
   for(const name of ['source','releases','mirror.json','SHA256SUMS']){if(await exists(path.join(work,name))){await fs.rm(path.join(dest,name),{recursive:true,force:true});await fs.rename(path.join(work,name),path.join(dest,name));}}
- }catch(error){Object.keys(objects).forEach(k=>delete objects[k]);Object.assign(objects,originalObjects);c.status='error';c.error=error.message;}
+ }catch(error){
+  Object.keys(objects).forEach(k=>delete objects[k]);Object.assign(objects,originalObjects);
+  const hasSnapshot=Boolean(previous.commit||previous.file);
+  c.status=hasSnapshot&&error instanceof upstream.UpstreamUnavailableError?'unavailable':'error';
+  c.error=error.message;
+ }
  finally{if(checkout?.temp)await fs.rm(checkout.temp,{recursive:true,force:true});if(stage)await fs.rm(stage,{recursive:true,force:true});}
 }
 
@@ -185,7 +180,7 @@ export async function render(root,registry){
 
 export async function verify(root,registry){
  let count=0;const errors=[];
- for(const e of registry.entries)for(const c of e.components){const dir=componentDir(root,e,c);let text;try{text=await fs.readFile(path.join(dir,'SHA256SUMS'),'utf8');}catch(err){if(err.code==='ENOENT'){if(['mirrored','source-only','paused'].includes(c.status))errors.push(`${e.name}: missing checksums`);continue;}throw err;}
+ for(const e of registry.entries)for(const c of e.components){const dir=componentDir(root,e,c);let text;try{text=await fs.readFile(path.join(dir,'SHA256SUMS'),'utf8');}catch(err){if(err.code==='ENOENT'){if(['mirrored','source-only','paused','unavailable'].includes(c.status))errors.push(`${e.name}: missing checksums`);continue;}throw err;}
   for(const line of text.trim().split('\n').filter(Boolean)){const m=line.match(/^([a-f0-9]{64})  (.+)$/);if(!m){errors.push('Invalid checksum line');continue;}const full=path.resolve(dir,m[2]);if(!full.startsWith(path.resolve(dir)+path.sep)){errors.push('Unsafe checksum path');continue;}try{const data=await fs.readFile(full);const pointer=process.env.ARCHIVE_ALLOW_LFS_POINTERS==='1'&&data.toString().match(/^version https:\/\/git-lfs.github.com\/spec\/v1\r?\noid sha256:([a-f0-9]{64})\r?\nsize \d+\r?\n$/);if((pointer?pointer[1]:hash(data))!==m[1])errors.push(`${e.name}: checksum mismatch ${m[2]}`);else count++;}catch{errors.push(`${e.name}: missing ${m[2]}`);}}
  }
  if(errors.length)throw new Error(errors.slice(0,20).join('\n'));return count;
@@ -196,25 +191,26 @@ async function main(){
  const config=await readJson(path.join(root,'config.json'));let registry=await readJson(path.join(root,'.github/state/registry.json'),{version:1,entries:[]});
  if(mode==='verify'){console.log(`Verified ${await verify(root,registry)} archived files.`);return;}
  const rows=await upstream.request(config.catalogue,{json:true,maxBytes:30*1024*1024});registry=reconcile(registry,rows,config);
- const objects=await readJson(path.join(root,'.github/state/objects.json'),{});let failures=0;
+ const objects=await readJson(path.join(root,'.github/state/objects.json'),{});let failures=0,unavailable=0;
  for(const e of registry.entries)for(const c of e.components){
-  if(c.status==='paused')continue;
-  if(mode==='discover'&&!['new','error'].includes(c.status))continue;
+  if(mode==='discover'&&!['new','error','paused','unavailable'].includes(c.status))continue;
   console.log(`${mode}: ${e.name}${c.folder?'/'+c.folder:''}`);
   await syncComponent(root,e,c,config,objects);
-  if(c.status==='error')failures++;console.log(`  ${c.status}${c.error?': '+c.error:''}`);
+  if(c.status==='error')failures++;
+  if(c.status==='unavailable')unavailable++;
+  console.log(`  ${c.status}${c.error?': '+c.error:''}`);
   // Checkpoint successful components so an interrupted bootstrap can resume.
   await write(path.join(root,'.github/state/registry.json'),json(registry));await write(path.join(root,'.github/state/objects.json'),json(objects));
  }
  await render(root,registry);await write(path.join(root,'.github/state/registry.json'),json(registry));await write(path.join(root,'.github/state/objects.json'),json(objects));
- const verified=await verify(root,registry);console.log(`Verified ${verified} files. ${failures} source errors.`);
+ const verified=await verify(root,registry);console.log(`Verified ${verified} files. ${failures} source errors. Unavailable upstreams with verified snapshots: ${unavailable}.`);
  // Catch nonstandard oversized files before committing; ordinary release/binary extensions are already LFS tracked.
  if(process.env.ARCHIVE_TRACK_LARGE==='1'){
   for(const e of registry.entries){async function walk(dir){for(const ent of await fs.readdir(dir,{withFileTypes:true})){const p=path.join(dir,ent.name);if(ent.isDirectory())await walk(p);else if((await fs.stat(p)).size>=50*1024*1024)execFileSync('git',['lfs','track','--filename',path.relative(root,p).split(path.sep).join('/')],{cwd:root});}}await walk(path.join(root,e.folder));}
  }
- const summary=`Archive: ${registry.entries.length} entries; ${verified} verified files; ${failures} fetch errors.\n`;
+ const summary=`Archive: ${registry.entries.length} entries; ${verified} verified files; ${failures} source errors. Unavailable upstreams with verified snapshots: ${unavailable}.\n`;
  if(process.env.GITHUB_STEP_SUMMARY)await fs.appendFile(process.env.GITHUB_STEP_SUMMARY,summary);
- // Commit partial successes in the workflow, then report a failing run for actual fetch errors.
+ // Commit partial successes in the workflow, then report a failing run for unresolved source errors.
  if(failures)process.exitCode=2;
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1;});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {safeName,parseSource,httpsUrl} from '../scripts/providers.mjs';
+import {safeName,parseSource,httpsUrl,request,UpstreamUnavailableError} from '../scripts/providers.mjs';
 import {selectReleases,reconcile,syncComponent,verify,hash,detectLicense} from '../scripts/archive.mjs';
 
 const config={maxArchiveBytes:10000000,maxFileBytes:1000000,overrides:{},extraSources:{}};
@@ -103,4 +103,50 @@ test('upstream Git rules are preserved inertly without changing or hiding archiv
  assert.equal(await fs.readFile(path.join(root,'project/source/.gitignore.upstream'),'utf8'),'README.md\n');
  assert.equal(await fs.readFile(path.join(root,'project/source/.gitattributes.upstream'),'utf8'),'* text=auto\n');
  await assert.rejects(fs.stat(path.join(root,'project/source/.gitattributes')),{code:'ENOENT'});
+});
+
+test('upstream transport errors are distinct from invalid responses and file limits',async t=>{
+ const url='https://example.com/archive';
+ const fetch=t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:404}));
+ await assert.rejects(request(url),UpstreamUnavailableError);
+ fetch.mock.mockImplementation(async()=>new Response(null,{status:503}));
+ await assert.rejects(request(url),UpstreamUnavailableError);
+ fetch.mock.mockImplementation(async()=>{throw new TypeError('fetch failed');});
+ await assert.rejects(request(url),UpstreamUnavailableError);
+ fetch.mock.mockImplementation(async()=>new Response(null,{status:400}));
+ await assert.rejects(request(url),{constructor:Error,message:/HTTP 400/});
+ fetch.mock.mockImplementation(async()=>new Response('oversized'));
+ await assert.rejects(request(url,{maxBytes:1}),{constructor:Error,message:/file limit/});
+});
+
+test('unavailable release preserves the existing mirror and is retried successfully',async t=>{
+ const root=await fixture(t),{api,state}=provider();
+ const entry={folder:'Project',name:'Project'},component={folder:'',source:parseSource('https://github.com/example/project'),originalUrl:'https://github.com/example/project'};
+ const registry={entries:[{...entry,components:[component]}]},objects={};
+ const download=api.request;
+ api.request=async()=>{throw new UpstreamUnavailableError('HTTP 503');};
+ await syncComponent(root,entry,component,config,objects,api);
+ assert.equal(component.status,'error');
+
+ api.request=download;
+ await syncComponent(root,entry,component,config,objects,api);
+ assert.equal(component.status,'mirrored');
+ const snapshot=await fs.readFile(path.join(root,'Project/mirror.json'),'utf8'),ledger={...objects};
+ state.commit='b'.repeat(40);
+ state.source='updated source';
+ api.request=async()=>{throw new UpstreamUnavailableError('HTTP 503');};
+ await syncComponent(root,entry,component,config,objects,api);
+ assert.equal(component.status,'unavailable');
+ assert.equal(await fs.readFile(path.join(root,'Project/mirror.json'),'utf8'),snapshot);
+ assert.deepEqual(objects,ledger);
+ assert.equal(await verify(root,registry),3);
+ await fs.rm(path.join(root,'Project/SHA256SUMS'));
+ await assert.rejects(verify(root,registry),/missing checksums/);
+
+ api.request=download;
+ await syncComponent(root,entry,component,config,objects,api);
+ assert.equal(component.status,'mirrored');
+ assert.equal(component.error,null);
+ assert.equal(await fs.readFile(path.join(root,'Project/source/README.md'),'utf8'),'updated source');
+ assert.equal(await verify(root,registry),3);
 });

@@ -28,8 +28,5 @@
       "https://octowow.st/git/lightblade/ClassicAPI"
     ]
   },
-  "pausedSources": {
-    "https://octowow.st/git/octoadmin/LeviFix": "Upstream repository currently returns HTTP 404. Last verified snapshot retained."
-  },
   "releaseScope": "latest"
 }

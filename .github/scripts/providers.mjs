@@ -6,6 +6,17 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 const exec = promisify(execFile);
 
+export class UpstreamUnavailableError extends Error {}
+
+function isUnavailableStatus(status){
+ return [401,403,404,408,410,429].includes(status)||(status>=500&&status<600);
+}
+
+function throwNetworkFailure(error,u){
+ if(!(error instanceof TypeError)&&!['AbortError','TimeoutError'].includes(error.name))throw error;
+ throw new UpstreamUnavailableError(`Network error: ${u.origin}${u.pathname}`,{cause:error});
+}
+
 export function safeName(value) {
  const name=String(value).normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/[ .]+$/g,'').trim();
  if(!name || name==='.' || name==='..') throw new Error('Empty or unsafe name');
@@ -34,11 +45,19 @@ export async function request(url,{json=false,maxBytes=2**31}={}) {
   const u=httpsUrl(url);const headers={'User-Agent':'vanilla-addon-index-dll-archive'};
   const token=process.env.GH_TOKEN??process.env.GITHUB_TOKEN;
   if(u.hostname==='api.github.com' && token)headers.Authorization=`Bearer ${token}`;
-  const r=await fetch(u,{headers,redirect:'manual',signal:AbortSignal.timeout(600000)});
+  const r=await fetch(u,{headers,redirect:'manual',signal:AbortSignal.timeout(600000)}).catch(error=>throwNetworkFailure(error,u));
   if([301,302,303,307,308].includes(r.status)){url=new URL(r.headers.get('location'),u).href;continue;}
-  if(!r.ok)throw new Error(`HTTP ${r.status}: ${u.origin}${u.pathname}`);
+  if(!r.ok){
+   const message=`HTTP ${r.status}: ${u.origin}${u.pathname}`;
+   if(isUnavailableStatus(r.status))throw new UpstreamUnavailableError(message);
+   throw new Error(message);
+  }
   if(Number(r.headers.get('content-length'))>maxBytes)throw new Error('Download exceeds file limit');
-  const parts=[];let bytes=0;for await(const chunk of r.body){bytes+=chunk.length;if(bytes>maxBytes)throw new Error('Download exceeds file limit');parts.push(chunk);}
+  if(!r.body)throw new Error('Empty download response');
+  const parts=[];let bytes=0;
+  try{
+   for await(const chunk of r.body){bytes+=chunk.length;if(bytes>maxBytes)throw new Error('Download exceeds file limit');parts.push(chunk);}
+  }catch(error){throwNetworkFailure(error,u);}
   const data=Buffer.concat(parts);return json?JSON.parse(data.toString('utf8')):data;
  }
  throw new Error('Too many redirects');
@@ -57,11 +76,24 @@ const gitEnv=()=>Object.fromEntries(Object.entries({...process.env,GIT_TERMINAL_
 async function git(args,cwd) {
  return (await exec('git',['-c','credential.helper=','-c','core.hooksPath=/dev/null','-c','protocol.file.allow=never','-c','protocol.ext.allow=never',...args],{cwd,env:gitEnv(),maxBuffer:20*1024*1024,timeout:600000})).stdout.trim();
 }
+async function fetchGit(args,cwd){
+ try{return await git(args,cwd);}
+ catch(error){
+  const stderr=error.stderr??'';
+  const status=Number(stderr.match(/requested url returned error: (\d{3})\b/i)?.[1]);
+  const accessFailure=/repository not found|couldn't find remote ref|could not read username|authentication failed/i;
+  const connectionFailure=/could not resolve (host|proxy)|failed to connect|connection (reset|timed out|refused)|network is unreachable|operation timed out/i;
+  if((error.killed&&error.signal==='SIGTERM')||isUnavailableStatus(status)||accessFailure.test(stderr)||connectionFailure.test(stderr)){
+   throw new UpstreamUnavailableError('Git could not access upstream',{cause:error});
+  }
+  throw error;
+ }
+}
 export async function checkout(source,destination,depth=0) {
  if(depth>10)throw new Error('Submodule nesting limit');
  if(source.host!=='github.com')return archiveCheckout(source,destination,depth);
- await git(['-c','core.symlinks=false','clone','--depth','1','--no-tags',source.url+'.git',destination]);
- if(source.ref){await git(['fetch','--depth','1','origin',source.ref],destination);await git(['checkout','--detach','FETCH_HEAD'],destination);}
+ await fetchGit(['-c','core.symlinks=false','clone','--depth','1','--no-tags',source.url+'.git',destination]);
+ if(source.ref){await fetchGit(['fetch','--depth','1','origin',source.ref],destination);await git(['checkout','--detach','FETCH_HEAD'],destination);}
  const commit=await git(['rev-parse','HEAD'],destination);
  // Check submodule transports before Git contacts them. Relative URLs stay on the same public HTTPS host.
  const roots=[destination];
@@ -69,7 +101,7 @@ export async function checkout(source,destination,depth=0) {
   if(depth>10)throw new Error('Submodule nesting limit');
   let text;try{text=await fs.readFile(path.join(dir,'.gitmodules'),'utf8');}catch(e){if(e.code==='ENOENT')return;throw e;}
   for(const line of text.split('\n')){const m=line.match(/^\s*url\s*=\s*(.+?)\s*$/);if(m&&!m[1].startsWith('../')&&!m[1].startsWith('./'))httpsUrl(m[1]);}
-  await git(['submodule','update','--init','--depth','1'],dir);
+  await fetchGit(['submodule','update','--init','--depth','1'],dir);
   let output;try{output=await git(['config','--file','.gitmodules','--get-regexp','^submodule\..*\.path$'],dir);}catch(e){if(e.code===1)return;throw e;}
   const paths=output.split('\n').filter(Boolean).map(x=>x.slice(x.indexOf(' ')+1));
   for(const p of paths){const full=path.resolve(dir,p);if(!full.startsWith(path.resolve(dir)+path.sep))throw new Error('Unsafe submodule path');roots.push(full);await modules(full,depth+1);}
@@ -82,8 +114,8 @@ export async function checkout(source,destination,depth=0) {
   for(const item of listing.split('\0'))if(item.startsWith('120000 ')){const relative=item.slice(item.indexOf('\t')+1),file=path.resolve(dir,relative);if(!file.startsWith(path.resolve(dir)+path.sep))throw new Error('Unsafe symlink path');const stat=await fs.lstat(file);symlinks[path.relative(destination,file).split(path.sep).join('/')]=stat.isSymbolicLink()?await fs.readlink(file):await fs.readFile(file,'utf8');}
  }
  // Fetch real LFS objects, including objects within submodules, without forwarding archive credentials.
- await git(['lfs','pull'],destination);
- await git(['submodule','foreach','--recursive','git -c credential.helper= lfs pull'],destination);
+ await fetchGit(['lfs','pull'],destination);
+ await fetchGit(['submodule','foreach','--recursive','git -c credential.helper= lfs pull'],destination);
  let root=destination;
  if(source.subpath){root=path.resolve(destination,source.subpath);if(!root.startsWith(path.resolve(destination)+path.sep))throw new Error('Unsafe source path');}
  return {commit,root,symlinks};
