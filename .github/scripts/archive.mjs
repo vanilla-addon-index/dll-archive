@@ -41,6 +41,16 @@ export function reconcile(registry,rows,config){
    c.active=true;
   }
  }
+ for(const e of entries)for(const c of e.components){
+  const reason=config.pausedSources?.[c.originalUrl];
+  if(reason){
+   c.status='paused';
+   c.error=reason;
+  }else if(c.status==='paused'){
+   c.status='new';
+   c.error=null;
+  }
+ }
  return {version:1,entries:entries.sort((a,b)=>a.id-b.id)};
 }
 
@@ -175,7 +185,7 @@ export async function render(root,registry){
 
 export async function verify(root,registry){
  let count=0;const errors=[];
- for(const e of registry.entries)for(const c of e.components){const dir=componentDir(root,e,c);let text;try{text=await fs.readFile(path.join(dir,'SHA256SUMS'),'utf8');}catch(err){if(err.code==='ENOENT'){if(['mirrored','source-only'].includes(c.status))errors.push(`${e.name}: missing checksums`);continue;}throw err;}
+ for(const e of registry.entries)for(const c of e.components){const dir=componentDir(root,e,c);let text;try{text=await fs.readFile(path.join(dir,'SHA256SUMS'),'utf8');}catch(err){if(err.code==='ENOENT'){if(['mirrored','source-only','paused'].includes(c.status))errors.push(`${e.name}: missing checksums`);continue;}throw err;}
   for(const line of text.trim().split('\n').filter(Boolean)){const m=line.match(/^([a-f0-9]{64})  (.+)$/);if(!m){errors.push('Invalid checksum line');continue;}const full=path.resolve(dir,m[2]);if(!full.startsWith(path.resolve(dir)+path.sep)){errors.push('Unsafe checksum path');continue;}try{const data=await fs.readFile(full);const pointer=process.env.ARCHIVE_ALLOW_LFS_POINTERS==='1'&&data.toString().match(/^version https:\/\/git-lfs.github.com\/spec\/v1\r?\noid sha256:([a-f0-9]{64})\r?\nsize \d+\r?\n$/);if((pointer?pointer[1]:hash(data))!==m[1])errors.push(`${e.name}: checksum mismatch ${m[2]}`);else count++;}catch{errors.push(`${e.name}: missing ${m[2]}`);}}
  }
  if(errors.length)throw new Error(errors.slice(0,20).join('\n'));return count;
@@ -188,6 +198,7 @@ async function main(){
  const rows=await upstream.request(config.catalogue,{json:true,maxBytes:30*1024*1024});registry=reconcile(registry,rows,config);
  const objects=await readJson(path.join(root,'.github/state/objects.json'),{});let failures=0;
  for(const e of registry.entries)for(const c of e.components){
+  if(c.status==='paused')continue;
   if(mode==='discover'&&!['new','error'].includes(c.status))continue;
   console.log(`${mode}: ${e.name}${c.folder?'/'+c.folder:''}`);
   await syncComponent(root,e,c,config,objects);
