@@ -1,7 +1,7 @@
 # Architecture
 
 How ducielperf.dll is put together, for whoever works on it next. Build and test
-commands are in the wiki ([Building and tests](https://octowow.st/git/Hapto/DucielPerf/wiki/Building-and-tests));
+commands are in the wiki ([Building and tests](https://git.duciel.dev/duciel/DucielPerf/wiki/Building-and-tests));
 the other files in `docs/` are the analyses behind each feature (addresses, measurements,
 what was tried). `docs/archive/` holds working notes of past sessions: history, not
 reference.

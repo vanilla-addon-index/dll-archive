@@ -835,6 +835,148 @@ inline bool setViewMatrix(float *m, float cyaw, float cpitch, float yaw, float p
     return true;
 }
 
+// --- The camera between benchmark runs (1.0.1) ----------------------------------------------
+//
+// The client's camera (CGCamera, Camera.cpp: [[0xB4B2BC]+0x65B8], built with the world
+// frame by 0x50C0E0, updated by 0x511BC0 -> 0x50E8D0 while it follows a unit) lives as
+// long as the world frame: a benchmark run's world entry rebuilds the objects, not the
+// camera. Its view is kept relative to the followed unit (0x50F710): yaw = the unit's
+// facing + `yaw` + `yaw_ofs`, pitch = `pitch` + `pitch_ofs` (clamped), at `dist` yards,
+// `height` above the unit. The replay writes the unit's position and facing from the
+// recording every frame, so these fields are all that is left of the run before.
+//
+// Seven of them ease towards a target (0x50F200..0x50F6D5): a block of {u32 start ms,
+// f32 duration ms, f32 target, f32 from} and a bit of +0x90 while it runs; once the
+// value is at its target the client zeroes the times and clears the bit.
+namespace camstate {
+constexpr uint32_t POS = 0x08;    // f32 x, y, z (rebuilt every frame from the fields below)
+constexpr uint32_t FLAGS = 0x90;  // easing bits 0x01000000..0x40000000
+constexpr uint32_t VALUES = 0xEC; // N_VALUES f32 in a row
+enum Value { DIST, YAW, PITCH, V_F8, HEIGHT, YAW_OFS, PITCH_OFS2, PITCH_OFS, V_10C, N_VALUES };
+inline uint32_t valueOffset(int v) { return VALUES + 4u * (uint32_t)v; }
+struct Ease {
+    int value;
+    uint32_t block, flag;
+};
+constexpr int N_EASES = 7;
+constexpr Ease EASES[N_EASES] = {{DIST, 0x190, 0x04000000},   {YAW, 0x208, 0x01000000},
+                                 {PITCH, 0x1D8, 0x02000000},  {HEIGHT, 0x1C0, 0x20000000},
+                                 {PITCH_OFS2, 0x1F0, 0x08000000}, {PITCH_OFS, 0x1A8, 0x10000000},
+                                 {V_10C, 0x220, 0x40000000}};
+constexpr uint32_t EASE_FLAGS = 0x7F000000;
+constexpr uint32_t SPAN = 0x230; // the bytes capture and restore touch (the object is 0x268)
+
+struct State {
+    float v[N_VALUES];
+    float pos[3];
+    uint32_t easing; // FLAGS & EASE_FLAGS
+    bool ok;
+};
+
+inline float rdf(const uint8_t *cam, uint32_t off) {
+    float f;
+    memcpy(&f, cam + off, 4);
+    return f;
+}
+inline void wrf(uint8_t *cam, uint32_t off, float f) { memcpy(cam + off, &f, 4); }
+inline uint32_t rdu(const uint8_t *cam, uint32_t off) {
+    uint32_t u;
+    memcpy(&u, cam + off, 4);
+    return u;
+}
+inline void wru(uint8_t *cam, uint32_t off, uint32_t u) { memcpy(cam + off, &u, 4); }
+
+inline State capture(const uint8_t *cam) {
+    State s;
+    for (int i = 0; i < N_VALUES; i++) s.v[i] = rdf(cam, valueOffset(i));
+    for (int i = 0; i < 3; i++) s.pos[i] = rdf(cam, POS + 4u * (uint32_t)i);
+    s.easing = rdu(cam, FLAGS) & EASE_FLAGS;
+    s.ok = true;
+    for (int i = 0; i < N_VALUES; i++) s.ok = s.ok && s.v[i] == s.v[i] && fabsf(s.v[i]) < 1e6f; // no NaN, no junk
+    return s;
+}
+
+// The camera put in state `s`: its values, every easing settled there (target = value,
+// times zero, bit cleared), as the client leaves a finished one. The position follows
+// at the next camera update. Other bits of +0x90 are kept.
+inline void restore(uint8_t *cam, const State &s) {
+    for (int i = 0; i < N_VALUES; i++) wrf(cam, valueOffset(i), s.v[i]);
+    for (int i = 0; i < N_EASES; i++) {
+        const Ease &e = EASES[i];
+        wru(cam, e.block, 0);
+        wrf(cam, e.block + 4, 0);
+        wrf(cam, e.block + 8, s.v[e.value]);
+        wrf(cam, e.block + 12, s.v[e.value]);
+    }
+    wru(cam, FLAGS, rdu(cam, FLAGS) & ~EASE_FLAGS);
+}
+
+// Largest difference of the view fields (yards and radians alike), and whether easing is on.
+inline float maxDiff(const State &a, const State &b) {
+    float d = 0;
+    for (int i = 0; i < N_VALUES; i++) {
+        float x = fabsf(a.v[i] - b.v[i]);
+        if (i == YAW || i == YAW_OFS) x = fabsf(wrapAngle(a.v[i] - b.v[i]));
+        if (x > d) d = x;
+    }
+    return d;
+}
+
+// One log line: "dist 12.50 yd, yaw +0.0 deg (+0.0), pitch -16.4 deg (+0.0 +0.0), height 0.00, f8 0.00,
+// 10c 0.00, at (x, y, z), easing 0x00000000".
+inline void format(const State &s, char *out, size_t n) {
+    const float D = 57.2957795f;
+    snprintf(out, n,
+             "dist %.2f yd, yaw %+.1f deg (offset %+.1f), pitch %+.1f deg (offsets %+.1f %+.1f), height %.2f, "
+             "f8 %.3f, 10c %.3f, at (%.1f, %.1f, %.1f), easing 0x%08X%s",
+             s.v[DIST], s.v[YAW] * D, s.v[YAW_OFS] * D, s.v[PITCH] * D, s.v[PITCH_OFS] * D, s.v[PITCH_OFS2] * D,
+             s.v[HEIGHT], s.v[V_F8], s.v[V_10C], s.pos[0], s.pos[1], s.pos[2], s.easing, s.ok ? "" : " (NOT VALID)");
+}
+} // namespace camstate
+
+// --- Client effect lists between benchmark runs (1.0.1) -------------------------------------
+//
+// wuModelLists (0x48324E -> 0x61F680, 0x483253 -> 0x61E930) walks the client's effect
+// lists every frame (Effect_C.cpp: refcounted at +0x84, intrusive links {+0x88 back,
+// +0x8C next}; the spell visual lists 0xC4DE28 / 0xC4DE2C link at +0x80 / +0x84):
+//   0xC4DEC8  timed effects: unlinked and released once their end time (+0x54) passed
+//   0xC4DEE4  finished effects (0x6203E0 moves them here, flags 0x900, off their unit):
+//             unlinked (0x6203A0) and released (0x6210E0) once their model has no live
+//             particle left (CM2Model +0x3D8, set by the model's animation, 0x717D6F)
+// A finished effect whose model is no longer animated (its unit and its world gone with
+// the run's rebuild) keeps +0x3D8 set and stays in 0xC4DEE4 for good: the list grew by
+// what each run left there. The world load (0x401BC0 -> 0x61E8F0) empties the spell
+// visual lists; only the world teardown at logout (0x4036C0 -> 0x61F640) empties these.
+namespace fxlists {
+constexpr uint32_t TIMED = 0xC4DEC8, FINISHED = 0xC4DEE4, VISUALS_A = 0xC4DE28, VISUALS_B = 0xC4DE2C;
+constexpr uint32_t EFFECT_NEXT = 0x8C, VISUAL_NEXT = 0x84;
+constexpr uint32_t CAP = 1000000; // a cycle or junk ends the walk
+
+// Elements from `first`, following the next pointer at `next_off`. rd(addr) -> u32;
+// valid(addr) -> bool.
+template <class Rd, class Valid> uint32_t count(uint32_t first, uint32_t next_off, Rd rd, Valid valid) {
+    uint32_t n = 0;
+    for (uint32_t e = first; e && valid(e) && n < CAP; e = rd(e + next_off)) n++;
+    return n;
+}
+
+// Every element of the list whose head pointer is at `head` dropped, first to last
+// (drop(e): the client's own unlink, which moves the head on, then its release). The
+// head is read again after each drop (a release that frees more than its own element
+// leaves no stale next pointer behind); a drop that does not move the head on ends it.
+// Returns how many were dropped.
+template <class Rd, class Valid, class Drop> uint32_t dropAll(uint32_t head, Rd rd, Valid valid, Drop drop) {
+    uint32_t n = 0;
+    for (uint32_t e = rd(head); e && valid(e) && n < CAP; n++) {
+        drop(e);
+        uint32_t next = rd(head);
+        if (next == e) return n + 1; // not unlinked: stop rather than loop
+        e = next;
+    }
+    return n;
+}
+} // namespace fxlists
+
 // --- Frame times of the window --------------------------------------------------------------
 
 // Frame times in 0.01 ms buckets up to 1 s, plus the exact sum: percentiles

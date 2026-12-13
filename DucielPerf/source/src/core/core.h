@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#define DP_VERSION "1.0"
+#define DP_VERSION "1.0.1"
 
 // --- Logging -----------------------------------------------------------------
 // Writes to <WoW>\Logs\ducielperf.log. LOG is for rare events (startup,

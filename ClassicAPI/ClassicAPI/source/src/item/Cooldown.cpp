@@ -28,7 +28,7 @@
 
 #include "Game.h"
 #include "Offsets.h"
-#include "item/Arg.h"
+#include "item/Location.h"
 
 #include <cstdint>
 
@@ -55,15 +55,21 @@ using QueryItemCooldown_t = bool(__fastcall *)(uint32_t itemID,
 
 } // namespace
 
+void Query(int itemID, uint32_t *startMs, uint32_t *durationMs, uint32_t *enable) {
+    *startMs = 0;
+    *durationMs = 0;
+    *enable = 0;
+    if (itemID > 0)
+        reinterpret_cast<QueryItemCooldown_t>(
+            static_cast<uintptr_t>(Offsets::FUN_ITEM_QUERY_COOLDOWN))(
+            static_cast<uint32_t>(itemID), durationMs, startMs, enable);
+}
+
 void PushCooldown(void *L, int itemID) {
     uint32_t durationMs = 0;
     uint32_t startMs = 0;
     uint32_t enable = 0;
-    if (itemID > 0) {
-        auto fn = reinterpret_cast<QueryItemCooldown_t>(
-            static_cast<uintptr_t>(Offsets::FUN_ITEM_QUERY_COOLDOWN));
-        fn(static_cast<uint32_t>(itemID), &durationMs, &startMs, &enable);
-    }
+    Query(itemID, &startMs, &durationMs, &enable);
     // ms → seconds, matching GetTime()'s scale. Same conversion the
     // engine's own `Script_GetContainerItemCooldown` does at the
     // Lua boundary.
@@ -72,15 +78,17 @@ void PushCooldown(void *L, int itemID) {
     Game::Lua::PushNumber(L, static_cast<double>(enable));
 }
 
-// Global `GetItemCooldown(itemInfo)` — accepts itemID, item link, or
-// numeric string, via the shared `Item::Arg::ResolveItemID`.
+// Global `GetItemCooldown(itemInfo)` — accepts itemID, item link, numeric
+// string or the name of a carried item: 3.3.5's Script_GetItemCooldown reads
+// a string through GetItemIDByName, ported as `Item::Location::IDForArg`.
 static int __fastcall Script_GetItemCooldown(void *L) {
-    PushCooldown(L, Item::Arg::ResolveItemID(L, 1));
+    PushCooldown(L, Item::Location::IDForArg(L, 1, Offsets::INVMGR_SEARCH_BANK));
     return 3;
 }
 
 static const Game::Doc::Field kArgs[] = {
-    Game::Doc::Req("item", "ItemInfo", "An item ID or an item link."),
+    Game::Doc::Req("item", "ItemInfo",
+                   "An item ID, an item link, or the name of a carried item."),
 };
 static const Game::Doc::Field kRets[] = {
     Game::Doc::Req("startTime", "number", "In GetTime() seconds; 0 when there is no cooldown."),

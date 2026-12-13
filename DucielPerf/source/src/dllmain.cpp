@@ -19,6 +19,8 @@
 #include "modules/modules.h"
 #include "modules/ossched.h"
 #include "modules/netrec.h"
+#include "modules/netlog.h"
+#include "modules/crashlog.h"
 
 bool g_module_active[MOD_COUNT];
 
@@ -54,8 +56,12 @@ static void startup() {
     g_module_active[MOD_ALLOCTRACK] = alloctrack::install();
     // 0.9.64 world record / replay; before framestats, which then leaves 0x537AA0 to it.
     g_module_active[MOD_REPLAY] = enabled("replay") && netrec::install();
+    netlog::install(g_module_active[MOD_REPLAY]); // 1.0.1: network journal (setting netlog), fed by netrec's hooks
     g_module_active[MOD_FRAMESTATS] = fstats::install();
     g_module_active[MOD_MODELS] = enabled("models") && models::install(g_module_active[MOD_WORLDMARKERS]);
+
+    // 1.0.1: Logs\ducielperf_crash.log before the game's own crash report (setting crashlog)
+    crashlog::install(&fstats::g_main_tid, &netlog::formatForCrash);
 
     nested::install(); // nested addon packs (setting nestedaddons, on by default); before the info log's settings line
 

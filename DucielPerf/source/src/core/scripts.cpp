@@ -4,9 +4,12 @@
 
 #include <windows.h>
 
+#include "../modules/allocstats.h"
 #include "../modules/framestats.h"
 #include "../modules/modules.h"
 #include "../modules/ossched.h"
+#include "../modules/itemcache.h"
+#include "../modules/netlog.h"
 #include "../modules/netrec.h"
 #include "../modules/m2animlod.h"
 #include "../modules/m2draw.h"
@@ -141,9 +144,12 @@ static void __stdcall playerScriptsDetour() {
     if (g_module_active[MOD_PERF]) perf::registerM2DrawLua();
     if (g_module_active[MOD_ALLOCTRACK]) alloctrack::registerLua();
     if (g_module_active[MOD_FRAMESTATS]) fstats::registerLua();
+    if (g_module_active[MOD_FRAMESTATS]) allocstats::registerLua(); // 1.0.1: DucielPerf_AllocStats
     netrec::registerLua();
+    netlog::registerLua(); // 1.0.1: DucielPerf_NetLog (/dperf netlog)
     nested::registerLua();
     worldboss::registerLua();
+    itemcache::registerLua(); // 1.0.1: DP_GetCachedItemIds (aux's item list)
     settings_registerLua();
     shadow::registerLua(); // DucielPerf_DiffCheck
     lua::registerFunction("DucielPerf_IsDllLoaded", &luaIsDllLoaded);
@@ -162,6 +168,7 @@ static void __stdcall glueScriptsDetour() {
 // --- World_HandleLogoutCleanup (0x491180) ---------------------------------------------
 // Real logout/disconnect only (not /reload or zone changes).
 static void __stdcall logoutDetour() {
+    netlog::onWorldLeft(); // 1.0.1: the network journal to Logs\ducielperf_net.log
     if (g_module_active[MOD_WORLDMARKERS]) worldmarkers::onLogout();
     o_logout();
 }

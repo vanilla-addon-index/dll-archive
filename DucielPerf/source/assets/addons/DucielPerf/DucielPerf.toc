@@ -1,6 +1,6 @@
 ## Interface: 11200
 ## Title: DucielPerf
 ## Notes: Settings and tools for ducielperf.dll (minimap button, /ducielperf)
-## Version: 1.0
+## Version: 1.0.1
 
 DucielPerf.lua

@@ -29,7 +29,14 @@
 //                                          you. The centre creature is listed, players never
 //   DP_ScanCreatures(out [, range [, names]]) -> n: creatures into out[1..n] = { guid, name, dead,
 //                                          combat, hp, hpMax, x, y, z }, tables reused (0.9.64)
-//   DP_UnitWorldPosition(unit) -> x, y, z, facing, boundingRadius
+//   DP_UnitWorldPosition(unit) -> x, y, z, facing, boundingRadius, collisionHeight (1.1: the
+//                                          height the server's line of sight starts from)
+//   DP_LineOfSight(x1, y1, z1, x2, y2, z2 [, flags]) -> visible, fraction, hx, hy, hz (1.1):
+//                                          CWorld::Intersect between two points (default flags
+//                                          0x100011: as the server's aggro, no terrain); nil,
+//                                          reason for a segment not tested ("too long" > 150 yd)
+//   DP_UnitLineOfSight(unitA, unitB [, flags]) -> visible, fraction (1.1): head to head
+//                                          (z + collision height), as the server tests aggro
 //   DP_UnitTarget(unit or GUID) -> "0x..." GUID of its target (UNIT_FIELD_TARGET), or nil
 //   DP_GetModelStats() -> models, drawn, created, culled, respawned, update time (0.9.29);
 //                                          0.9.58: capacity, addonCap, peak, refusals[reason],
@@ -58,6 +65,25 @@
 //   0.9.63: and patterns: stripes, stripeGap, stripeAngle, stripeFill (stripes across the
 //   fill), dash, dashGap (a dashed edge), fillEnd (a fill that fades); ringmodel.h builds
 //   them into the mesh, shapepath_core.h puts them in the file name
+//   1.1: los = true (circles and cones): each direction's radius stops at the line of sight
+//   of the shape's unit (losradii_core.h); losRays (directions per turn, 0 = from the
+//   radius), losFrom (eye height, 0 = the unit's collision height), losTo (target height
+//   above the ground, 0 = yours), losFlags (default 0x100011). zCut (any shape): ground
+//   more than zCut yards above or below the shape's point not drawn. Counted in
+//   DP_GetModelStats (losFits, losRays, losCacheHits, losMs...)
+//   1.1: merge = "<group>" (a string or a number, any shape): the ground shapes of one addon
+//   with the same group draw their union (shapemerge_core.h): each leaves out its edges
+//   inside the others and its fill inside those spawned before it. Cut again when a shape
+//   of the group near it moves (refit, and when it settles: shapemerge_group.h), changes,
+//   comes or goes; counted in DP_GetModelStats (mergeShapes, mergeCuts, mergeRecuts,
+//   mergeRecutsSame, mergeWaiting, mergeMs, mergeWhole, mergeMarks, mergeSettles,
+//   mergeVersion).
+//   A shape all inside its group draws nothing (one triangle of no area); a cut that is not
+//   a model the game can draw (ringmodel::fileSafe) leaves the shape whole (mergeWhole)
+//   1.1: fadeIn = <yards> (with fillEnd): the fade measured from the contour, fillEnd on it
+//   down to fill fadeIn yards inside (ringmodel::contourDepth: the outer edge or line of sight
+//   outline, a hole, a cone's or rect's sides); merged, from the group's outline (a halo along
+//   the union's outline, shapemerge::fadeFill; counted in mergeFades). fadeVersion 1
 //
 // Ring paths are Spells\DPRing_<radius>_<RRGGBBAA>.m2 and
 // Spells\DPRingD_<front>_<back>_<RRGGBBAA>.m2 (radius 0.5-100 yards); they are built
@@ -81,8 +107,12 @@
 #include "../core/lua.h"
 #include "modules.h"
 #include "facing_core.h"
+#include "fitsched_core.h"
 #include "groundcache_core.h"
+#include "losradii_core.h"
 #include "shapepath_core.h"
+#include "shapemerge_core.h"
+#include "shapemerge_group.h"
 #include "modelpool_core.h"
 #include "unitarg_core.h"
 #include "ringmodel.h"
@@ -108,6 +138,9 @@ constexpr uintptr_t DESC_UNIT_TARGET = 0x10 * 4;
 
 constexpr uintptr_t FN_WORLD_INTERSECT = 0x00672170; // __fastcall(start*, end*, 0, hit*, fraction*, flags) -> al, ret 0x10
 constexpr uint32_t GROUND_FLAGS = 0x100111;          // terrain, buildings (WMO), doodad collision: as the client's LOS checks
+// 1.1: a unit's collision height, [[unit + 0x118] + 0xB4] (the movement block), as UnitXP_SP3's
+// vanilla1121_unitCollisionBoxHeight reads it: where the server's line of sight starts and ends.
+constexpr uintptr_t MOVEMENT_COLLISION_HEIGHT = 0xB4;
 constexpr uint32_t TYPE_DYNAMICOBJECT = 6;
 constexpr uintptr_t DESC_DYN_CASTER = 0x06 * 4;      // uint64
 constexpr uintptr_t DESC_DYN_BYTES = 0x08 * 4;
@@ -239,6 +272,40 @@ bool groundHeight(float x, float y, float z, float *out) {
     return groundRay(x, y, z + 3.0f, z - 60.0f, out) || groundRay(x, y, z + 50.0f, z - 60.0f, out);
 }
 
+// 1.1: CWorld::Intersect between two points, guarded as UnitXP_SP3 learned to: finite
+// coordinates in the world's range, a segment of 0.01 to 150 yards (it saw a crash with a
+// longer one), the fraction and hit point set before the call, only LOS_ALLOWED_FLAGS.
+// -1: not cast (bad segment or flags), 0: nothing in between, 1: hit, *frac = the share
+// of the segment before the hit (from the hit point, as groundRay: 0.9.30).
+int worldIntersect(const float *a, const float *b, uint32_t flags, float *frac, float *hitp = nullptr) {
+    for (int i = 0; i < 3; i++)
+        if (!isfinite(a[i]) || !isfinite(b[i]) || fabsf(a[i]) > 40000.0f || fabsf(b[i]) > 40000.0f) return -1;
+    const float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = sqrtf(dx * dx + dy * dy + dz * dz);
+    flags &= ringmodel::LOS_ALLOWED_FLAGS;
+    if (!(len >= 0.01f && len <= losradii::MAX_SEGMENT) || !flags) return -1;
+    float s[3] = {a[0], a[1], a[2]}, e[3] = {b[0], b[1], b[2]}, hit[3] = {0, 0, 0}, f = 1.0f;
+    uint32_t ok = fn<uint32_t(__fastcall *)(float *, float *, int, float *, float *, uint32_t)>(FN_WORLD_INTERSECT)(
+        s, e, 0, hit, &f, flags);
+    if ((ok & 0xFF) == 0) return 0;
+    if (hit[0] != 0 || hit[1] != 0 || hit[2] != 0) {
+        float hx = hit[0] - a[0], hy = hit[1] - a[1], hz = hit[2] - a[2];
+        f = sqrtf(hx * hx + hy * hy + hz * hz) / len;
+    } else {
+        for (int i = 0; i < 3; i++) hit[i] = a[i] + (b[i] - a[i]) * (f >= 0 && f <= 1 ? f : 1.0f);
+    }
+    *frac = f >= 0 ? f <= 1 ? f : 1.0f : 0.0f;
+    if (hitp) memcpy(hitp, hit, sizeof hit);
+    return 1;
+}
+
+// 1.1: the collision height of a unit object (yards); 2, the server's default, when the
+// pointer or the value is odd.
+float collisionHeight(uint32_t obj) {
+    uint32_t mv = obj && wow::isValidPtr(obj) ? rd<uint32_t>(obj + addr::UNIT_MOVEMENT_OFFSET) : 0;
+    float h = wow::isValidPtr(mv) ? rd<float>(mv + MOVEMENT_COLLISION_HEIGHT) : 0.0f;
+    return h > 0.5f && h < 30.0f ? h : losradii::DEFAULT_HEIGHT; // NaN fails both
+}
+
 // Rays of the ground shapes, remembered (groundcache_core.h): a shape fitted again a
 // yard further casts rays only for the cells it did not cover yet. Main thread only.
 groundcache::Cache g_ground;
@@ -250,6 +317,31 @@ bool g_ray_refused;
 bool cachedGroundRay(float x, float y, float top, float bottom, float *z) {
     bool may = !g_ray_deadline || timing::now() < g_ray_deadline;
     return g_ground.ray(x, y, top, bottom, z, GetTickCount(), &groundRay, may, &g_ray_refused);
+}
+
+// 1.1: the rays under the edges' vertices (ringmodel::drapeMeshEdges), in a cache of their
+// own: off the grid, a shape fitted at a new spot asks new ones, which would push the grid's
+// cells out of g_ground. Same budget.
+groundcache::Cache g_edge_ground;
+bool cachedEdgeRay(float x, float y, float top, float bottom, float *z) {
+    bool may = !g_ray_deadline || timing::now() < g_ray_deadline;
+    return g_edge_ground.ray(x, y, top, bottom, z, GetTickCount(), &groundRay, may, &g_ray_refused);
+}
+
+// 1.1: line of sight radii of the ground shapes with `los` (losradii_core.h). Main thread only.
+losradii::Cache g_los;
+int g_los_logged;
+constexpr int LOG_LOS = 20; // first computations logged
+
+// A line of sight ray within the frame's ray budget (g_ray_deadline, as the ground rays).
+// A segment worldIntersect refuses (never for a ground shape: under 150 yards) is clear.
+losradii::RayResult losRay(const float *s, const float *e, uint32_t flags, float *frac) {
+    if (g_ray_deadline && timing::now() >= g_ray_deadline) {
+        g_ray_refused = true;
+        return losradii::REFUSED;
+    }
+    int r = worldIntersect(s, e, flags, frac);
+    return r == 1 ? losradii::HIT : losradii::CLEAR;
 }
 
 // 0.9.64: flat meshes of the ground shapes (before draping), by spec and sample step:
@@ -323,9 +415,17 @@ struct Model {
     float drape_facing;
     float fit_facing;
     uint64_t fit_key;    // ringmodel::heightKey of the fit in use
+    // 1.1: the fit in use has its edges laid on the ground under each vertex (ringmodel::
+    // drapeMeshEdges); an attached shape's fits on the move do not (still_at, still_since:
+    // where and since when its unit stands), and it is fitted again once it stands still.
+    bool fit_edges;
+    Vec3 still_at;
+    uint32_t still_since;
     uint32_t drape_next; // GetTickCount: no new fit before
+    uint8_t pend;        // 1.1: fits cut short in a row by the ray budget (fitsched::PENDING_TURNS)
     uint16_t drape_ms;   // at least this long between two fits
     float drape_move;    // yards moved before a new fit
+    float los_eye, los_to; // 1.1: the line of sight heights of the fit in use (spec.los)
 };
 
 // Bounds on the per-frame work (0.9.29). Creating an entity loads its model
@@ -333,20 +433,32 @@ struct Model {
 // At most CREATES_PER_FRAME per frame; the others wait for the next frames.
 // A model the game culls again and again (out of range) is respawned at
 // once the first time, then after 1, 2, 4, 8, 16 s.
-constexpr int CREATES_PER_FRAME = 4;
+constexpr int CREATES_PER_FRAME = fitsched::CREATES_PER_FRAME;
 // Attached ground shapes: at most REFITS_PER_FRAME new fits a frame (each counts as a
 // creation too), none once the update has taken REFIT_BUDGET_MS. A replaced file is
 // no longer asked for by anything: freed after REFIT_GRACE_MS (the game reads it when
 // it creates the entity, synchronously or just after).
 // 0.9.64: and rays are cast for at most GROUND_RAY_MS a frame (a fit that needs more
 // goes on next frame, from the ground cache); the shapes waiting longest go first.
-constexpr int REFITS_PER_FRAME = 4;
-constexpr double REFIT_BUDGET_MS = 3.0;
-constexpr double GROUND_RAY_MS = 2.0;
+// 1.1 (drapeVersion 3, fitsched_core.h): the fits always have GROUND_RAY_MS from their own
+// start, more within REFIT_BUDGET_MS of the update's; shapes never fitted go first.
+constexpr int REFITS_PER_FRAME = fitsched::FITS_PER_FRAME;
+constexpr double REFIT_BUDGET_MS = fitsched::REFIT_BUDGET_MS;
+constexpr double GROUND_RAY_MS = fitsched::GROUND_RAY_MS;
 constexpr uint32_t REFIT_FAIL_MS = 1000;
 constexpr uint32_t REFIT_GRACE_MS = 2000;
 constexpr float REFIT_TURN = 8.0f * 3.14159265f / 180.0f; // radians turned before a new fit
 constexpr float REFIT_RISE = 1.0f;                         // yards up or down before a new fit
+// 1.1: a unit that moved less than EDGE_STILL_MOVE in EDGE_STILL_MS stands still: its ground
+// shape's fit lays the edges on the ground under each vertex (ringmodel::drapeMeshEdges:
+// ~270 rays more for a ring, new at each spot, so not on the move).
+constexpr float EDGE_STILL_MOVE = 0.1f;
+constexpr uint32_t EDGE_STILL_MS = 250;
+// DP_GetModelStats().drapeVersion: 2 since the edges are laid on the ground under each
+// vertex and spec.lift exists (11 Dec 2026; absent before); 3 since the fits are no longer
+// starved by the update's work before them and shapes never fitted go first (fitsched_core.h,
+// 11 Dec 2026: 17 of Garr's 22 rings never fitted).
+constexpr int DRAPE_VERSION = 3;
 constexpr uint8_t CULLS_MAX = 6;
 constexpr double SLOW_UPDATE_MS = 20.0; // logged (at most every 10 s)
 
@@ -355,8 +467,18 @@ struct UpdateStats {
     // 0.9.64: fits that kept their file (same heights), fits cut short by the frame's
     // ray budget, DP_UpdateGroundShape changes.
     uint64_t refits_same = 0, fits_pending = 0, updates = 0;
+    // 1.1 (drapeVersion 3): fits cut short PENDING_TURNS times in a row, sent behind the others.
+    uint64_t fits_yielded = 0;
+    // 1.1 merge: fits cut, cuts alone that made a new file or found the same, shapes marked
+    // to cut again, time spent cutting (ms).
+    uint64_t merge_cuts = 0, merge_recuts = 0, merge_same = 0;
+    uint64_t merge_whole = 0; // cuts not safe to draw (ringmodel::fileSafe): the shape drawn whole
+    uint64_t merge_fades = 0; // 1.1: cuts whose fill fades from the group's outline (spec.fadeIn)
+    double merge_ms = 0;
     uint32_t slow = 0;
     double last_ms = 0, max_ms = 0;
+    // 1.1: the update's time before its fits (the last frame with fits waiting), and its worst.
+    double pre_fit_ms = 0, pre_fit_max_ms = 0;
 } g_ustats;
 uint32_t g_last_slow_log;
 Model g_models[MAX_MODELS];
@@ -372,6 +494,58 @@ int g_next_id = 1;
 modelpool::Pool g_pool; // 0.9.58
 uint32_t g_refusal_logged[modelpool::R_COUNT]; // GetTickCount of the last log, per reason
 uint32_t g_last_zombie;
+
+// --- 1.1: merged ground shapes (spec.merge, shapemerge_core.h) ------------------------------
+// The group's bookkeeping, by slot (shapemerge_group.h): what a merged shape needs to be cut
+// again without a new fit, what the others of its group last heard of it, who is to be cut
+// again. g_group.list holds the slots of the merged ground shapes, so nothing here runs for
+// the others (an empty list: one test a frame).
+shapemerge::Seen seenOf(int slot);
+shapemerge::Group g_group(MAX_MODELS, &seenOf);
+// A merged fit's cut, kept by fitShape until refit takes the fit.
+ringmodel::Mesh g_cut_mesh;
+ringmodel::Outline g_cut_outline;
+uint64_t g_cut_base;
+// Cuts alone (no fit) a frame, after the fits: the first always, the second within the
+// update's budgets (REFITS_PER_FRAME with the fits, CREATES_PER_FRAME, REFIT_BUDGET_MS).
+constexpr int MERGE_RECUTS_PER_FRAME = 2;
+// DP_GetModelStats().mergeVersion: 2 since cuts alone have their own queue (11 Dec 2026),
+// so an addon can tell a DLL with that fix (absent before).
+constexpr int MERGE_VERSION = 2;
+// DP_GetModelStats().fadeVersion: 1 since spec.fadeIn (the fade from the contour, and merged
+// from the group's outline: shapemerge::fadeFill), so an addon can tell a DLL that reads it.
+constexpr int FADE_VERSION = 1;
+constexpr uint64_t MERGE_KEY_MIX = 0xC2B2AE3D27D4EB4Full;
+
+inline int slotOf(const Model &m) { return (int)(&m - g_models); }
+// The point a ground shape is drawn around now (its unit's, or where it was spawned).
+inline Vec3 groundPoint(const Model &m) { return Vec3{m.pos.x, m.pos.y, m.pos.z - m.z_offset}; }
+// The facing it is drawn with: the entity's, plus the one baked in its fit.
+inline float shownFacing(const Model &m) { return m.facing + (m.fitted ? m.drape_facing : 0.0f); }
+
+// A merged shape as its group sees it now: as drawn.
+shapemerge::Seen seenOf(int slot) {
+    const Model &m = g_models[slot];
+    shapemerge::Seen s;
+    s.id = m.id && m.drape ? m.id : 0;
+    s.group = m.spec.merge, s.addon = m.addon, s.map = (int)m.map;
+    const Vec3 p = groundPoint(m);
+    s.x = p.x, s.y = p.y, s.z = p.z;
+    s.turn = shownFacing(m);
+    s.spec = &m.spec;
+    s.fitted = m.fitted;
+    return s;
+}
+
+// The shapes of a's group whose areas may meet a's drawn at (x, y): as they are drawn now.
+void othersOf(const Model &a, float x, float y, std::vector<shapemerge::Other> &out) {
+    g_group.others(slotOf(a), x, y, out);
+}
+// m leaves its group (removed, or a new spec without it or with another group): before its
+// model changes. The shapes its area reached are cut again.
+void mergeLeave(Model &m) { g_group.leave(slotOf(m)); }
+// m joins its spec's group (a spawn, or a new spec with a group).
+void mergeJoin(Model &m) { g_group.join(slotOf(m)); }
 
 void setPosition(void *e, float *pos, float facing);
 
@@ -445,6 +619,7 @@ void reapDraped(bool force) {
 
 void freeModel(Model &m) {
     dropEntity(m);
+    if (m.id && m.drape && m.spec.merge) mergeLeave(m); // 1.1: its group's shapes nearby are cut again
     if (m.id) drapedRef(m.path, -1), g_pool.removed(m.addon);
     m.id = 0;
     while (g_models_end > 0 && !g_models[g_models_end - 1].id) g_models_end--;
@@ -521,7 +696,26 @@ uint64_t argUnit(lua_State L, int i) { return lua::isstring(L, i) ? resolveUnit(
 // not now (the frame's rays are spent: again next frame), or no room for a file.
 enum FitResult { FIT_NEW, FIT_SAME, FIT_PENDING, FIT_FULL };
 FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t same, uint64_t *key, char *path,
-                   size_t n);
+                   size_t n, float eye = 0, float to = 0, const Model *merged = nullptr, bool edges = true);
+bool storeFile(const ringmodel::ShapeSpec &s, const ringmodel::Mesh &mesh, const char *key, bool lookup,
+               char *path_out, size_t path_n, size_t *bytes_out = nullptr);
+
+// 1.1: the eye and target heights of a ground shape with `los`: the spec's, else the
+// unit's collision height (2 for one spawned at a spot) and the local player's.
+void losHeights(const Model &m, float *eye, float *to) {
+    *eye = m.spec.losFrom > 0 ? m.spec.losFrom : losradii::DEFAULT_HEIGHT;
+    if (m.spec.losFrom <= 0 && m.attach)
+        if (uint32_t o = wow::getObjectByGUID(m.attach)) *eye = collisionHeight(o);
+    *to = m.spec.losTo > 0 ? m.spec.losTo : collisionHeight(wow::getLocalPlayer());
+}
+
+// A fitted ground shape with `los` whose heights changed (a mount, a shapeshift): fit again.
+bool losHeightsChanged(const Model &m) {
+    if (!m.spec.los || !m.fitted) return false;
+    float eye, to;
+    losHeights(m, &eye, &to);
+    return fabsf(eye - m.los_eye) >= 0.1f || fabsf(to - m.los_to) >= 0.1f;
+}
 
 double msSince(int64_t t0) { return timing::msSince(t0); }
 
@@ -530,6 +724,17 @@ bool needsRefit(const Model &m, Vec3 p, float facing) {
     float dx = p.x - m.drape_at.x, dy = p.y - m.drape_at.y;
     return dx * dx + dy * dy >= m.drape_move * m.drape_move || fabsf(p.z - m.drape_at.z) >= REFIT_RISE ||
            fabsf(remainderf(facing - m.fit_facing, 6.2831853f)) >= REFIT_TURN;
+}
+
+// 1.1: an attached ground shape fitted on the move whose unit now stands still: fitted
+// again with its edges on the ground (the grid's rays from the cache).
+bool edgesDue(const Model &m, uint32_t now) {
+    return m.attach && m.fitted && !m.fit_edges && (int32_t)(now - m.still_since) >= (int32_t)EDGE_STILL_MS;
+}
+// drapeVersion 3: an attached shape's first fit is the grid's only (quick: shown flat until
+// then), its edges come with the fit once its unit stands still (edgesDue).
+bool fitEdges(const Model &m, uint32_t now) {
+    return fitsched::edges(m.attach != 0, m.fitted, (int32_t)(now - m.still_since) >= (int32_t)EDGE_STILL_MS);
 }
 
 // The facing to give the entity: the facing to show less the one baked in the fit.
@@ -543,8 +748,18 @@ inline float entityFacing(const Model &m, float want) { return want - (m.fitted 
 bool refit(Model &m, Vec3 p, float facing, uint32_t now) {
     uint64_t key = 0;
     char path[sizeof m.path];
-    FitResult r = fitShape(m.spec, p, facing, m.fitted && !m.force_fit ? m.fit_key : 0, &key, path, sizeof path);
-    if (r == FIT_PENDING) return g_ustats.fits_pending++, false; // drape_next unchanged: next frame
+    float eye = 0, to = 0;
+    if (m.spec.los) losHeights(m, &eye, &to);
+    const bool merged = m.spec.merge != 0, edges = fitEdges(m, now);
+    FitResult r = fitShape(m.spec, p, facing, m.fitted && !m.force_fit ? m.fit_key : 0, &key, path, sizeof path, eye, to,
+                           merged ? &m : nullptr, edges);
+    if (r == FIT_PENDING) { // drape_next unchanged: next frame, its rays so far from the cache
+        g_ustats.fits_pending++;
+        // 1.1: cut short PENDING_TURNS times in a row: behind the shapes waiting since before now.
+        if (++m.pend >= fitsched::PENDING_TURNS) m.pend = 0, m.drape_next = now, g_ustats.fits_yielded++;
+        return false;
+    }
+    m.pend = 0;
     // A failed fit (no room for a file, entity refused) is not tried again for a second.
     const uint32_t retry = now + (m.drape_ms > REFIT_FAIL_MS ? m.drape_ms : REFIT_FAIL_MS);
     m.drape_next = now + m.drape_ms;
@@ -573,6 +788,76 @@ bool refit(Model &m, Vec3 p, float facing, uint32_t now) {
     m.drape_at = p;
     m.fit_facing = facing;
     m.force_fit = false;
+    m.fit_edges = edges;
+    m.los_eye = eye, m.los_to = to;
+    if (merged) { // 1.1: the cut is fresh; a new fit keeps its mesh before the cut, for a cut alone
+        m.facing = m.attach ? entityFacing(m, facing) : 0.0f; // as tick sets it next: the group sees it so
+        g_group.fitted(slotOf(m), r == FIT_NEW ? &g_cut_mesh : nullptr, &g_cut_outline, g_cut_base);
+    }
+    return true;
+}
+
+// 1.1: a cut the game could not draw (ringmodel::fileSafe), so the shape is drawn whole:
+// counted (mergeWhole) and the first 10 logged.
+void mergeWhole(const char *what, const ringmodel::Mesh &uncut) {
+    if (g_ustats.merge_whole++ < 10)
+        log_write("models: merged shape %s: its cut is not a model the game can draw, drawn whole (%u vertices, "
+                  "%u indices before the cut)",
+                  what, (unsigned)uncut.v.size(), (unsigned)uncut.t.size());
+}
+
+// 1.1: a merged shape cut again without a new fit: a shape of its group near it moved,
+// changed, came or went. Its fit's mesh before the cut (no ray), cut against the group as
+// drawn now; a new file only when the cut differs. False when nothing was made (no file
+// room, entity refused: it waits, tried again REFIT_FAIL_MS later). Its fits' timing
+// (drape_next) is not touched.
+bool recut(Model &m, Vec3 p, uint32_t now) {
+    shapemerge::Group::Slot &st = g_group.s[slotOf(m)];
+    st.dirty = false;
+    if (!m.fitted) return false;                             // shown flat: its first fit cuts it
+    if (st.mesh.v.empty()) return m.force_fit = true, false; // fitted before it joined: a fit cuts it
+    const int64_t t0 = timing::now();
+    static ringmodel::Mesh mesh; // reused: no allocation a cut
+    static std::vector<shapemerge::Other> others;
+    shapemerge::copyMesh(mesh, st.mesh);
+    othersOf(m, p.x, p.y, others);
+    shapemerge::Result cut = shapemerge::applySafe(mesh, st.mesh, p.x, p.y, p.z, m.facing, m.drape_facing, others,
+                                                   &m.spec, m.spec.los ? &st.outline : nullptr);
+    if (ringmodel::hasFadeIn(m.spec) && !others.empty()) g_ustats.merge_fades++;
+    if (cut.whole) mergeWhole(m.path, mesh);
+    const uint64_t key = st.base ^ cut.hash * MERGE_KEY_MIX;
+    if (key == m.fit_key) {
+        g_ustats.merge_same++;
+        g_ustats.merge_ms += msSince(t0);
+        g_group.cutMade(slotOf(m));
+        return true;
+    }
+    char kstr[176], path[sizeof m.path];
+    shapePath(kstr, sizeof kstr, m.spec);
+    size_t kl = strlen(kstr);
+    snprintf(kstr + kl, sizeof kstr - kl, "@%.1f,%.1f,%.1f,%.2f#%.1f,%.1f|M%016llX", (double)m.drape_at.x,
+             (double)m.drape_at.y, (double)m.drape_at.z, (double)m.drape_facing, (double)m.los_eye, (double)m.los_to,
+             (unsigned long long)key);
+    bool made = storeFile(m.spec, mesh, kstr, true, path, sizeof path);
+    g_ustats.merge_ms += msSince(t0);
+    const uint32_t retry = now + REFIT_FAIL_MS;
+    if (!made) return g_group.cutFailed(slotOf(m), retry), g_ustats.refit_misses++, false;
+    if (!equalsNoCase(path, m.path)) {
+        if (m.entity) {
+            float pos[3] = {p.x, p.y, p.z + m.z_offset};
+            void *e = createEntity(path, pos, m.facing);
+            if (!e) return g_group.cutFailed(slotOf(m), retry), g_ustats.refit_misses++, false;
+            dropEntity(m);
+            m.entity = e;
+            g_ustats.created++;
+        }
+        drapedRef(path, +1);
+        drapedRef(m.path, -1, REFIT_GRACE_MS);
+        strcpy(m.path, path);
+    }
+    m.fit_key = key;
+    g_ustats.merge_recuts++;
+    g_group.cutMade(slotOf(m));
     return true;
 }
 
@@ -616,10 +901,12 @@ void tickModels() {
     }
     uint32_t map = wow::getMapId();
     g_ground.setMap(map); // cached rays are per map
+    g_los.setMap(map);
     g_fit_wanted.clear();
     for (Model &m : usedSlots()) {
         if (!m.id) continue;
-        if (m.drape && !m.attach && (!m.fitted || m.force_fit) && m.map == map) // DP_SpawnGroundShape
+        if (m.drape && !m.attach && m.map == map && // DP_SpawnGroundShape (1.1: and its line of sight heights)
+            (!m.fitted || m.force_fit || ((int32_t)(now - m.drape_next) >= 0 && losHeightsChanged(m))))
             g_fit_wanted.push_back({&m, Vec3{m.pos.x, m.pos.y, m.pos.z - m.z_offset}, m.drape_facing});
         if (m.attach) {
             Vec3 p;
@@ -633,7 +920,11 @@ void tickModels() {
                 // loop); in between, the last fit follows the unit (moved, and turned by
                 // the difference). An unmoved unit asks for nothing.
                 float want = m.follow_facing ? facing : m.drape_facing;
-                if ((int32_t)(now - m.drape_next) >= 0 && (!m.fitted || m.force_fit || needsRefit(m, p, want)))
+                if (fabsf(p.x - m.still_at.x) >= EDGE_STILL_MOVE || fabsf(p.y - m.still_at.y) >= EDGE_STILL_MOVE ||
+                    fabsf(p.z - m.still_at.z) >= EDGE_STILL_MOVE)
+                    m.still_at = p, m.still_since = now; // 1.1: on the move
+                if ((int32_t)(now - m.drape_next) >= 0 &&
+                    (!m.fitted || m.force_fit || needsRefit(m, p, want) || losHeightsChanged(m) || edgesDue(m, now)))
                     g_fit_wanted.push_back({&m, p, want});
                 m.facing = entityFacing(m, want);
             } else if (m.follow_facing) {
@@ -663,16 +954,27 @@ void tickModels() {
     }
     g_ustats.deferred += deferred;
 
+    // 1.1: merged shapes that settled tell their group (shapemerge_group.h); those whose
+    // group changed near them are cut again after the fits.
+    if (!g_group.list.empty()) g_group.frame(now, (int)map);
+
     // 0.9.64: the fits, those waiting longest first, within the frame's budgets: fits,
     // entities, the update's time, and GROUND_RAY_MS of rays (a fit cut short by it goes
     // on next frame from the ground cache, and no other is tried this frame).
+    // 1.1 (drapeVersion 3, fitsched_core.h): shapes never fitted first; the fits always have
+    // GROUND_RAY_MS from their own start, more only within the update's REFIT_BUDGET_MS.
+    // Until then the update's time alone counted, and the work above took it all in Molten
+    // Core (17 of 22 rings shown flat, under the rocks, for minutes).
     if (!g_fit_wanted.empty()) {
         std::sort(g_fit_wanted.begin(), g_fit_wanted.end(), [](const FitWanted &a, const FitWanted &b) {
-            return (int32_t)(a.m->drape_next - b.m->drape_next) < 0;
+            return fitsched::before(a.m->fitted, a.m->drape_next, b.m->fitted, b.m->drape_next);
         });
-        g_ray_deadline = timing::now() + (int64_t)(GROUND_RAY_MS * (double)timing::freq() / 1000.0);
+        const int64_t f0 = timing::now();
+        g_ustats.pre_fit_ms = timing::msSince(t0);
+        if (g_ustats.pre_fit_ms > g_ustats.pre_fit_max_ms) g_ustats.pre_fit_max_ms = g_ustats.pre_fit_ms;
+        g_ray_deadline = f0 + (int64_t)(GROUND_RAY_MS * (double)timing::freq() / 1000.0);
         for (const FitWanted &w : g_fit_wanted) {
-            if (refits >= REFITS_PER_FRAME || created >= CREATES_PER_FRAME || msSince(t0) >= REFIT_BUDGET_MS) break;
+            if (!fitsched::mayStart(refits, created, msSince(t0), msSince(f0))) break;
             Model &m = *w.m;
             bool had = m.entity != nullptr;
             void *before = m.entity;
@@ -692,6 +994,25 @@ void tickModels() {
         }
         g_ray_deadline = 0;
     }
+
+    // 1.1: merged shapes cut again without a fit (recut: no ground ray, the fit's mesh kept),
+    // with their own queue (the one marked first first) and budget, after the fits: up to
+    // MERGE_RECUTS_PER_FRAME, the second only within the update's budgets (fits and cuts
+    // alone, creations, time), the first always. Until 11 Dec (mergeVersion 2) they were queued with the fits, so the
+    // fits' budgets, their drape_next order and a fit cut short by the ray budget could keep
+    // them waiting for good (22 rings marked and never cut in Molten Core).
+    if (!g_group.list.empty())
+        for (int cuts = 0; cuts < MERGE_RECUTS_PER_FRAME; cuts++) {
+            if (cuts && (refits + cuts >= REFITS_PER_FRAME || created >= CREATES_PER_FRAME ||
+                         msSince(t0) >= REFIT_BUDGET_MS))
+                break;
+            const int i = g_group.nextCut(now, (int)map);
+            if (i < 0) break;
+            Model &m = g_models[i];
+            void *before = m.entity;
+            recut(m, groundPoint(m), now); // clears its mark, or sets a retry time
+            if (before && m.entity != before) created++;
+        }
 
     double ms = msSince(t0);
     g_ustats.last_ms = ms;
@@ -845,17 +1166,36 @@ bool readSpec(lua_State L, int t, ringmodel::ShapeSpec *s) {
     s->dash = fieldf(L, t, "dash", 0);
     s->dashGap = fieldf(L, t, "dashGap", s->dash);
     s->fillEnd = fieldf(L, t, "fillEnd", -1);
+    s->fadeIn = fieldf(L, t, "fadeIn", 0); // 1.1: the fade from the contour, over these yards
     // 0.9.59: onTop = true (or non-zero): drawn through walls, terrain and units.
     lua::pushstring(L, "onTop");
     lua::gettable(L, t);
     s->top = lua::isnumber(L, -1) ? lua::tonumber(L, -1) != 0 : lua::toboolean(L, -1);
+    lua::pop(L, 1);
+    // 1.1 line of sight (circles and cones; with a rect: a bad spec) and zCut. Absent: off,
+    // the same file as before.
+    lua::pushstring(L, "los");
+    lua::gettable(L, t);
+    s->los = lua::isnumber(L, -1) ? lua::tonumber(L, -1) != 0 : lua::toboolean(L, -1);
+    lua::pop(L, 1);
+    s->losRays = (int)clampf(fieldf(L, t, "losRays", 0), 0, 1000);
+    s->losFrom = fieldf(L, t, "losFrom", 0);
+    s->losTo = fieldf(L, t, "losTo", 0);
+    s->losFlags = (uint32_t)clampf(fieldf(L, t, "losFlags", 0), 0, 16777215.0f);
+    s->zCut = fieldf(L, t, "zCut", 0);
+    s->lift = fieldf(L, t, "lift", 0); // 1.1: draped shapes, yards above the ground (0.2)
+    // 1.1: merge = "<group>" (or a number): drawn as one with the addon's other ground shapes
+    // of that group (shapemerge_core.h). nil or false: alone.
+    lua::pushstring(L, "merge");
+    lua::gettable(L, t);
+    if (lua::isstring(L, -1)) s->merge = shapemerge::groupOf(lua::tostring(L, -1)); // numbers too
     lua::pop(L, 1);
     return normalizeSpec(*s);
 }
 
 const char *SHAPE_USAGE = "{ shape = \"circle\" | \"cone\" | \"rect\", radius, inner, angle, length, back, width, "
                           "r, g, b, fill, edge, rotation, onTop, stripes, stripeGap, stripeAngle, stripeFill, "
-                          "dash, dashGap, fillEnd }";
+                          "dash, dashGap, fillEnd, fadeIn, los, losRays, losFrom, losTo, losFlags, zCut, lift, merge }";
 
 // DP_ShapeModelPath(spec) -> path of a flat filled shape, for DP_SpawnModel / DP_AttachModel
 int __fastcall luaShapeModelPath(lua_State L) {
@@ -886,49 +1226,19 @@ int __fastcall luaGroundHeight(lua_State L) {
 // frame's ray budget). *key: the heights of the mesh (ringmodel::heightKey). FIT_SAME:
 // they are `same` (non-zero), no file made. FIT_NEW: *path is the file, built now or
 // one kept for the same spec at the same spot.
-FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t same, uint64_t *key_out, char *path_out,
-                   size_t path_n) {
-    char key[160];
-    shapePath(key, sizeof key, s);
-    size_t kl = strlen(key);
-    snprintf(key + kl, sizeof key - kl, "@%.1f,%.1f,%.1f,%.2f", (double)p.x, (double)p.y, (double)p.z, (double)facing);
-    // Same spec at the same spot while its file is kept (in use or waiting): reuse it.
+// A ground shape file kept under `key` (fitShape's spec + spot): its path in path_out. False
+// when there is no room (every kept file in use). lookup (1.1, a merged shape's cut): the
+// file kept for the same key, if any, instead of a new one.
+bool storeFile(const ringmodel::ShapeSpec &s, const ringmodel::Mesh &mesh, const char *key, bool lookup,
+               char *path_out, size_t path_n, size_t *bytes_out) {
     EnterCriticalSection(&g_files_lock);
-    bool hit = false;
-    for (const Draped &d : g_draped)
-        if (d.key == key) {
-            snprintf(path_out, path_n, "%s", d.path.c_str());
-            hit = true;
-            break;
-        }
-    LeaveCriticalSection(&g_files_lock);
-    if (hit && !same) return *key_out = 0, FIT_NEW; // (a key of 0: a later fit makes a file)
-
-    const int64_t ft = fstats::begin(); // frame counter groundFit
-    const int64_t t0 = timing::now();
-    int rays = 0, misses = 0;
-    ringmodel::DrapeHeights h = {};
-    g_ground.setMap(wow::getMapId());
-    uint64_t cast0 = g_ground.stats.cast;
-    const float step = ringmodel::drapeStep(ringmodel::shapeExtent(s));
-    g_ray_refused = false;
-    ringmodel::Mesh mesh =
-        ringmodel::drapeMesh(flatMesh(s, step), step, p.x, p.y, p.z, facing, &cachedGroundRay, &rays, &misses, &h);
-    int cast = (int)(g_ground.stats.cast - cast0);
-    if (g_ray_refused) { // out of rays this frame: again next frame, these from the cache
-        fstats::add(fstats::GROUND_FIT, 0, (uint64_t)cast, ft);
-        return FIT_PENDING;
-    }
-    *key_out = ringmodel::heightKey(mesh);
-    if (same && *key_out == same) {
-        fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
-        return FIT_SAME;
-    }
-    if (hit) {
-        fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
-        return FIT_NEW;
-    }
-    EnterCriticalSection(&g_files_lock);
+    if (lookup)
+        for (const Draped &d : g_draped)
+            if (d.key == key) {
+                snprintf(path_out, path_n, "%s", d.path.c_str());
+                LeaveCriticalSection(&g_files_lock);
+                return true;
+            }
     size_t kept = g_draped.size();
     LeaveCriticalSection(&g_files_lock);
     if ((int)kept >= MAX_DRAPED) {
@@ -936,14 +1246,10 @@ FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t
         EnterCriticalSection(&g_files_lock);
         kept = g_draped.size();
         LeaveCriticalSection(&g_files_lock);
-        if ((int)kept >= MAX_DRAPED) { // all in use
-            fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
-            return FIT_FULL;
-        }
+        if ((int)kept >= MAX_DRAPED) return false; // all in use
     }
     std::vector<uint8_t> bytes = ringmodel::drapedFile(s, mesh);
-    const double fit_ms = timing::msSince(t0);
-
+    if (bytes_out) *bytes_out = bytes.size();
     char path[64];
     snprintf(path, sizeof path, "%s%u.m2", DRAPED_PREFIX, (unsigned)(g_draped_serial + 1));
     bool out = false;
@@ -956,7 +1262,139 @@ FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t
         out = true;
     }
     LeaveCriticalSection(&g_files_lock);
+    return out;
+}
+
+FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t same, uint64_t *key_out, char *path_out,
+                   size_t path_n, float eye, float to, const Model *merged, bool edges) {
+    char key[176];
+    shapePath(key, sizeof key, s);
+    size_t kl = strlen(key);
+    snprintf(key + kl, sizeof key - kl, "@%.1f,%.1f,%.1f,%.2f%s", (double)p.x, (double)p.y, (double)p.z, (double)facing,
+             edges ? "" : "~"); // 1.1: ~ a fit on the move (the grid's heights only)
+    kl = strlen(key);
+    if (s.los) snprintf(key + kl, sizeof key - kl, "#%.1f,%.1f", (double)eye, (double)to); // 1.1
+    // Same spec at the same spot while its file is kept (in use or waiting): reuse it.
+    EnterCriticalSection(&g_files_lock);
+    bool hit = false;
+    if (!merged) { // 1.1: a merged shape's file also depends on its group: looked up after the cut
+        for (const Draped &d : g_draped)
+            if (d.key == key) {
+                snprintf(path_out, path_n, "%s", d.path.c_str());
+                hit = true;
+                break;
+            }
+    }
+    LeaveCriticalSection(&g_files_lock);
+    if (hit && !same) return *key_out = 0, FIT_NEW; // (a key of 0: a later fit makes a file)
+
+    const int64_t ft = fstats::begin(); // frame counter groundFit
+    const int64_t t0 = timing::now();
+    int rays = 0, misses = 0;
+    ringmodel::DrapeHeights h = {};
+    g_ground.setMap(wow::getMapId());
+    g_edge_ground.setMap(wow::getMapId());
+    uint64_t cast0 = g_ground.stats.cast, edge0 = g_edge_ground.stats.cast;
+    const float step = ringmodel::drapeStep(ringmodel::shapeExtent(s));
+    g_ray_refused = false;
+    // 1.1: the line of sight radii first (from the cache, or cast within the frame's budget).
+    ringmodel::Outline outline;
+    int los_rays = 0;
+    if (s.los) {
+        const int64_t l0 = timing::now();
+        const float PI = 3.14159265359f;
+        const float turn = facing + s.rot * PI / 180.0f;
+        const float span = s.kind == ringmodel::CONE ? clampf(s.b, 1, 360) * PI / 180.0f : losradii::TAU;
+        std::vector<uint8_t> need = losradii::neededDirs(s.losRays, turn, span);
+        bool known = false;
+        losradii::Radii &rd = g_los.get(
+            losradii::makeKey(wow::getMapId(), p.x, p.y, p.z, eye, to, s.a, s.losRays, s.losFlags), &known);
+        // A target's ground: the shapes' cached ground rays, on the draping grid (the fit's
+        // own samples ask the same x, y): from 2.5 yards above the point's z, then from
+        // higher for a slope up; none: the point's z.
+        const double ds = step;
+        auto ground = [&](float x, float y, float *z) -> bool {
+            float gx = (float)(floor((double)x / ds + 0.5) * ds), gy = (float)(floor((double)y / ds + 0.5) * ds);
+            float d = hypotf(x - p.x, y - p.y);
+            if (cachedGroundRay(gx, gy, p.z + 2.5f, p.z - 40.0f, z)) return true;
+            if (g_ray_refused) return false;
+            if (cachedGroundRay(gx, gy, p.z + 2.5f + 0.8f * d, p.z - 40.0f, z)) return true;
+            if (g_ray_refused) return false;
+            *z = p.z;
+            return true;
+        };
+        const uint32_t flags = s.losFlags;
+        auto ray = [&](const float *a, const float *b, float *f) { return losRay(a, b, flags, f); };
+        losradii::Counts c;
+        bool done = losradii::compute(rd, losradii::Params{s.a, s.losRays, eye, to}, p.x, p.y, p.z, need, ray, ground, &c);
+        const double los_ms = timing::msSince(l0);
+        g_los.stats.rays += (uint64_t)c.rays;
+        g_los.stats.ms += los_ms;
+        if (!done) {
+            g_los.stats.pending++;
+            fstats::add(fstats::GROUND_FIT, 0, (uint64_t)((int)(g_ground.stats.cast - cast0) + c.rays), ft);
+            return FIT_PENDING;
+        }
+        g_los.stats.fits++;
+        if (c.dirs == 0) g_los.stats.cacheHits++;
+        outline = losradii::outline(rd, need, turn, s.a);
+        if (g_los_logged < LOG_LOS && c.dirs > 0) {
+            g_los_logged++;
+            log_write("models: line of sight %s: %d directions of %d (%d known already), %d rays cast, %d middle "
+                      "directions, %d cut short; eyes %.1f, target %.1f above the ground; %.2f ms",
+                      key, (int)std::count(need.begin(), need.end(), 1), s.losRays, c.cachedDirs, c.rays, c.mids,
+                      c.cut, (double)eye, (double)to, los_ms);
+        }
+        los_rays = c.rays;
+    }
+    ringmodel::Mesh mesh =
+        ringmodel::drapeMeshEdges(s.los ? ringmodel::shapeMesh(s, step, &outline) : flatMesh(s, step), step, p.x, p.y,
+                                  p.z, facing, &cachedGroundRay, &cachedEdgeRay, &rays, &misses, &h,
+                                  ringmodel::liftOf(s), nullptr, edges);
+    rays += los_rays;
+    // 1.1: and the line of sight rays, and the edges'
+    int cast = (int)(g_ground.stats.cast - cast0 + g_edge_ground.stats.cast - edge0) + los_rays;
+    if (g_ray_refused) { // out of rays this frame: again next frame, these from the cache
+        fstats::add(fstats::GROUND_FIT, 0, (uint64_t)cast, ft);
+        return FIT_PENDING;
+    }
+    ringmodel::applyZCut(mesh, s.zCut); // 1.1
+    *key_out = ringmodel::heightKey(mesh);
+    // 1.1: the outline too (heightKey only has the heights); the same outline in shape space
+    // turned by the facing difference is the same shape, as heightKey's meshes.
+    if (s.los) *key_out ^= outline.hash() * 0x9E3779B97F4A7C15ull;
+    if (merged) { // 1.1: keep the mesh before the cut (refit takes it), then cut it
+        const int64_t c0 = timing::now();
+        static std::vector<shapemerge::Other> others;
+        shapemerge::copyMesh(g_cut_mesh, mesh);
+        g_cut_outline = outline;
+        g_cut_base = *key_out;
+        othersOf(*merged, p.x, p.y, others);
+        shapemerge::Result cut =
+            shapemerge::applySafe(mesh, g_cut_mesh, p.x, p.y, p.z, 0.0f, facing, others, &s, s.los ? &outline : nullptr);
+        if (ringmodel::hasFadeIn(s) && !others.empty()) g_ustats.merge_fades++;
+        if (cut.whole) mergeWhole(key, mesh);
+        *key_out ^= cut.hash * MERGE_KEY_MIX;
+        kl = strlen(key);
+        snprintf(key + kl, sizeof key - kl, "|M%016llX", (unsigned long long)*key_out);
+        g_ustats.merge_cuts++;
+        g_ustats.merge_ms += timing::msSince(c0);
+    }
+    if (same && *key_out == same) {
+        fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
+        return FIT_SAME;
+    }
+    if (hit) {
+        fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
+        return FIT_NEW;
+    }
+    const uint32_t serial0 = g_draped_serial;
+    size_t nbytes = 0;
+    bool out = storeFile(s, mesh, key, merged != nullptr, path_out, path_n, &nbytes);
+    const double fit_ms = timing::msSince(t0);
     fstats::add(fstats::GROUND_FIT, 1, (uint64_t)cast, ft);
+    if (!out) return FIT_FULL;
+    out = g_draped_serial != serial0; // made now (else a merged shape's same cut, kept): logged
     // 0.9.30: heights too. The z given vs the ground found under the centre, the
     // vertices (ground + DRAPE_LIFT), and DP_GroundHeight's answer for the centre.
     // Only for the log: its two rays are not spent on every fit.
@@ -972,9 +1410,9 @@ FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t
         log_write("models: ground shape %s: %d rays (%d cast, the others cached; %d without ground), %.2f ms, %u "
                   "bytes; z given %.2f, ground under the centre %.2f (DP_GroundHeight %s), vertices %.2f to %.2f",
                   key, rays, cast, misses, fit_ms,
-                  (unsigned)bytes.size(), (double)p.z, (double)h.centre, ghs, (double)h.lo, (double)h.hi);
+                  (unsigned)nbytes, (double)p.z, (double)h.centre, ghs, (double)h.lo, (double)h.hi);
     }
-    return out ? FIT_NEW : FIT_FULL;
+    return FIT_NEW;
 }
 
 // DP_SpawnGroundShape(spec, x, y [, z [, facing]]) -> id | nil: the shape laid over the
@@ -1003,6 +1441,7 @@ Model *spawnGroundShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, int
     m->drape_ms = 0;
     m->drape_move = 1;
     m->drape_next = GetTickCount();
+    if (s.merge) mergeJoin(*m); // 1.1: shown flat, its group's shapes nearby are cut around it
     return m;
 }
 
@@ -1091,7 +1530,10 @@ int __fastcall luaUpdateGroundShape(lua_State L) {
     ringmodel::ShapeSpec s;
     if (!readSpec(L, 2, &s)) return pushRefused(L, refuse(modelpool::R_BAD_SPEC, callerAddon(L)));
     if (memcmp(&s, &m->spec, sizeof s) != 0) {
+        const bool was = m->spec.merge != 0, group = was && s.merge == m->spec.merge;
+        if (was && !group) mergeLeave(*m); // 1.1: out of its group, or into another
         m->spec = s;
+        if (s.merge && !group) mergeJoin(*m); // (same group: the fit below tells it)
         m->force_fit = true;
         m->drape_next = GetTickCount();
         g_ustats.updates++;
@@ -1660,9 +2102,49 @@ int __fastcall luaGetModelStats(lua_State L) {
     setField(L, "groundRefitsSame", (double)g_ustats.refits_same);
     setField(L, "groundFitsPending", (double)g_ustats.fits_pending);
     setField(L, "groundRaysRefused", (double)g_ground.stats.refused);
+    // 1.1: the rays under the edges (cast, answered by their cache), drapeVersion 2.
+    setField(L, "groundEdgeRaysCast", (double)g_edge_ground.stats.cast);
+    setField(L, "groundEdgeRaysCached", (double)g_edge_ground.stats.cached);
+    setField(L, "drapeVersion", (double)DRAPE_VERSION);
+    // 1.1 (drapeVersion 3): ground shapes still shown flat (never fitted), fits cut short
+    // PENDING_TURNS times in a row and sent behind the others, the update's time before its
+    // fits (last frame with fits waiting, and the worst).
+    int flat = 0;
+    for (const Model &m : usedSlots()) flat += m.id && m.drape && !m.fitted;
+    setField(L, "groundShapesFlat", (double)flat);
+    setField(L, "groundFitsYielded", (double)g_ustats.fits_yielded);
+    setField(L, "preFitMs", g_ustats.pre_fit_ms);
+    setField(L, "preFitMaxMs", g_ustats.pre_fit_max_ms);
     setField(L, "groundUpdates", (double)g_ustats.updates);
     setField(L, "groundMeshesBuilt", (double)g_flat_built);
     setField(L, "groundMeshesReused", (double)g_flat_hits);
+    // 1.1: line of sight shapes: fits with all their radii found, rays cast for them, fits
+    // that cast none (all from the cache), computations cut short by the frame's ray
+    // budget (made on a later frame), time spent on them (ms, rays and their ground),
+    // radii kept (LRU entries, at most 256).
+    setField(L, "losFits", (double)g_los.stats.fits);
+    setField(L, "losRays", (double)g_los.stats.rays);
+    setField(L, "losCacheHits", (double)g_los.stats.cacheHits);
+    setField(L, "losPending", (double)g_los.stats.pending);
+    setField(L, "losMs", g_los.stats.ms);
+    setField(L, "losCacheEntries", (double)g_los.e.size());
+    // 1.1 merge: merged ground shapes alive, fits cut, cuts alone (a shape of the group near
+    // it changed) that made a new file or found the same cut, shapes waiting for one, time
+    // spent cutting (ms), cuts not safe to draw; shapes marked to be cut again, shapes that
+    // told their group as they settled (shapemerge_group.h).
+    const int waiting_cut = g_group.waiting();
+    setField(L, "mergeShapes", (double)g_group.list.size());
+    setField(L, "mergeCuts", (double)g_ustats.merge_cuts);
+    setField(L, "mergeRecuts", (double)g_ustats.merge_recuts);
+    setField(L, "mergeRecutsSame", (double)g_ustats.merge_same);
+    setField(L, "mergeWaiting", (double)waiting_cut);
+    setField(L, "mergeMs", g_ustats.merge_ms);
+    setField(L, "mergeWhole", (double)g_ustats.merge_whole);
+    setField(L, "mergeMarks", (double)g_group.marks);
+    setField(L, "mergeSettles", (double)g_group.settles);
+    setField(L, "mergeVersion", (double)MERGE_VERSION);
+    setField(L, "mergeFades", (double)g_ustats.merge_fades);
+    setField(L, "fadeVersion", (double)FADE_VERSION);
     setField(L, "generatedFiles", (double)g_generated_count);
     MEMORYSTATUSEX ms = {};
     ms.dwLength = sizeof ms;
@@ -1701,17 +2183,93 @@ int __fastcall luaGetModelStats(lua_State L) {
     return 1;
 }
 
-// x, y, z, facing (radians, 0 = +x), bounding radius (yards, scaled)
+// x, y, z, facing (radians, 0 = +x), bounding radius (yards, scaled), collision height
+// (1.1, yards: where the server's line of sight starts and ends; 2 when unknown)
 int __fastcall luaUnitWorldPosition(lua_State L) {
     Vec3 p;
     float facing = 0, bounding = 0;
-    if (!unitPosition(argUnit(L, 1), &p, &facing, &bounding)) return 0;
+    uint64_t guid = argUnit(L, 1);
+    if (!unitPosition(guid, &p, &facing, &bounding)) return 0;
     lua::pushnumber(L, p.x);
     lua::pushnumber(L, p.y);
     lua::pushnumber(L, p.z);
     lua::pushnumber(L, facing);
     lua::pushnumber(L, bounding);
+    lua::pushnumber(L, collisionHeight(wow::getObjectByGUID(guid)));
+    return 6;
+}
+
+// 1.1: a flags argument (default: as the server's aggro line of sight).
+uint32_t argFlags(lua_State L, int i) {
+    return lua::isnumber(L, i) ? (uint32_t)clampf((float)lua::tonumber(L, i), 0, 16777215.0f) : ringmodel::LOS_DEFAULT_FLAGS;
+}
+
+// visible, fraction and the hit point of a tested segment; nil, reason when not tested.
+int pushSight(lua_State L, const float *a, const float *b, uint32_t flags) {
+    float f = 1.0f, hit[3] = {b[0], b[1], b[2]};
+    int r = worldIntersect(a, b, flags, &f, hit);
+    if (r < 0) {
+        float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        lua::pushnil(L);
+        lua::pushstring(L, !(flags & ringmodel::LOS_ALLOWED_FLAGS) ? "bad flags"
+                           : dx * dx + dy * dy + dz * dz > losradii::MAX_SEGMENT * losradii::MAX_SEGMENT ? "too long"
+                                                                                                         : "bad segment");
+        return 2;
+    }
+    lua::pushboolean(L, r == 0);
+    lua::pushnumber(L, r == 0 ? 1.0f : f);
+    for (int i = 0; i < 3; i++) lua::pushnumber(L, hit[i]);
     return 5;
+}
+
+// DP_LineOfSight(x1, y1, z1, x2, y2, z2 [, flags]) -> visible, fraction, hx, hy, hz (1.1):
+// CWorld::Intersect from point 1 to point 2. visible true: fraction 1, the end point; false:
+// where along the segment (0..1) and the hit point. flags: default 0x100011 (M2 and WMO
+// collision, entities: the server's aggro line of sight, no terrain); 0x100111 adds the
+// terrain. Only 0x120133's bits are used. nil, "too long" (over 150 yards), "bad segment"
+// (under 0.01 yard, not a number), "bad flags", "not in game".
+int __fastcall luaLineOfSight(lua_State L) {
+    for (int i = 1; i <= 6; i++)
+        if (!lua::isnumber(L, i)) {
+            lua::error(L, "Usage: DP_LineOfSight(x1, y1, z1, x2, y2, z2 [, flags]) -> visible, fraction, hx, hy, hz");
+            return 0;
+        }
+    if (!wow::isInGame()) {
+        lua::pushnil(L);
+        lua::pushstring(L, "not in game");
+        return 2;
+    }
+    float a[3] = {argf(L, 1, 0), argf(L, 2, 0), argf(L, 3, 0)}, b[3] = {argf(L, 4, 0), argf(L, 5, 0), argf(L, 6, 0)};
+    return pushSight(L, a, b, argFlags(L, 7));
+}
+
+// DP_UnitLineOfSight(unitA, unitB [, flags]) -> visible, fraction (1.1): from A's head to
+// B's head (z + collision height each), as the server's aggro test (a mob A sees a player
+// B). Units: tokens or "0x..." GUIDs. The same spot: visible. nil, reason: "no unit",
+// "too long" (over 150 yards).
+int __fastcall luaUnitLineOfSight(lua_State L) {
+    if (!lua::isstring(L, 1) || !lua::isstring(L, 2)) {
+        lua::error(L, "Usage: DP_UnitLineOfSight(unitA, unitB [, flags]) -> visible, fraction");
+        return 0;
+    }
+    uint64_t ga = argUnit(L, 1), gb = argUnit(L, 2);
+    Vec3 pa, pb;
+    if (!wow::isInGame() || !ga || !gb || !unitPosition(ga, &pa) || !unitPosition(gb, &pb)) {
+        lua::pushnil(L);
+        lua::pushstring(L, "no unit");
+        return 2;
+    }
+    float a[3] = {pa.x, pa.y, pa.z + collisionHeight(wow::getObjectByGUID(ga))};
+    float b[3] = {pb.x, pb.y, pb.z + collisionHeight(wow::getObjectByGUID(gb))};
+    float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    if (dx * dx + dy * dy + dz * dz < 0.0001f) { // the server: the same point is in sight
+        lua::pushboolean(L, true);
+        lua::pushnumber(L, 1);
+        return 2;
+    }
+    int n = pushSight(L, a, b, argFlags(L, 3));
+    if (n == 5) lua::pop(L, 3); // keep visible, fraction
+    return 2;
 }
 
 // --- Hooks (only when world markers does not already own them) --------------------------------
@@ -1860,6 +2418,8 @@ void registerLua() {
     lua::registerFunction("DP_AttachGroundShape", &luaAttachGroundShape);
     lua::registerFunction("DP_UpdateGroundShape", &luaUpdateGroundShape);
     lua::registerFunction("DP_GroundHeight", &luaGroundHeight);
+    lua::registerFunction("DP_LineOfSight", &luaLineOfSight);         // 1.1
+    lua::registerFunction("DP_UnitLineOfSight", &luaUnitLineOfSight); // 1.1
     lua::registerFunction("DP_GetAreaEffects", &luaGetAreaEffects);
     lua::registerFunction("DP_ScanAreaEffects", &luaScanAreaEffects);
     lua::registerFunction("DP_GetGameObjects", &luaGetGameObjects);

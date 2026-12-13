@@ -1,0 +1,9 @@
+{
+  "id": "480038882",
+  "tag": "v5.0.2",
+  "name": "v5.0.2",
+  "body": "## v5.0.2\r\n\r\nChanges since v5.0.1.\r\n\r\n### Fixes\r\n\r\n- The client no longer crashes (error 132) when an addon reads a unit during `PLAYER_LOGOUT`. The client frees its objects before it fires `PLAYER_LOGOUT`, and its object lookup crashes on any GUID then. Without the object manager, a GUID string or mark token now names no unit, in stock functions such as `UnitExists` as well, and Nampower's own functions find no object, also for `\"player\"`.\r\n\r\n### NampowerSettings\r\n\r\n- The settings menu and the addon's entry in the AddOns list are in Russian on a ruRU client.",
+  "published": "2026-12-13T02:59:07Z",
+  "prerelease": false,
+  "url": "https://github.com/brues-code/nampower/releases/tag/v5.0.2"
+}

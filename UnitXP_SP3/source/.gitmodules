@@ -1,3 +1,9 @@
 [submodule "minhook"]
-	path = minhook
+	path = external/minhook
 	url = https://github.com/TsudaKageyu/minhook.git
+[submodule "external/mingw-directx-headers"]
+	path = external/mingw-directx-headers
+	url = https://github.com/misyltoad/mingw-directx-headers
+[submodule "external/stb"]
+	path = external/stb
+	url = https://github.com/nothings/stb.git

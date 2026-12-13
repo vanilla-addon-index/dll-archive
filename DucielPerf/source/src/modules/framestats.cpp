@@ -41,6 +41,7 @@
 //   framestats=1   watchdog=1   watchdog_ms=1000
 #include "framestats_internal.h"
 
+#include "allocstats.h"
 #include "capianim.h"
 #include "floattext.h"
 
@@ -1456,7 +1457,9 @@ void onFrameEnd() {
         if (!logged) LOG("framestats: site timer depth %d at frame end", sitetimer::depth());
         logged = true;
     }
-    if (wd::enabled() && ms(g_cur.ticks) >= (double)wd::threshold()) {
+    const bool slow = wd::enabled() && ms(g_cur.ticks) >= (double)wd::threshold();
+    allocstats::frameEnd(slow, start, t); // 1.0.1: keeps this frame's allocations for the report, or drops them
+    if (slow) {
         g_slow_frame = g_cur;
         g_slow_ops = g_cur_ops;
         memcpy(g_slow_note, g_frame_note, sizeof g_slow_note);

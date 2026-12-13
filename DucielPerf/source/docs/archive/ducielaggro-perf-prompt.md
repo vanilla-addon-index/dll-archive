@@ -1,6 +1,6 @@
 # DucielAggro garbage fix (prompt for the DucielAggro conversation)
 
-DucielAggro creates far too much garbage. Please fix it. It is a Lua 5.0 addon at D:\OctoWoW\Interface\AddOns\DucielAggro, repo https://octowow.st/git/Hapto/DucielAggro.
+DucielAggro creates far too much garbage. Please fix it. It is a Lua 5.0 addon at D:\OctoWoW\Interface\AddOns\DucielAggro, repo https://git.duciel.dev/duciel/DucielAggro.
 
 The analysis was done on f21cc94. HEAD is now 3de016f ("Real level for skull (??) mobs"), so the line numbers below may have moved a little.
 

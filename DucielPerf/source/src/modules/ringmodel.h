@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "m2patch_core.h"
@@ -122,9 +123,28 @@ struct Mesh {
     std::vector<MV> v;
     std::vector<uint16_t> t;
     bool full = false; // something did not fit in the 16-bit indices and was left out
+    // 1.1 (merge): t[0, fillEnd) are the fill's triangles, the edge bands after them. Not
+    // in the file: only shapemerge_core.h reads it.
+    uint32_t fillEnd = 0;
+    uint32_t fillVerts = 0; // v[0, fillVerts) are the fill's vertices (not shared with the edges)
+    float lift = 0.2f; // 1.1: draped: the vertices' height above their ground (DRAPE_LIFT, spec.lift)
 };
 
 inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *texture);
+
+// 1.1: can the game draw a model file of this mesh? Its view needs triangles: WoW
+// allocates the per-batch array [CM2Shared + 0x150] only for a view with triangles
+// (0x71D88D), and the scene's draw list reads it for every batch (0x707CDC): a view with a
+// batch and no triangle is a null read there (the 11 Dec 2026 crash, a merged ring all
+// inside its group). The submesh's vertex and index counts are 16-bit, the indices too.
+inline bool fileSafe(const Mesh &m) {
+    const size_t nv = m.v.size(), nt = m.t.size();
+    if (nv == 0 || nv > 65535 || nt < 3 || nt > 65535 || nt % 3 || m.fillEnd > nt || m.fillVerts > nv)
+        return false;
+    for (uint16_t i : m.t)
+        if (i >= nv) return false;
+    return true;
+}
 
 // Ring strips: per point the inner then the outer vertex (u 0 -> 1, v along the strip).
 inline std::vector<uint8_t> shapeModel(const std::vector<Strip> &strips, Rgba col) {
@@ -151,6 +171,15 @@ inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *te
         r = fmaxf(r, sqrtf(p.x * p.x + p.y * p.y));
         zmin = fminf(zmin, p.z);
         zmax = fmaxf(zmax, p.z);
+    }
+    // 1.1: never a view without triangles (fileSafe): an empty mesh gets one triangle of
+    // no area (nothing drawn). The meshes of shapes without merge always have triangles.
+    if (mesh.t.empty() || mesh.v.empty()) {
+        Mesh one;
+        one.v = mesh.v;
+        if (one.v.empty()) one.v.push_back(MV{});
+        one.t.assign(3, 0);
+        return meshModel(one, col, texture);
     }
     const int nv = (int)mesh.v.size(), nt = (int)mesh.t.size();
 
@@ -348,7 +377,17 @@ constexpr const char *FILL_TEXTURE_PATH = "Spells\\DPRingF.blp";
 constexpr uint32_t FILL_W = 64;     // ramp texture width
 constexpr float EDGE = 0.6f;        // edge band width, yards (inward)
 constexpr float EDGE_SOLID = 0.35f; // part of the band at full edge alpha
-constexpr float DRAPE_LIFT = 0.2f;  // above the sampled ground
+constexpr float DRAPE_LIFT = 0.2f;  // above the sampled ground (spec.lift: another)
+constexpr float LIFT_MAX = 5.0f;    // spec.lift at most
+static_assert(DRAPE_LIFT == 0.2f, "Mesh::lift's default");
+// 1.1: the edge bands' vertices are laid on the ground under each (a ray of their own),
+// sampled on a world lattice of EDGE_SNAP yards (at most 0.18 yard from the vertex): the
+// same points again for a shape fitted again a little further, or a fit cut short by the
+// ray budget and made again next frame, so the ground cache answers them.
+constexpr float EDGE_SNAP = 0.25f;
+// ... and raised only by more than EDGE_RAISE_MIN (within the lift: float noise on a plane
+// or a pebble changes no file).
+constexpr float EDGE_RAISE_MIN = 0.05f;
 constexpr int GRID_MAX = 33;        // ground samples per side, at most
 
 enum Kind : char { CIRCLE = 'C', CONE = 'K', RECT = 'R' };
@@ -372,7 +411,42 @@ struct ShapeSpec {
     float stripe = 0, stripeGap = 0, stripeAngle = 0, stripeFill = 0;
     float dash = 0, dashGap = 0;
     float fillEnd = -1; // < 0: no fade
+    // 1.1 line of sight (losradii_core.h), circles and cones only; all 0 when off (the
+    // file is then the same as before). Each direction's radius stops at the first thing
+    // a CWorld::Intersect ray from the eyes (losFrom above the shape's point) to a target
+    // standing on the ground there (losTo above it) runs into.
+    bool los = false;
+    int losRays = 0;       // directions per full turn, 16..96 (normalized; asked 0: from the radius)
+    float losFrom = 0;     // eye height, yards; 0: the unit's collision height (2 for DP_SpawnGroundShape)
+    float losTo = 0;       // target height above the ground, yards; 0: the local player's collision height
+    uint32_t losFlags = 0; // CWorld::Intersect flags (normalized: LOS_DEFAULT_FLAGS when not given)
+    // 1.1, any shape: ground more than zCut yards above or below the shape's point is not
+    // drawn (fill and edge alpha 0 there, after draping). 0: off.
+    float zCut = 0;
+    // 1.1, draped shapes: height above the ground, yards (0.1-5); 0: DRAPE_LIFT.
+    float lift = 0;
+    // 1.1 merge (shapemerge_core.h): shapes of one addon with the same non-zero group draw
+    // their union. Not in the file name (the flat shape is the same); 0: off.
+    uint32_t merge = 0;
+    // 1.1 fadeIn (needs fillEnd): the fade measured from the shape's contour instead of its
+    // point: alpha fillEnd on the contour (its outer edge, line of sight outline, hole, a
+    // cone's or a rect's sides) down to fill fadeIn yards inside (contourDepth). Merged: from
+    // its group's outline (shapemerge::fadeFill). 0: off (the fade from the point, as before).
+    float fadeIn = 0;
 };
+
+// 1.1: CWorld::Intersect (0x672170) flags. The server's aggro line of sight (vmaps: WMO
+// and M2 collision, plus game objects) ignores the terrain: 0x100111 less 0x100.
+constexpr uint32_t LOS_DEFAULT_FLAGS = 0x100011; // M2 collision, WMO collision, entities
+// Flags a spec may ask: M2 and WMO collision / render, terrain, liquid, entities. Not the
+// camera's others (0x100171 has 0x40: UnitXP_SP3 saw crashes with it in some dungeons).
+constexpr uint32_t LOS_ALLOWED_FLAGS = 0x120133;
+constexpr int LOS_RAYS_MIN = 16, LOS_RAYS_MAX = 96;
+// Directions for a radius when not given: one every 2.5 yards of rim, 24 to 64.
+inline int losAutoRays(float radius) {
+    int k = (int)ceilf(6.28318530718f * radius / 2.5f - 1e-4f);
+    return k < 24 ? 24 : k > 64 ? 64 : k;
+}
 
 // Texture coordinate whose ramp texel has alpha `a`.
 inline float alphaU(float a) {
@@ -500,15 +574,30 @@ inline void segEdge(Mesh &m, Pt p, Pt q, Pt inward, int n, float e, float w, flo
 
 inline bool hasStripes(const ShapeSpec &s) { return s.stripe > 0 && s.stripe + s.stripeGap > 0; }
 inline bool hasFade(const ShapeSpec &s) { return s.fillEnd >= 0; }
+// 1.1: the fade from the contour (spec.fadeIn).
+inline bool hasFadeIn(const ShapeSpec &s) { return s.fadeIn > 0 && s.fillEnd >= 0; }
+
+struct Outline;
+inline float contourDepth(char kind, float a, float b, float c, const Outline *o, float x, float y);
+
+// 1.1 (fadeIn): the fill's alpha `depth` yards inside the contour: fillEnd on it, fill from
+// fadeIn yards in.
+inline float fadeAlpha(const ShapeSpec &s, float depth) {
+    return s.fillEnd + (s.fill - s.fillEnd) * clamp01(depth / s.fadeIn);
+}
 
 // Fill alpha at p (shape space, before rot): fill at the point, fillEnd at the far end.
-inline float fillAt(const ShapeSpec &s, Pt p) {
+// 1.1 fadeIn: by the depth inside the contour (o: the line of sight outline).
+inline float fillAt(const ShapeSpec &s, Pt p, const Outline *o = nullptr) {
     if (!hasFade(s)) return s.fill;
+    if (hasFadeIn(s)) return fadeAlpha(s, contourDepth(s.kind, s.a, s.b, s.c, o, p.x, p.y));
     float t = s.kind == RECT ? (s.a > 0 ? p.x / s.a : 0.0f) : (s.a > 0 ? sqrtf(p.x * p.x + p.y * p.y) / s.a : 0.0f);
     return s.fill + (s.fillEnd - s.fill) * clamp01(t);
 }
 // A stripe keeps its contrast with the fill around it as the fill fades.
-inline float stripeAt(const ShapeSpec &s, Pt p) { return clamp01(fillAt(s, p) + s.stripeFill - s.fill); }
+inline float stripeAt(const ShapeSpec &s, Pt p, const Outline *o = nullptr) {
+    return clamp01(fillAt(s, p, o) + s.stripeFill - s.fill);
+}
 
 struct StripeLines {
     float nx, ny, w, period; // d = p . n; a stripe where d is within w / 2 of a multiple of period
@@ -542,7 +631,8 @@ inline std::vector<Pt> clipSide(const std::vector<Pt> &poly, const StripeLines &
 }
 
 // One piece of the fill, all on one side of every stripe line: its own vertices.
-inline void addPiece(Mesh &m, const ShapeSpec &s, const StripeLines &st, const std::vector<Pt> &poly) {
+inline void addPiece(Mesh &m, const ShapeSpec &s, const StripeLines &st, const std::vector<Pt> &poly,
+                     const Outline *o = nullptr) {
     if (poly.size() < 3 || m.full) return;
     float area = 0, cx = 0, cy = 0;
     for (size_t i = 0; i < poly.size(); i++) {
@@ -553,26 +643,71 @@ inline void addPiece(Mesh &m, const ShapeSpec &s, const StripeLines &st, const s
     if (fabsf(area) < 1e-5f) return;
     bool stripe = st.in(st.d({cx / (float)poly.size(), cy / (float)poly.size()}));
     float amax = 0;
-    for (const Pt &p : poly) amax = fmaxf(amax, stripe ? stripeAt(s, p) : fillAt(s, p));
+    for (const Pt &p : poly) amax = fmaxf(amax, stripe ? stripeAt(s, p, o) : fillAt(s, p, o));
     if (amax < 0.5f / 255.0f) return; // nothing to see: no vertices spent
     uint32_t first = (uint32_t)m.v.size();
     if (first + poly.size() > 65535) {
         m.full = true;
         return;
     }
-    for (const Pt &p : poly) m.v.push_back({p.x, p.y, 0.0f, alphaU(stripe ? stripeAt(s, p) : fillAt(s, p)), 0.5f});
+    for (const Pt &p : poly) m.v.push_back({p.x, p.y, 0.0f, alphaU(stripe ? stripeAt(s, p, o) : fillAt(s, p, o)), 0.5f});
     for (uint32_t i = 1; i + 1 < poly.size(); i++)
         for (uint32_t k : {0u, i, i + 1}) m.t.push_back((uint16_t)(first + k));
 }
 
+// 1.1 (fadeIn, no stripes): the fill's quads with an alpha to see, alpha per vertex from the
+// depth inside the contour; only the vertices they use (a halo with fill 0: a band along the
+// contour, no vertex in the empty middle, so no ground sample spent there either).
+inline void addFadeInFill(Mesh &m, const ShapeSpec &s, const std::vector<std::vector<Pt>> &rows, const Outline *o) {
+    const size_t n = rows[0].size(), nr = rows.size();
+    std::vector<float> al(nr * n);
+    for (size_t k = 0; k < nr; k++)
+        for (size_t i = 0; i < n; i++) al[k * n + i] = fillAt(s, rows[k][i], o);
+    std::vector<int32_t> idx(nr * n, -1);
+    const float none = 0.5f / 255.0f;
+    auto vert = [&](size_t j) -> int32_t {
+        if (idx[j] < 0) {
+            if (m.v.size() >= 65535) return m.full = true, -1;
+            const Pt &p = rows[j / n][j % n];
+            idx[j] = (int32_t)m.v.size();
+            m.v.push_back({p.x, p.y, 0.0f, alphaU(al[j]), (float)(j % n) / (float)(n - 1)});
+        }
+        return idx[j];
+    };
+    for (size_t k = 0; k + 1 < nr; k++)
+        for (size_t i = 0; i + 1 < n; i++) {
+            const size_t a0 = k * n + i, a1 = a0 + 1, c0 = a0 + n, c1 = c0 + 1;
+            // The quad's diagonal along the fade's fold (a rect's corner, a cone's side meeting
+            // its arc): the one whose middle is drawn nearer its true alpha.
+            auto off = [&](size_t p, size_t q) {
+                const Pt &x = rows[p / n][p % n], &y = rows[q / n][q % n];
+                return fabsf(fillAt(s, Pt{(x.x + y.x) * 0.5f, (x.y + y.y) * 0.5f}, o) - (al[p] + al[q]) * 0.5f);
+            };
+            const bool other = (al[a0] >= none || al[a1] >= none || al[c0] >= none || al[c1] >= none) &&
+                               off(a1, c0) < off(a0, c1) - 1e-3f;
+            const size_t tri[2][3] = {{a0, a1, other ? c0 : c1}, {other ? a1 : a0, c1, c0}};
+            for (const auto &q : tri) {
+                if (al[q[0]] < none && al[q[1]] < none && al[q[2]] < none) continue; // nothing to see
+                const Pt &p = rows[q[0] / n][q[0] % n], &r = rows[q[1] / n][q[1] % n], &t = rows[q[2] / n][q[2] % n];
+                if (fabsf((r.x - p.x) * (t.y - p.y) - (r.y - p.y) * (t.x - p.x)) < 1e-6f) continue; // no area
+                const int32_t x = vert(q[0]), y = vert(q[1]), z = vert(q[2]);
+                if (m.full) return;
+                for (int32_t w : {x, y, z}) m.t.push_back((uint16_t)w);
+            }
+        }
+}
+
 // The fill from rows of points (quads between them), with the fade and the stripes.
-inline void addFill(Mesh &m, const ShapeSpec &s, const std::vector<std::vector<Pt>> &rows, bool stripes) {
+// o (1.1, fadeIn): the line of sight outline the rows follow.
+inline void addFill(Mesh &m, const ShapeSpec &s, const std::vector<std::vector<Pt>> &rows, bool stripes,
+                    const Outline *o = nullptr) {
     if (!stripes && !hasFade(s)) {
         addRows(m, rows, std::vector<float>(rows.size(), s.fill)); // as before 0.9.63
         return;
     }
     if (rows.size() < 2 || rows[0].size() < 2) return;
     const size_t n = rows[0].size();
+    if (!stripes && hasFadeIn(s)) return addFadeInFill(m, s, rows, o);
     if (!stripes) { // fade only: shared vertices, alpha per vertex
         uint32_t first = (uint32_t)m.v.size();
         if (first + rows.size() * n > 65535) {
@@ -608,10 +743,10 @@ inline void addFill(Mesh &m, const ShapeSpec &s, const std::vector<std::vector<P
                     if (b > lo + 1e-4f && b < hi - 1e-4f) cuts.push_back(b);
             std::sort(cuts.begin(), cuts.end());
             for (float b : cuts) {
-                addPiece(m, s, st, clipSide(poly, st, b, true));
+                addPiece(m, s, st, clipSide(poly, st, b, true), o);
                 poly = clipSide(poly, st, b, false);
             }
-            addPiece(m, s, st, poly);
+            addPiece(m, s, st, poly, o);
             if (m.full) return;
         }
 }
@@ -630,43 +765,246 @@ inline float shapeExtent(const ShapeSpec &s) {
     return s.a;
 }
 
+// 1.1: the outer radius of a circle or cone by direction (line of sight, losradii_core.h):
+// samples at angles a (shape space, radians in [0, 2 pi), ascending), around the turn.
+// Between two samples at the full radius: the arc; else the straight line between the two
+// points (a wall between two cut directions is drawn on the wall, not bulging past it).
+// Empty: the spec's radius everywhere.
+struct Outline {
+    std::vector<float> a, r;
+    float full = 0; // the uncut radius
+    bool empty() const { return a.empty(); }
+    // < 0 when empty.
+    float at(float ang) const {
+        const float TAU = 6.28318530718f;
+        const size_t n = a.size();
+        if (n == 0) return -1;
+        if (n == 1) return r[0];
+        ang -= floorf(ang / TAU) * TAU;
+        size_t i1 = (size_t)(std::upper_bound(a.begin(), a.end(), ang) - a.begin());
+        size_t i0 = (i1 + n - 1) % n;
+        i1 %= n;
+        float span = a[i1] - a[i0], d = ang - a[i0];
+        if (span <= 0) span += TAU;
+        if (d < 0) d += TAU;
+        d = fminf(d, span);
+        const float r0 = r[i0], r1 = r[i1];
+        if ((r0 < full - 1e-3f || r1 < full - 1e-3f) && span < 3.0f && span > 1e-6f) {
+            // The ray at d from sample 0 meets the segment between the two points there.
+            float den = r0 * sinf(d) + r1 * sinf(span - d);
+            if (den > 1e-6f) return r0 * r1 * sinf(span) / den;
+        }
+        return r0 + (r1 - r0) * clamp01(span > 1e-6f ? d / span : 0.0f);
+    }
+    // Two outlines with the same hash draw the same shape (radii to 1/20 yard).
+    uint64_t hash() const {
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; i < a.size(); i++) {
+            h = (h ^ (uint32_t)(int32_t)floorf(a[i] * 4096.0f + 0.5f)) * 1099511628211ull;
+            h = (h ^ (uint32_t)(int32_t)floorf(r[i] * 20.0f + 0.5f)) * 1099511628211ull;
+        }
+        return h;
+    }
+};
+
+// 1.1 (fadeIn): how far point (x, y) (shape space, before rot) is inside the shape's
+// contour, yards; < 0 outside. The least of: to the outer edge (o: the line of sight outline,
+// along the radius: the rows of the fill follow it so), to the hole's edge, to a cone's sides,
+// to a rect's sides. Shared with shapemerge (the others' depths), so a merged fill's alpha is
+// the same function on both sides of a seam.
+inline float contourDepth(char kind, float a, float b, float c, const Outline *o, float x, float y) {
+    if (kind == RECT) return fminf(fminf(x + b, a - x), c * 0.5f - fabsf(y));
+    const float d = sqrtf(x * x + y * y), ri = kind == CIRCLE ? b : c;
+    float ro = a;
+    const bool cone = kind == CONE && b < 360.0f - 1e-3f;
+    const float ang = (o && !o->empty()) || cone ? atan2f(y, x) : 0.0f;
+    if (o && !o->empty()) {
+        const float r = o->at(ang);
+        if (r >= 0) ro = fminf(fmaxf(r, ri), a);
+    }
+    float dep = ro - d;
+    if (ri > 0) dep = fminf(dep, d - ri);
+    if (cone) {
+        // To the nearer side: d sin(angle inside it), or to the point once past a right angle.
+        const float half = fminf(fmaxf(b, 1.0f), 360.0f) * 3.14159265359f / 360.0f;
+        const float in = half - fabsf(ang);
+        dep = fminf(dep, in >= 1.57079632679f ? d : d * sinf(in));
+    }
+    return dep;
+}
+
+// Inward unit normals of a polyline whose points go counter-clockwise around the origin
+// (the left side): per point, the mean of its two segments' normals. closed: the last
+// point is the first again.
+inline std::vector<Pt> polylineInward(const std::vector<Pt> &p, bool closed) {
+    const size_t n = p.size();
+    std::vector<Pt> seg(n > 1 ? n - 1 : 0), in(n);
+    for (size_t i = 0; i + 1 < n; i++) {
+        float tx = p[i + 1].x - p[i].x, ty = p[i + 1].y - p[i].y, l = hypotf(tx, ty);
+        seg[i] = l > 1e-5f ? Pt{-ty / l, tx / l} : Pt{0, 0};
+    }
+    for (size_t i = 0; i < n; i++) {
+        Pt a = {0, 0}, b = {0, 0};
+        if (i > 0) a = seg[i - 1];
+        else if (closed && n > 2) a = seg[n - 2];
+        if (i + 1 < n) b = seg[i];
+        else if (closed && n > 2) b = seg[0];
+        Pt v = {a.x + b.x, a.y + b.y};
+        float l = hypotf(v.x, v.y), pl = hypotf(p[i].x, p[i].y);
+        if (l > 1e-4f) in[i] = {v.x / l, v.y / l};
+        else in[i] = pl > 1e-5f ? Pt{-p[i].x / pl, -p[i].y / pl} : Pt{-1, 0}; // toward the centre
+    }
+    return in;
+}
+
 // The flat mesh (z = 0). step > 0: no sample spacing larger than step (for draping).
 // stripes false: the fill without them (the fallback when they do not fit).
-inline Mesh buildShape(const ShapeSpec &s, float step, bool stripes) {
+// o (1.1, circles and cones): the outer radius by direction (line of sight).
+inline Mesh buildShape(const ShapeSpec &s, float step, bool stripes, const Outline *o = nullptr) {
     const float PI = 3.14159265359f;
     Mesh m;
     // 0.9.63: a fill to draw at all: the plain fill, its fade, or the stripes alone.
     const bool fill = s.fill > 0 || (hasFade(s) && s.fillEnd > 0) || (stripes && s.stripeFill > 0);
     auto pieces = [&](float len, int flat) { return step > 0 ? clampi((int)ceilf(len / step), flat, 256) : flat; };
+    // 1.1 fadeIn: rows fadeIn inside the contour too (the fade's end is a row: exact on the
+    // rows). The quads with nothing to see are left out (addFadeInFill): a halo with fill 0 is
+    // a band along the contour.
+    const bool fadeIn = hasFadeIn(s);
+    const float fin = fadeIn ? s.fadeIn : 0.0f;
     if (s.kind == CIRCLE || s.kind == CONE) {
         float ro = s.a, ri = s.kind == CIRCLE ? s.b : s.c;
         float span = s.kind == CONE ? fminf(fmaxf(s.b, 1.0f), 360.0f) * PI / 180.0f : 2 * PI;
         bool full = span >= 2 * PI - 1e-4f;
         float a0 = full ? 0.0f : -span / 2, a1 = full ? 2 * PI : span / 2;
+        // 1.1 fadeIn: the fill's rows at angles as, from ri out to rout (per angle), sorted per angle.
+        auto fadeRows = [&](const std::vector<float> &as, const std::vector<float> &rout) {
+            int nr = pieces(ro - ri, 1);
+            if (!full) nr = clampi(std::max(nr, (int)ceilf((ro - ri) / fin - 1e-3f)), 1, 256);
+            std::vector<float> lv;
+            std::vector<std::vector<Pt>> rows(nr + 1 + (ri > 0 ? 2 : 1));
+            for (size_t i = 0; i < as.size(); i++) {
+                const float rmax = rout[i];
+                lv.clear();
+                for (int k = 0; k <= nr; k++) lv.push_back(ri + (rmax - ri) * (float)k / (float)nr);
+                lv.push_back(fmaxf(rmax - fin, ri));
+                if (ri > 0) lv.push_back(fminf(ri + fin, rmax));
+                std::sort(lv.begin(), lv.end());
+                const float c = cosf(as[i]), sn = sinf(as[i]);
+                for (size_t k = 0; k < lv.size(); k++) rows[k].push_back({c * lv[k], sn * lv[k]});
+            }
+            return rows;
+        };
         // The edge band fits in the shape: half the width each when there are two edges.
         const float bw = fminf(EDGE, (ro - ri) / (ri >= 0.05f ? 2.0f : 1.0f));
         // Flat: 128 around a full circle. Draped: one per sample step, at least 64 around.
         int seg = step > 0 ? clampi(std::max((int)ceilf(span * ro / step), (int)ceilf(64.0f * span / (2 * PI))), 8, 256)
                            : clampi((int)ceilf(128.0f * span / (2 * PI)), 8, 128);
-        if (fill) {
-            int nr = pieces(ro - ri, 1);
-            std::vector<std::vector<Pt>> rows;
-            for (int k = 0; k <= nr; k++) rows.push_back(arc(ri + (ro - ri) * (float)k / (float)nr, a0, a1, seg));
-            addFill(m, s, rows, stripes);
-        }
-        arcEdge(m, ro, a0, a1, seg, true, s.edge, bw, s.dash, s.dashGap, full);
-        if (ri >= 0.05f) arcEdge(m, ri, a0, a1, seg, false, s.edge, bw, s.dash, s.dashGap, full);
-        if (!full) {
-            int ns = pieces(ro - ri, 1);
-            Pt d0 = {cosf(a0), sinf(a0)}, d1 = {cosf(a1), sinf(a1)};
-            segEdge(m, {d0.x * ri, d0.y * ri}, {d0.x * ro, d0.y * ro}, {-d0.y, d0.x}, ns, s.edge, bw, s.dash, s.dashGap);
-            segEdge(m, {d1.x * ri, d1.y * ri}, {d1.x * ro, d1.y * ro}, {d1.y, -d1.x}, ns, s.edge, bw, s.dash, s.dashGap);
+        if (o && !o->empty()) {
+            // 1.1: the outer edge at the outline's radius. Points at the same angles as
+            // without one, plus the outline's own samples (its corners stay sharp).
+            std::vector<float> angs;
+            for (int i = 0; i <= seg; i++) angs.push_back(a0 + (a1 - a0) * (float)i / (float)seg);
+            for (float x : o->a) {
+                float y = x - floorf((x - a0) / (2 * PI)) * 2 * PI; // into [a0, a0 + 2 pi)
+                if (y > a0 + 1e-4f && y < a1 - 1e-4f) angs.push_back(y);
+            }
+            std::sort(angs.begin(), angs.end());
+            std::vector<float> as, rr;
+            std::vector<Pt> outer;
+            for (float a : angs) {
+                if (!as.empty() && a - as.back() <= 1e-4f) continue;
+                float r = o->at(a);
+                r = r < 0 ? ro : fminf(fmaxf(r, ri), ro);
+                as.push_back(a), rr.push_back(r);
+                outer.push_back({cosf(a) * r, sinf(a) * r});
+            }
+            if (fill && fadeIn) {
+                addFill(m, s, fadeRows(as, rr), stripes, o);
+            } else if (fill) {
+                int nr = pieces(ro - ri, 1);
+                std::vector<std::vector<Pt>> rows(nr + 1);
+                for (int k = 0; k <= nr; k++)
+                    for (size_t i = 0; i < as.size(); i++) {
+                        float r = ri + (rr[i] - ri) * (float)k / (float)nr;
+                        rows[k].push_back({cosf(as[i]) * r, sinf(as[i]) * r});
+                    }
+                addFill(m, s, rows, stripes);
+            }
+            m.fillEnd = (uint32_t)m.t.size(), m.fillVerts = (uint32_t)m.v.size();
+            // The edge band narrows where the outline comes closer to the inner radius than its width.
+            std::vector<Pt> in = polylineInward(outer, full);
+            for (size_t i = 0; i < in.size(); i++) {
+                float k = bw > 0 ? clamp01((rr[i] - ri) / bw) : 0.0f;
+                in[i].x *= k, in[i].y *= k;
+            }
+            dashedBand(m, outer, in, s.edge, bw, s.dash, s.dashGap, full);
+            if (ri >= 0.05f) arcEdge(m, ri, a0, a1, seg, false, s.edge, bw, s.dash, s.dashGap, full);
+            if (!full) {
+                int ns = pieces(ro - ri, 1);
+                Pt d0 = {cosf(a0), sinf(a0)}, d1 = {cosf(a1), sinf(a1)};
+                // A side's band, bw wide toward the inside, stays within the outline where it
+                // meets it at a slant (a wall): its end comes in until its inner corner fits.
+                auto sideEnd = [&](float a, float r, float sign) {
+                    for (int it = 0; it < 4 && r > ri; it++) {
+                        float lim = o->at(a + sign * atan2f(bw, r));
+                        lim = lim < 0 ? ro : lim;
+                        if (r * r + bw * bw <= lim * lim + 1e-4f) break;
+                        r = sqrtf(fmaxf(lim * lim - bw * bw, ri * ri));
+                    }
+                    return r;
+                };
+                float r0 = sideEnd(a0, rr.front(), 1.0f), r1 = sideEnd(a1, rr.back(), -1.0f);
+                if (r0 - ri > 0.05f)
+                    segEdge(m, {d0.x * ri, d0.y * ri}, {d0.x * r0, d0.y * r0}, {-d0.y, d0.x}, ns, s.edge, bw, s.dash,
+                            s.dashGap);
+                if (r1 - ri > 0.05f)
+                    segEdge(m, {d1.x * ri, d1.y * ri}, {d1.x * r1, d1.y * r1}, {d1.y, -d1.x}, ns, s.edge, bw, s.dash,
+                            s.dashGap);
+            }
+        } else {
+            if (fill && fadeIn) {
+                std::vector<float> as, rout(seg + 1, ro);
+                for (int i = 0; i <= seg; i++) as.push_back(a0 + (a1 - a0) * (float)i / (float)seg);
+                addFill(m, s, fadeRows(as, rout), stripes);
+            } else if (fill) {
+                int nr = pieces(ro - ri, 1);
+                std::vector<std::vector<Pt>> rows;
+                for (int k = 0; k <= nr; k++) rows.push_back(arc(ri + (ro - ri) * (float)k / (float)nr, a0, a1, seg));
+                addFill(m, s, rows, stripes);
+            }
+            m.fillEnd = (uint32_t)m.t.size(), m.fillVerts = (uint32_t)m.v.size();
+            arcEdge(m, ro, a0, a1, seg, true, s.edge, bw, s.dash, s.dashGap, full);
+            if (ri >= 0.05f) arcEdge(m, ri, a0, a1, seg, false, s.edge, bw, s.dash, s.dashGap, full);
+            if (!full) {
+                int ns = pieces(ro - ri, 1);
+                Pt d0 = {cosf(a0), sinf(a0)}, d1 = {cosf(a1), sinf(a1)};
+                segEdge(m, {d0.x * ri, d0.y * ri}, {d0.x * ro, d0.y * ro}, {-d0.y, d0.x}, ns, s.edge, bw, s.dash, s.dashGap);
+                segEdge(m, {d1.x * ri, d1.y * ri}, {d1.x * ro, d1.y * ro}, {d1.y, -d1.x}, ns, s.edge, bw, s.dash, s.dashGap);
+            }
         }
     } else {
         float x0 = -s.b, x1 = s.a, h = s.c / 2;
         int nx = pieces(x1 - x0, 1), ny = pieces(s.c, 1);
         const float bw = fminf(EDGE, fminf(s.c, x1 - x0) / 2);
-        if (fill) {
+        if (fill && fadeIn) { // 1.1: columns and rows fadeIn inside each side
+            auto lines = [&](float lo, float hi, int n) {
+                std::vector<float> l;
+                for (int i = 0; i <= n; i++) l.push_back(lo + (hi - lo) * (float)i / (float)n);
+                for (float x : {lo + fin, hi - fin})
+                    if (x > lo + 1e-3f && x < hi - 1e-3f) l.push_back(x);
+                std::sort(l.begin(), l.end());
+                l.erase(std::unique(l.begin(), l.end(), [](float p, float q) { return q - p < 1e-3f; }), l.end());
+                return l;
+            };
+            const std::vector<float> xs = lines(x0, x1, nx), ys = lines(-h, h, ny);
+            std::vector<std::vector<Pt>> rows;
+            for (float y : ys) {
+                std::vector<Pt> row;
+                for (float x : xs) row.push_back({x, y});
+                rows.push_back(row);
+            }
+            addFill(m, s, rows, stripes);
+        } else if (fill) {
             std::vector<float> xs;
             for (int i = 0; i <= nx; i++) xs.push_back(x0 + (x1 - x0) * (float)i / (float)nx);
             // A fade starts at the point (x = 0): a column there when the rect reaches behind.
@@ -683,6 +1021,7 @@ inline Mesh buildShape(const ShapeSpec &s, float step, bool stripes) {
             }
             addFill(m, s, rows, stripes);
         }
+        m.fillEnd = (uint32_t)m.t.size(), m.fillVerts = (uint32_t)m.v.size();
         segEdge(m, {x0, -h}, {x1, -h}, {0, 1}, nx, s.edge, bw, s.dash, s.dashGap);
         segEdge(m, {x0, h}, {x1, h}, {0, -1}, nx, s.edge, bw, s.dash, s.dashGap);
         segEdge(m, {x1, -h}, {x1, h}, {-1, 0}, ny, s.edge, bw, s.dash, s.dashGap);
@@ -702,12 +1041,26 @@ inline Mesh buildShape(const ShapeSpec &s, float step, bool stripes) {
 // The flat mesh (z = 0). step > 0: no sample spacing larger than step (for draping).
 // 0.9.63: stripes that need more than the 65535 vertices a mesh may have are left out
 // (the shape is drawn with a plain fill) rather than failing.
-inline Mesh shapeMesh(const ShapeSpec &s, float step) {
+inline Mesh shapeMesh(const ShapeSpec &s, float step, const Outline *o = nullptr) {
     if (hasStripes(s)) {
-        Mesh m = buildShape(s, step, true);
+        Mesh m = buildShape(s, step, true, o);
         if (!m.full) return m;
     }
-    return buildShape(s, step, false);
+    return buildShape(s, step, false, o);
+}
+
+inline float liftOf(const ShapeSpec &s) { return s.lift > 0 ? s.lift : DRAPE_LIFT; }
+
+// 1.1: a draped mesh's vertices more than zCut yards above or below the shape's point
+// (their ground, before its lift) get alpha 0: the triangles stay, unseen. Returns
+// how many.
+inline int applyZCut(Mesh &m, float zCut) {
+    if (zCut <= 0) return 0;
+    int n = 0;
+    const float zero = alphaU(0);
+    for (MV &v : m.v)
+        if (fabsf(v.z - m.lift) > zCut) v.u = zero, n++;
+    return n;
 }
 
 // 0.9.59: a shape with `top` is drawn through walls (no depth test).
@@ -844,24 +1197,63 @@ struct DrapeHeights {
 
 // 0.9.64: in two parts. drapeMesh lays a flat mesh (shapeMesh(s, drapeStep(...)), which
 // callers may keep and reuse) over the ground; drapedFile writes the model file.
-template <typename Ray>
-inline Mesh drapeMesh(Mesh m, float step, float wx, float wy, float wz, float facing, Ray &&ray,
-                      int *rays = nullptr, int *misses = nullptr, DrapeHeights *heights = nullptr) {
+// 1.1 (DP_GetModelStats().drapeVersion 2): the fill's vertices lie on the grid's heights
+// (bilinear between samples `step` apart, 1-1.5 yards for a ring of 20-23); the edge
+// bands' (v[fillVerts..], all of a shape without fill) are raised by the ground found
+// above the grid's height under each: a ray of their own (edgeRay) at the nearest point of
+// the EDGE_SNAP lattice, and as much as it is above the grid's height there. A bump
+// between two samples no longer hides the edge (Molten Core's rocks, 11 Dec 2026); never
+// lower than the grid's (a dip between samples keeps them as before). That ray keeps the
+// grid's rules: from `up` above, down to `jump` below, a hit further away is an edge (a
+// wall top, a drop): no raise. On flat ground and uniform slopes nothing changes (the same
+// files as before). lift: above the ground. edges false: the grid's heights only (as
+// before 1.1: a shape on the move, models.cpp).
+template <typename Ray, typename EdgeRay>
+inline Mesh drapeMeshEdges(Mesh m, float step, float wx, float wy, float wz, float facing, Ray &&ray,
+                           EdgeRay &&edgeRay, int *rays = nullptr, int *misses = nullptr,
+                           DrapeHeights *heights = nullptr, float lift = DRAPE_LIFT, int *edgeRays = nullptr,
+                           bool edges = true) {
     const float c = cosf(facing), sn = sinf(facing);
     for (MV &v : m.v) {
         float x = c * v.x - sn * v.y, y = sn * v.x + c * v.y;
         v.x = x, v.y = y;
     }
     GroundGrid g = sampleGround(m, step, wx, wy, wz, ray);
+    const float up = 1.5f + 1.2f * step, jump = 1.0f + 1.0f * step; // as sampleGround
     float lo = 1e30f, hi = -1e30f;
-    for (MV &v : m.v) {
-        v.z = g.at(v.x, v.y) - wz + DRAPE_LIFT;
+    int ne = 0, nmiss = 0;
+    for (size_t i = 0; i < m.v.size(); i++) {
+        MV &v = m.v[i];
+        float z = g.at(v.x, v.y);
+        if (edges && i >= m.fillVerts) {
+            // The lattice point nearest the vertex (world, double as the grid's cells), and
+            // the grid's height there (the same for that point whatever the vertex).
+            const double sx = floor(((double)wx + v.x) / EDGE_SNAP + 0.5) * EDGE_SNAP,
+                         sy = floor(((double)wy + v.y) / EDGE_SNAP + 0.5) * EDGE_SNAP;
+            const float ref = g.at((float)(sx - wx), (float)(sy - wy));
+            float hz;
+            ne++;
+            if (edgeRay((float)sx, (float)sy, ref + up, ref - jump, &hz) && fabsf(hz - ref) <= jump)
+                z += hz - ref > EDGE_RAISE_MIN ? hz - ref : 0.0f; // raised by the ground above the grid's
+            else
+                nmiss++;
+        }
+        v.z = z - wz + lift;
         lo = fminf(lo, wz + v.z), hi = fmaxf(hi, wz + v.z);
     }
+    m.lift = lift;
     if (heights) *heights = DrapeHeights{lo, hi, g.at(0, 0)};
-    if (rays) *rays = g.rays;
-    if (misses) *misses = g.misses;
+    if (rays) *rays = g.rays + ne;
+    if (misses) *misses = g.misses + nmiss;
+    if (edgeRays) *edgeRays = ne;
     return m;
+}
+// The same rays for the grid and the edges.
+template <typename Ray>
+inline Mesh drapeMesh(Mesh m, float step, float wx, float wy, float wz, float facing, Ray &&ray,
+                      int *rays = nullptr, int *misses = nullptr, DrapeHeights *heights = nullptr,
+                      float lift = DRAPE_LIFT) {
+    return drapeMeshEdges(std::move(m), step, wx, wy, wz, facing, ray, ray, rays, misses, heights, lift);
 }
 
 inline std::vector<uint8_t> drapedFile(const ShapeSpec &s, const Mesh &draped) {
@@ -885,7 +1277,7 @@ template <typename Ray>
 inline std::vector<uint8_t> drapedModel(const ShapeSpec &s, float wx, float wy, float wz, float facing, Ray &&ray,
                                         int *rays = nullptr, int *misses = nullptr, DrapeHeights *heights = nullptr) {
     float step = drapeStep(shapeExtent(s));
-    return drapedFile(s, drapeMesh(shapeMesh(s, step), step, wx, wy, wz, facing, ray, rays, misses, heights));
+    return drapedFile(s, drapeMesh(shapeMesh(s, step), step, wx, wy, wz, facing, ray, rays, misses, heights, liftOf(s)));
 }
 
 // Linear alpha ramp: texel x has alpha x / (W - 1).

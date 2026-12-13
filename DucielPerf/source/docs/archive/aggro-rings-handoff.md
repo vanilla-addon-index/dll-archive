@@ -75,7 +75,7 @@ The D ring (`back` 0 to `front`):
 
 ## DucielAggro addon (outside the ducielperf repo)
 
-- **Location:** `D:\OctoWoW\Interface\AddOns\DucielAggro`, pushed to https://octowow.st/git/Hapto/DucielAggro (`main`, latest 49f3e0a).
+- **Location:** `D:\OctoWoW\Interface\AddOns\DucielAggro`, pushed to https://git.duciel.dev/duciel/DucielAggro (`main`, latest 49f3e0a).
 - **Needs:** this DLL and SuperWoW.
 
 ### Aggro radius

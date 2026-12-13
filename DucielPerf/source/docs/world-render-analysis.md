@@ -275,7 +275,7 @@ worldUpdate 0x482EA0 (call 0x482E6E), outside the scene:
 | `wuCamera` | 0x483094 -> 0x511BC0, 0x4830E3 -> 0x4549A0, 0x4830F5 -> 0x511C50, 0x483100 -> 0x482AD0, 0x48310B -> 0x50C860 | camera update (`[worldFrame+0x65B8]`) | likely |
 | `wuUnits` | 0x48322F -> 0x482CA0 | per object pass: 0x480990 on +0x314 / +0x320, then the object enumerator 0x468380 with the callback 0x482CD0 (0x468460 on each GUID, then 0x60A7F0 / 0x5F8C90) | likely |
 | `wuWorld` | 0x48323F -> 0x66FCC0 | CWorld time update (0x6745D0: world / map object updates) | likely |
-| `wuModelLists` | 0x48324E -> 0x61F680, 0x483253 -> 0x61E930 | two client model lists (`[0xC4DEC8]` with a time check, 0x6203A0 / 0x6210E0; `[0xC4DE2C]`, 0x7135C0 / 0x61CCD0, CM2Model calls): spell visual / missile objects | guess |
+| `wuModelLists` | 0x48324E -> 0x61F680, 0x483253 -> 0x61E930 | the client's effect lists (Effect_C.cpp): timed effects `[0xC4DEC8]` (end time), finished effects `[0xC4DEE4]` waiting for their model's last particle (CM2Model +0x3D8), unlinked 0x6203A0 and released 0x6210E0; spell visuals `[0xC4DE2C]` (0x7135C0 / 0x61CCD0). See docs/netreplay.md "Same camera and effect lists every run" (1.0.1) | likely |
 | `wuMap` | 0x483297 -> 0x66FD50 | map area / zone state for the camera position (0x672700, 0x672730) | guess |
 | `wuOther` | derived | `worldUpdate` - the wu parts (the player / movement checks at the start, 0x7A5EB0, 0x524CD0, matrices; and worldmarkers' detour of 0x482EA0) | |
 

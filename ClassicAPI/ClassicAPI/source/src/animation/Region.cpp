@@ -21,12 +21,20 @@
 //   - CSimpleFrame::OnLayerUpdate runs OnUpdate, then every group of the
 //     frame, then every group of each of its regions;
 //   - when a group starts, the region stores the state its animations change
-//     (AnimActivated: a frame its own alpha, a texture or font string its
-//     vertex alpha), unless an earlier group already did; a frame does this
-//     for every frame and region below it too;
-//   - every update first puts that state back (PreOnAnimUpdate), then the
-//     animations set it (SetAnimAlpha: a frame's own alpha, a region's
-//     vertex alpha);
+//     (AnimActivated), unless an earlier group already did; a frame does this
+//     for every frame and region below it too. Alpha is the exception here:
+//     it is stored at an Alpha animation's first write to a region (a frame
+//     its own alpha, a texture or font string its vertex alpha), so a frame's
+//     fade never rewrites the vertex alpha of the textures under it
+//     (StoreAlpha);
+//   - once per UI frame, each region with stored state gets it back
+//     (PreOnAnimUpdate), then every group on it sets it (SetAnimAlpha: a
+//     frame's own alpha, a region's vertex alpha). 3.80.2 restores every
+//     animated target once per frame before any group updates; 4.3.4
+//     restored the group's region in each group's update, so a second group
+//     on a frame wiped out what the first had applied. Here the first group
+//     to update a region in the frame restores it, so GetAlpha in an OnUpdate
+//     script still reads the animated value;
 //   - when the last group with that kind of animation on the region or any
 //     ancestor ends, the stored state goes back (AnimDeactivated).
 // So, as in 4.3.4, GetAlpha returns the animated alpha while it plays.
@@ -70,6 +78,7 @@
 #include "texture/Atlas.h"
 #include "texture/CornerStore.h"
 #include "texture/Line.h"
+#include "texture/Radial.h"
 #include "texture/Transform.h"
 #include "tick/FrameTick.h"
 #include "xml/Anchors.h"
@@ -109,10 +118,15 @@ struct AnimData {
     // it (3.80.2's texcoord save kind).
     bool hasTexCoords = false;
     float texCoords[8] = {};
+    // The UI frame (g_pass) this region was last put back in: the first group
+    // to update it in a frame does it, the others apply on top.
+    uint32_t restoredPass = 0;
 };
 
 std::unordered_map<void *, State> g_states;
 std::unordered_map<void *, AnimData> g_data;
+// The current UI frame, counted at the head of each frame pass.
+uint32_t g_pass = 1;
 // Font strings whose rotation or scale an update reset: checked against what
 // they were baked with once the update has run.
 std::vector<void *> g_touchedStrings;
@@ -178,12 +192,47 @@ uint8_t DrawnParentAlpha(void *frame) {
 uint32_t VertexColor(void *region) { return Frame::Region::Color(region); }
 
 // Frame::Region::SetAlpha writes nothing for an unchanged alpha. Without that,
-// restoring the stored alpha (PreOnAnimUpdate, AnimDeactivated) on a gradient
+// restoring the stored alpha (Restore, AnimDeactivated) on a gradient
 // under an ancestor's alpha group flattened it to white. 3.3.5's and 4.3.4's
 // SetVertexColor drop the gradient there too; here only a region that an
 // animation itself fades loses it. The ancestor's fade still reaches the
 // gradient: a frame's alpha change refolds every region's entries (0x77FAC0).
 void SetVertexAlpha(void *region, uint8_t alpha) { Frame::Region::SetAlpha(region, alpha); }
+
+// An Alpha animation's first write to a region stores what the region had,
+// for every frame (Restore) and the end (AnimDeactivated) to put
+// back. 3.3.5 stores it at the group's start for the group's region and
+// everything below it, so a frame's fade put each texture's vertex alpha back
+// on every update. Retail keeps a region's alpha apart from its vertex colour,
+// so a fade never touches SetVertexColor; in 1.12 a texture's alpha IS its
+// vertex alpha (SetAlpha writes the vertex colour), so only the regions an
+// Alpha animation writes are stored: the group's own region, or its target.
+void StoreAlpha(void *region, bool frame) {
+    AnimData &data = g_data[region];
+    if (data.hasAlpha)
+        return;
+    data.hasAlpha = true;
+    data.alpha = frame ? OwnAlpha(region) : static_cast<uint8_t>(VertexColor(region) >> 24);
+    // Just stored, so already the base for this frame: a later group's
+    // PreOnAnimUpdate must not put back over what this write applies.
+    data.restoredPass = g_pass;
+}
+
+// CScriptRegion::HasActiveAlphaAnim / HasActivePositionAnim: a playing group
+// with that kind of animation on the region or an ancestor.
+template <typename Has> bool HasActiveAnim(void *region, Has has) {
+    for (void *r = region; r != nullptr; r = ParentOf(r)) {
+        const State *state = Find(r);
+        if (state == nullptr)
+            continue;
+        for (const Group *group : state->playing)
+            if (has(group))
+                return true;
+    }
+    return false;
+}
+
+bool HasAlpha(const Group *group) { return group->HasAlphaAnim(); }
 
 // ---- The state position animations change --------------------------------------
 
@@ -267,16 +316,16 @@ void ResetPosition(void *region, AnimData &data) {
 // CSimpleFrame / CSimpleRegion::AnimActivated.
 float *TexCoords(void *texture) { return Game::Ptr<float>(texture, Offsets::OFF_SIMPLETEXTURE_TEXCOORDS); }
 
-void AnimActivated(void *region, bool alpha, bool position, bool texCoords) {
+// Alpha is not stored here but at an Alpha animation's first write
+// (StoreAlpha).
+void AnimActivated(void *region, bool position, bool texCoords) {
     const bool frame = IsFrame(region);
     AnimData &data = g_data[region]; // AnimData_Init
+    if ((texCoords && IsTexture(region)) || (position && !frame))
+        data.restoredPass = g_pass; // stored now: the base for this frame
     if (texCoords && IsTexture(region)) {
         data.hasTexCoords = true;
         std::memcpy(data.texCoords, TexCoords(region), sizeof(data.texCoords));
-    }
-    if (alpha) {
-        data.hasAlpha = true;
-        data.alpha = frame ? OwnAlpha(region) : static_cast<uint8_t>(VertexColor(region) >> 24);
     }
     // A frame stores no position of its own, but it is marked, so the end of
     // its last position group resets everything below it (NotifyEnd reads
@@ -288,10 +337,12 @@ void AnimActivated(void *region, bool alpha, bool position, bool texCoords) {
             StoreAnimPosition(region, data);
     }
     if (frame)
-        ForEachChild(region, [=](void *child) { AnimActivated(child, alpha, position, texCoords); });
+        ForEachChild(region, [=](void *child) { AnimActivated(child, position, texCoords); });
 }
 
-// CSimpleFrame / CSimpleRegion::AnimDeactivated.
+// CSimpleFrame / CSimpleRegion::AnimDeactivated. A stored alpha goes back
+// once no alpha group plays on the region or an ancestor (3.3.5 asks
+// HasActiveAnimOfType per region, not once for the group's region).
 void AnimDeactivated(void *region, bool alpha, bool position, bool texCoords) {
     const bool frame = IsFrame(region);
     AnimData *data = DataOf(region);
@@ -299,18 +350,15 @@ void AnimDeactivated(void *region, bool alpha, bool position, bool texCoords) {
         std::memcpy(TexCoords(region), data->texCoords, sizeof(data->texCoords));
         data->hasTexCoords = false;
     }
-    if (alpha) {
-        const uint8_t stored = data != nullptr ? data->alpha : 0xFF; // AnimData_GetAlpha
+    if (alpha && data != nullptr && data->hasAlpha && !HasActiveAnim(region, HasAlpha)) {
         if (frame) {
-            if (stored != OwnAlpha(region))
-                SetOwnAlpha(region, stored);
+            if (data->alpha != OwnAlpha(region))
+                SetOwnAlpha(region, data->alpha);
         } else {
-            SetVertexAlpha(region, stored);
+            SetVertexAlpha(region, data->alpha);
         }
-        if (data != nullptr) {
-            data->hasAlpha = false;
-            data->alpha = 0xFF;
-        }
+        data->hasAlpha = false;
+        data->alpha = 0xFF;
     }
     if (position && data != nullptr) {
         if (frame)
@@ -320,20 +368,6 @@ void AnimDeactivated(void *region, bool alpha, bool position, bool texCoords) {
     }
     if (frame)
         ForEachChild(region, [=](void *child) { AnimDeactivated(child, alpha, position, texCoords); });
-}
-
-// CScriptRegion::HasActiveAlphaAnim / HasActivePositionAnim: a playing group
-// with that kind of animation on the region or an ancestor.
-template <typename Has> bool HasActiveAnim(void *region, Has has) {
-    for (void *r = region; r != nullptr; r = ParentOf(r)) {
-        const State *state = Find(r);
-        if (state == nullptr)
-            continue;
-        for (const Group *group : state->playing)
-            if (has(group))
-                return true;
-    }
-    return false;
 }
 
 // ---- The update ----------------------------------------------------------------------
@@ -383,8 +417,11 @@ void __fastcall FrameUpdate_h(void *frame, void *edx, float elapsed) {
                                              [elapsed](void *region) { UpdateGroups(region, elapsed); });
         }
     }
-    // The font strings this update, or a Play outside one, turned or scaled,
-    // or put back.
+}
+
+// The font strings PreOnAnimUpdate put back, once every frame's update has set
+// their rotation and scale again: baked again only when those changed.
+void RebakeTouched() {
     if (g_touchedStrings.empty())
         return;
     for (void *fontString : g_touchedStrings)
@@ -392,6 +429,8 @@ void __fastcall FrameUpdate_h(void *frame, void *edx, float elapsed) {
             RebakeIfChanged(fontString, *data);
     g_touchedStrings.clear();
 }
+
+const Tick::FrameTick::AutoSubscribeAfterUpdate _rebakeTouched{&RebakeTouched};
 
 const Game::HookAutoRegister _frameUpdateHook{Offsets::FUN_FRAME_ON_UPDATE, reinterpret_cast<void *>(&FrameUpdate_h),
                                               reinterpret_cast<void **>(&g_origFrameUpdate)};
@@ -618,10 +657,9 @@ void NotifyBegin(void *region, Group *group) {
         return;
     State &state = g_states[region];
     const AnimData *data = DataOf(region);
-    const bool alpha = !(data != nullptr && data->hasAlpha) && group->HasAlphaAnim();
     const bool position = !(data != nullptr && data->hasPosition) && group->HasPositionAnim();
     const bool texCoords = !(data != nullptr && data->hasTexCoords) && group->HasTexCoordAnim();
-    AnimActivated(region, alpha, position, texCoords);
+    AnimActivated(region, position, texCoords);
     if (state.playing.empty()) {
         g_playingObjects.push_back(region);
         AddFrameWork(region);
@@ -638,42 +676,62 @@ void NotifyEnd(void *region, Group *group) {
     if (wasPlaying && state->playing.empty())
         ForgetPlaying(region);
     const AnimData *data = DataOf(region);
-    const bool alpha = data != nullptr && data->hasAlpha &&
-                       !HasActiveAnim(region, [](const Group *g) { return g->HasAlphaAnim(); });
+    const bool alpha = group->HasAlphaAnim();
     const bool position = data != nullptr && data->hasPosition &&
                           !HasActiveAnim(region, [](const Group *g) { return g->HasPositionAnim(); });
     const bool texCoords = !HasActiveAnim(region, [](const Group *g) { return g->HasTexCoordAnim(); });
     AnimDeactivated(region, alpha, position, texCoords);
 }
 
-void PreOnAnimUpdate(void *region) {
-    const bool frame = IsFrame(region);
-    const AnimData *data = DataOf(region);
-    if (data != nullptr && data->hasAlpha) {
-        if (frame) {
-            if (data->alpha != OwnAlpha(region))
-                SetOwnAlpha(region, data->alpha);
+namespace {
+
+// CSimpleFrame / CSimpleTexture / CSimpleFontString::PreOnAnimUpdate for one
+// region, not the regions below it: each of those has its own entry.
+void Restore(void *region, AnimData &data) {
+    if (data.hasAlpha) {
+        if (IsFrame(region)) {
+            if (data.alpha != OwnAlpha(region))
+                SetOwnAlpha(region, data.alpha);
         } else {
-            SetVertexAlpha(region, data->alpha);
+            SetVertexAlpha(region, data.alpha);
         }
     }
-    if (data != nullptr && data->hasTexCoords)
-        std::memcpy(TexCoords(region), data->texCoords, sizeof(data->texCoords));
-    if (data != nullptr && data->hasPosition) {
+    if (data.hasTexCoords)
+        std::memcpy(TexCoords(region), data.texCoords, sizeof(data.texCoords));
+    if (data.hasPosition) {
         if (IsTexture(region)) {
-            std::memcpy(Corners(region), data->position, sizeof(data->position));
+            std::memcpy(Corners(region), data.position, sizeof(data.position));
         } else if (IsFontString(region)) {
             if (void *block = StringBlock(region))
-                SetStringPos(block, data->position);
-            // CSimpleFontString::PreOnAnimUpdate: back to the base rotation
-            // and scale.
-            AnimData *own = DataOf(region);
-            own->rotation = 0.0f;
-            own->scale = 1.0f;
+                SetStringPos(block, data.position);
+            // Back to the base rotation and scale; the check against what the
+            // glyphs were baked with waits for the end of the update pass.
+            data.rotation = 0.0f;
+            data.scale = 1.0f;
             g_touchedStrings.push_back(region);
         }
     }
-    if (frame)
+}
+
+// The head of each UI frame: a new pass, so each region is put back again.
+void BeginPass() {
+    ++g_pass;
+    // Emptied at the end of every update pass; cleared here too so a pass
+    // that never reached its end cannot grow it.
+    g_touchedStrings.clear();
+}
+
+const Tick::FrameTick::AutoSubscribeBefore _beginPass{&BeginPass};
+
+} // namespace
+
+void PreOnAnimUpdate(void *region) {
+    AnimData *data = DataOf(region);
+    if (data != nullptr && data->restoredPass != g_pass) {
+        data->restoredPass = g_pass;
+        Restore(region, *data);
+    }
+    if (IsFrame(region))
         ForEachChild(region, [](void *child) { PreOnAnimUpdate(child); });
 }
 
@@ -688,8 +746,8 @@ void AddAnimTranslation(void *region, void *target, float x, float y) {
     }
     if (target != nullptr && target != region)
         return;
-    // Only a region whose base is stored: PreOnAnimUpdate puts it back before
-    // the next add, so nothing builds up.
+    // Only a region whose base is stored: PreOnAnimUpdate puts it back in
+    // the next frame before the adds, so nothing builds up.
     const AnimData *data = DataOf(region);
     if (data == nullptr || !data->hasPosition)
         return;
@@ -717,6 +775,7 @@ void AddAnimAlpha(void *region, void *target, int16_t alpha) {
             ForEachChild(region, [target, alpha](void *child) { AddAnimAlpha(child, target, alpha); });
             return;
         }
+        StoreAlpha(region, true);
         const uint8_t own = OwnAlpha(region);
         const int value = alpha + static_cast<uint8_t>(own * DrawnParentAlpha(region) / 255);
         const uint8_t newAlpha = static_cast<uint8_t>(value > 255 ? 255 : (value < 0 ? 0 : value));
@@ -727,6 +786,7 @@ void AddAnimAlpha(void *region, void *target, int16_t alpha) {
     // CSimpleRegion::AddAnimAlpha.
     if (target != nullptr && target != region)
         return;
+    StoreAlpha(region, false);
     const int value = alpha + static_cast<int>(VertexColor(region) >> 24);
     SetVertexAlpha(region, static_cast<uint8_t>(value > 255 ? 255 : (value < 0 ? 0 : value)));
 }
@@ -737,12 +797,14 @@ void SetAnimAlpha(void *region, void *target, uint8_t alpha) {
             ForEachChild(region, [target, alpha](void *child) { SetAnimAlpha(child, target, alpha); });
             return;
         }
+        StoreAlpha(region, true);
         if (alpha != OwnAlpha(region))
             SetOwnAlpha(region, alpha);
         return;
     }
     if (target != nullptr && target != region)
         return;
+    StoreAlpha(region, false);
     SetVertexAlpha(region, alpha);
 }
 
@@ -960,6 +1022,12 @@ void SetAnimFlipBookFrame(void *region, void *target, uint32_t rows, uint32_t co
     // animation starts from.
     if (AnimData *data = DataOf(texture); data != nullptr && data->hasTexCoords)
         std::memcpy(data->texCoords, TexCoords(texture), sizeof(data->texCoords));
+}
+
+void SetAnimRadialProgress(void *region, void *target, float percent) {
+    void *texture = ActedOn(region, target);
+    if (!IsFrame(texture) && IsTexture(texture))
+        Texture::Radial::SetPercent(texture, percent);
 }
 
 void AddAnimTexCoord(void *region, void *target, float u, float v) {

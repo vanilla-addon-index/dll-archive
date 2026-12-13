@@ -9,7 +9,7 @@
     "url": "https://github.com/Raz0r1337/dxvk",
     "api": "https://api.github.com/repos/Raz0r1337/dxvk"
   },
-  "commit": "1ea8dcf63085e0be6e28ac73d2846c6808917dbb",
+  "commit": "6599c2dd22cd9b2855069089b0b16c223678894d",
   "sourceFiles": {
     ".github/ISSUE_TEMPLATE/bug_report.yml": {
       "sha256": "454c3c31a5a1831fe2035e0873bd60393e097f3cad5843f06379abcf2595ce93",
@@ -1232,7 +1232,7 @@
       "bytes": 997
     },
     "meson.build": {
-      "sha256": "0d11b3393d99696ddf48762c4676b273628403dc9a0b3976c1cedd8d1299e9bd",
+      "sha256": "12b4c26a8dbf66bea33dea37fdd20729775b03cf5ef7b8c664c41fcfdff15933",
       "bytes": 6449
     },
     "package-native.sh": {
@@ -1248,8 +1248,8 @@
       "bytes": 13074
     },
     "RELEASE": {
-      "sha256": "81824dba6d71d2996baef3cc5f77008ebc34656848b502292277b3feffab5d82",
-      "bytes": 4
+      "sha256": "3822728783049fc2f22a56d1ee74d62352c49fbf81c6b54b50830d6f61c3af22",
+      "bytes": 6
     },
     "src/d3d10/d3d10_blend.cpp": {
       "sha256": "468abd98ebbc94f97650914b43e2e1773a1b96e4a4d7869c88caf0b2ecd53671",
@@ -1920,12 +1920,12 @@
       "bytes": 6763
     },
     "src/d3d9/d3d9_common_texture.cpp": {
-      "sha256": "8f49f2fe5238ee20f785511f7eddd6d696ce0ce8ca7aec05edf0d7322bdab95b",
-      "bytes": 33440
+      "sha256": "c592cb58dba98212990e0e41cdd2874fd8ecb97e306808d054492811adb6bb2c",
+      "bytes": 34494
     },
     "src/d3d9/d3d9_common_texture.h": {
-      "sha256": "218635023bef9af3f1dc80d1fedb75ec4870afbc28a37c4c1841ea9b1cbbae86",
-      "bytes": 17734
+      "sha256": "f74b130fef1b587c81387310796360383e8b68c46b55265382f4ea9085aad2b1",
+      "bytes": 17959
     },
     "src/d3d9/d3d9_constant_buffer.cpp": {
       "sha256": "2d867c5b21a8b4b1e0562a2571871f024957b94f9673419a69c5c8d676eb21db",
@@ -1964,8 +1964,8 @@
       "bytes": 1470
     },
     "src/d3d9/d3d9_device.cpp": {
-      "sha256": "e6a7709d4563e824bc991abbef3cc57be318e458e5f911452d7d7d8e78ff2210",
-      "bytes": 343829
+      "sha256": "fe075029a5f069a4303fb517f95fc7b84b6eac4fae96155f6773526bf93ea587",
+      "bytes": 344698
     },
     "src/d3d9/d3d9_device.h": {
       "sha256": "da35d6120ea6f7dc3d6a2a7ee1552e21a735bda801232720bb37835a4d6eb380",
@@ -2128,16 +2128,16 @@
       "bytes": 4378
     },
     "src/d3d9/d3d9_surface.cpp": {
-      "sha256": "76d251f7c69fbfad26e26f8145c3f4633d107bd83e9c21f35cfc817eab4ab1ac",
-      "bytes": 8325
+      "sha256": "46cf645cdcc616c0496423e5cf72162ec2cc59604fddf8dc841b8430b09e5738",
+      "bytes": 8414
     },
     "src/d3d9/d3d9_surface.h": {
-      "sha256": "b742cffb3a10d2eed8876db333fe73fe892987aeb277bff5faa148d62d76e016",
-      "bytes": 1894
+      "sha256": "ae0d86776cd04615dfff858d35499dd039b72e8ed5c385b88465faf7f761514f",
+      "bytes": 1950
     },
     "src/d3d9/d3d9_swapchain.cpp": {
-      "sha256": "d50b4125e999be7054fd20d4b9b48ddb10e4f45aade02788f2f8d51453ac1c29",
-      "bytes": 50289
+      "sha256": "3b7c7616e2ae669f18b857e9ffcf3926fdd5031ffc615a7d34867fd45bece44a",
+      "bytes": 50763
     },
     "src/d3d9/d3d9_swapchain.h": {
       "sha256": "bd0e040603d9527ab42c0326eb5a70e06e050d9a2124870e57ad6a07c314fe6a",
@@ -2152,12 +2152,12 @@
       "bytes": 1455
     },
     "src/d3d9/d3d9_texture.cpp": {
-      "sha256": "3947550e1e88771db6ef5c3071d4d427ad19c16965fd83e1db13c26a2d053c9f",
-      "bytes": 9585
+      "sha256": "468214809c394fa94a812f40ec33901d101e541d06c952ac900fdec4d50271b2",
+      "bytes": 9684
     },
     "src/d3d9/d3d9_texture.h": {
-      "sha256": "5544ae67e5d6c7725b5e6d1c6eb671eadbe4ff56d673dd1157f154c7dad13db9",
-      "bytes": 7835
+      "sha256": "976aac277d317efb6eb94a85e82807731aee7aeae113125a2f4d33d012158b66",
+      "bytes": 7965
     },
     "src/d3d9/d3d9_util.cpp": {
       "sha256": "b12ea86e482bba4f58088d829ee953cbeb4dc8a185213eadbb59fc56d0956a58",
@@ -2176,8 +2176,8 @@
       "bytes": 2285
     },
     "src/d3d9/d3d9_volume.cpp": {
-      "sha256": "0cbded91cd38816be547a6f0582e05fdc4299f369da6f880294199bb3648d164",
-      "bytes": 4145
+      "sha256": "28218eacc90b42d112e78d6a96f75370a8b632dfc478a88216e36d7cab87227e",
+      "bytes": 4153
     },
     "src/d3d9/d3d9_volume.h": {
       "sha256": "09cd831b0be2b57a10fb7752ece548d6b7768f227c7ef9c0a1c0291df39eac45",
@@ -2376,12 +2376,12 @@
       "bytes": 2623
     },
     "src/dxvk/dxvk_adapter.cpp": {
-      "sha256": "999e19a4d7b34355361de6231865e0bfe82cfa0eee514acf7130fcd90af49702",
-      "bytes": 13553
+      "sha256": "329a45749b997f66aae0c2a28d3e35130ef0288cba7f060455fef5943fedeebc",
+      "bytes": 13874
     },
     "src/dxvk/dxvk_adapter.h": {
-      "sha256": "1730cab2c1230869c5ca825525ac55387c011d005dd8a667908b8f868e596878",
-      "bytes": 8947
+      "sha256": "e6054bcad5b1a141f2c7fea3cc7a7b22eccc9fe8cffacbed32bb8fb426c32c20",
+      "bytes": 9439
     },
     "src/dxvk/dxvk_allocator.cpp": {
       "sha256": "46c114d0a43afb65103892663fd57b01b5737b21d848e73d92a8c82ffa9fdc1e",
@@ -2408,8 +2408,8 @@
       "bytes": 4713
     },
     "src/dxvk/dxvk_buffer.cpp": {
-      "sha256": "7485f2d11d3447d967d73c9d67b4c934bb04658ee0317e22d2c98a23f9c30e69",
-      "bytes": 5556
+      "sha256": "fbbb310792cff28efea5ee84de252431e7fe98ef984681f8ce1cecc3d1f15fa9",
+      "bytes": 5530
     },
     "src/dxvk/dxvk_buffer.h": {
       "sha256": "1813004ecc03aafaaf66e1ecb56f50013f681afd37b2f6b4368d6454ad342e39",
@@ -2504,16 +2504,16 @@
       "bytes": 1190
     },
     "src/dxvk/dxvk_device_info.cpp": {
-      "sha256": "16c2833b0ef25a6b26c39ccc8543ff0e7a73caaa0c5466b4e9126446c7d2a475",
-      "bytes": 49900
+      "sha256": "9f32e10b9339162fdc62c6a3145ef969b91b0db9f55f2af3c3ffa0c9c0877821",
+      "bytes": 50586
     },
     "src/dxvk/dxvk_device_info.h": {
-      "sha256": "2d28e1dd96bb88f69789152e27724cb1a0a38c2891e085f67a59acf9c455d477",
-      "bytes": 33053
+      "sha256": "f846954d81f91e8df9adb762b0628a408b43655b7c4d61f345df618bf0fc1f85",
+      "bytes": 33131
     },
     "src/dxvk/dxvk_device.cpp": {
-      "sha256": "b7127d45860149c6b9338c653e9abb9a1f5966bb85fe171646b1df82b0677aa5",
-      "bytes": 35484
+      "sha256": "973c3dc3510c890e2b642dead533229e641562962cb7d1539d364b2a1ff5a8ef",
+      "bytes": 35591
     },
     "src/dxvk/dxvk_device.h": {
       "sha256": "59dd710c2752236b9f4dbe08d9377c17db1d680b3f7a021abee6a0803327f9ae",
@@ -2584,16 +2584,16 @@
       "bytes": 2973
     },
     "src/dxvk/dxvk_hash.h": {
-      "sha256": "e721c8da8a1464ca52ceb796e438365407c6d0167ced849f9d31148d79e25ea6",
-      "bytes": 841
+      "sha256": "bad4ed97f9681acb13a35769fc8e0d3b895f4c1c6980b5523a80e4a73afb5b71",
+      "bytes": 839
     },
     "src/dxvk/dxvk_image.cpp": {
-      "sha256": "d27213a8d03bd15e5822042a65d6f4a198acf39a2bf370117322b77d1a470729",
-      "bytes": 28162
+      "sha256": "7fd255c3357d187b09ef68f82b1ec1c2d71c8238775ccab5a265ffcb7ae53df2",
+      "bytes": 28328
     },
     "src/dxvk/dxvk_image.h": {
-      "sha256": "3c1c0a8dfdcf45bdef8f97a826dd05761b4bda0714e2d51d4f3c836d94127f88",
-      "bytes": 28523
+      "sha256": "aa1c849f52a248f512788e6232bc3eb3457cb4b59fa5d0a3e905ae7240b48ff5",
+      "bytes": 28524
     },
     "src/dxvk/dxvk_implicit_resolve.cpp": {
       "sha256": "fab16b73327964167fd7be2dccec8c131ad551027d888299f4ac145c694321a2",
@@ -2608,7 +2608,7 @@
       "bytes": 645
     },
     "src/dxvk/dxvk_instance.cpp": {
-      "sha256": "3cc87e01933fe56b9ae995f6ea1274d4a9b29268d6c29fb9e6a81eab7ef805ca",
+      "sha256": "72ad0a38f003cf3330af32dc2e19ae586f355b2bba1e124e2555df70c09416ed",
       "bytes": 14929
     },
     "src/dxvk/dxvk_instance.h": {
@@ -2620,12 +2620,12 @@
       "bytes": 838
     },
     "src/dxvk/dxvk_memory.cpp": {
-      "sha256": "f4d741108bcd1c3acff2292e60bdfb092425c66c9177162899d33ccf83f3d7d3",
-      "bytes": 108831
+      "sha256": "de408bf298000b4e0a91fad58169e6a0c4821649bfc04c34d606a894133da43f",
+      "bytes": 110858
     },
     "src/dxvk/dxvk_memory.h": {
-      "sha256": "fc1a788adf0c1e8e5bc5edcfa04cd2cdab936272afce817527032f5a1c46fff6",
-      "bytes": 47308
+      "sha256": "54a498df932310bddba11184026a0ccb506d36b64f38050e868c6fe8206877ca",
+      "bytes": 47850
     },
     "src/dxvk/dxvk_meta_blit.cpp": {
       "sha256": "73d7ef4e27f647707e8157c1e9c458e5ae47bf9efb684ad49a604362684b51c5",
@@ -2816,12 +2816,12 @@
       "bytes": 656
     },
     "src/dxvk/dxvk_sparse.cpp": {
-      "sha256": "8f632ec12d50e89ba373d3be29a0e77eb6e6ac1b497f9dd11266906dd03ff840",
-      "bytes": 27338
+      "sha256": "1aeb79d37c5dacce2c2ea06e6564cf45770103bac8be934ce9e0c0462aaffa88",
+      "bytes": 27368
     },
     "src/dxvk/dxvk_sparse.h": {
-      "sha256": "f4273908e8c22c15cda50c2ed38de8f6766176a990af4b481e68d7361b9ee0f2",
-      "bytes": 30112
+      "sha256": "f2792c2a5819aab41b328143d85f72f801cacc73bfb158302a89c53dedf443fc",
+      "bytes": 31116
     },
     "src/dxvk/dxvk_staging.cpp": {
       "sha256": "e8597bd7a566647ad03dfff4bbec6a1be393f7faa6eaf15101e0b2b6742d8930",
@@ -2872,8 +2872,8 @@
       "bytes": 471
     },
     "src/dxvk/hud/dxvk_hud_item.cpp": {
-      "sha256": "9c0eb479031bf77866853d4e04b3941353b32688ae0d5438b47c77d2d1805879",
-      "bytes": 49137
+      "sha256": "936423be31967ca659967f219d404a725a6e8eeb5d3324b4cb23bcb3511b6cf0",
+      "bytes": 49181
     },
     "src/dxvk/hud/dxvk_hud_item.h": {
       "sha256": "bdf32fdd1e059ea11747d986597fb5ac132be3c7824635a2642790f97844a554",
@@ -3760,12 +3760,12 @@
       "bytes": 1417
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_propagate_resource_types.cpp": {
-      "sha256": "1f61bc6501095a3bd84769ed8ab2fbac62cce08a0305482e47975f23ae3539d1",
-      "bytes": 50267
+      "sha256": "bb5b64ab7683a51936605014a3796a56395966c05ece135fd036ec1ad2db3dce",
+      "bytes": 51535
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_propagate_resource_types.h": {
-      "sha256": "93e253872fcda0b55617d044291bc22259d0c8af889c7e06c2cad82921aaec9b",
-      "bytes": 8827
+      "sha256": "6eadec25d645bee83094dc130eed96c50140e76d568794827eb2583c76af04ac",
+      "bytes": 8865
     },
     "subprojects/dxbc-spirv/ir/passes/ir_pass_propagate_types.cpp": {
       "sha256": "62a6e2ec67e04cbf72aaf3e5c4cfe92b671b184dc7776b41139dd5c12ef5378e",
@@ -4592,8 +4592,8 @@
       "bytes": 4229
     },
     "subprojects/dxbc-spirv/util/util_vle.h": {
-      "sha256": "c76b26df8ed5b4c7017494c36c5df28b4584426599e444cbee5d3157253b3e59",
-      "bytes": 2191
+      "sha256": "27be7c86d303230f761c7d0e55a12541b108d99d275b5d0d954bd72fbae66ea2",
+      "bytes": 2199
     },
     "subprojects/libdisplay-info/.editorconfig": {
       "sha256": "bca72b92b5546d1ac1ac85b9e7f47618776823e3f25909e859147d9cd0847a92",
@@ -5386,32 +5386,32 @@
   },
   "symlinks": {},
   "releases": {
-    "460623142": {
-      "tag": "v3.2",
-      "folder": "v3.2--460623142",
+    "474899212": {
+      "tag": "v3.2.1",
+      "folder": "v3.2.1--474899212",
       "assets": {
-        "800565755": {
-          "sha256": "31b2c914c5bc7deb605f95f3f3a6ecf809dcd6f25ca632e4de772920b9e744fa",
-          "bytes": 3223623,
-          "id": "800565755",
+        "854532878": {
+          "sha256": "7fe4b0760120a4486a2de08b0f57db1264f3e8d4c7ae0d62ebd965f1c795c7c4",
+          "bytes": 3228025,
+          "id": "854532878",
           "name": "DXVK-WoW-x64.zip",
-          "url": "https://github.com/Raz0r1337/DXVK/releases/download/v3.2/DXVK-WoW-x64.zip",
-          "path": "releases/v3.2--460623142/assets/DXVK-WoW-x64.zip"
+          "url": "https://github.com/Raz0r1337/DXVK/releases/download/v3.2.1/DXVK-WoW-x64.zip",
+          "path": "releases/v3.2.1--474899212/assets/DXVK-WoW-x64.zip"
         },
-        "800565761": {
-          "sha256": "881127c273429b478160e432b0f8150697f15421483380f7c3a5e13061c14a9d",
-          "bytes": 3460824,
-          "id": "800565761",
+        "854532886": {
+          "sha256": "4af7dffb3608cabd9e45ad9ccfdf18a92e4fc474942548a2538f9896aa4f124e",
+          "bytes": 3464407,
+          "id": "854532886",
           "name": "DXVK-WoW-x86.zip",
-          "url": "https://github.com/Raz0r1337/DXVK/releases/download/v3.2/DXVK-WoW-x86.zip",
-          "path": "releases/v3.2--460623142/assets/DXVK-WoW-x86.zip"
+          "url": "https://github.com/Raz0r1337/DXVK/releases/download/v3.2.1/DXVK-WoW-x86.zip",
+          "path": "releases/v3.2.1--474899212/assets/DXVK-WoW-x86.zip"
         }
       },
       "source": {
-        "sha256": "29bd5b66cff0fce7beac222e732dd472377cbce289e9a48aeb5c0980883fdc5c",
-        "bytes": 1368454,
-        "path": "releases/v3.2--460623142/upstream-source.tar.gz",
-        "url": "https://api.github.com/repos/Raz0r1337/DXVK/tarball/v3.2"
+        "sha256": "2abea79b89fdc7a85a7c5f1bd841e32698b641eb7b9af753f55c1917ed79db76",
+        "bytes": 1368151,
+        "path": "releases/v3.2.1--474899212/upstream-source.tar.gz",
+        "url": "https://api.github.com/repos/Raz0r1337/DXVK/tarball/v3.2.1"
       }
     }
   }

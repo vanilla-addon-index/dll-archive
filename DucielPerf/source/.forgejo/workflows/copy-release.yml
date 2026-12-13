@@ -1,0 +1,66 @@
+# Copies every release of this repo (notes + assets) to the mirror on octowow.st.
+# Needs the user-level secret OCTOWOW_TOKEN (octowow token with write:repository).
+name: Copy release to octowow
+
+on:
+  release:
+    types: [published, edited]
+
+jobs:
+  copy:
+    runs-on: releases
+    steps:
+      - name: Copy release
+        env:
+          OCTO_TOKEN: ${{ secrets.OCTOWOW_TOKEN }}
+          SRC_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SRC_API: ${{ github.api_url }}
+          SRC_REPO: ${{ github.repository }}
+          REPO: ${{ github.event.repository.name }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cat > /tmp/copy.mjs <<'EOF'
+          const { OCTO_TOKEN, SRC_TOKEN, SRC_API, SRC_REPO, REPO, TAG } = process.env;
+          const DST = `https://octowow.st/git/api/v1/repos/Hapto/${REPO}`;
+          const oh = { Authorization: `token ${OCTO_TOKEN}` };
+          const sh = { Authorization: `token ${SRC_TOKEN}` };
+          const json = { 'Content-Type': 'application/json' };
+          const tag = encodeURIComponent(TAG);
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const ok = async (res) => {
+            if (!res.ok) throw new Error(`${res.status} ${res.url}: ${await res.text()}`);
+            return res.status === 204 ? null : res.json();
+          };
+
+          const rel = await ok(await fetch(`${SRC_API}/repos/${SRC_REPO}/releases/tags/${tag}`, { headers: sh }));
+
+          // Wait for the tag to reach octowow (pull mirror sync, or push mirror for non-mirror repos).
+          let found = false;
+          for (let i = 0; i < 60 && !found; i++) {
+            if (i % 6 === 0) await fetch(`${DST}/mirror-sync`, { method: 'POST', headers: oh }).catch(() => {});
+            found = (await fetch(`${DST}/tags/${tag}`, { headers: oh })).ok;
+            if (!found) await sleep(10000);
+          }
+          if (!found) throw new Error(`Tag ${TAG} never appeared on octowow`);
+
+          const meta = { tag_name: TAG, name: rel.name, body: rel.body, prerelease: rel.prerelease, draft: false };
+          const existing = await fetch(`${DST}/releases/tags/${tag}`, { headers: oh });
+          const dst = existing.ok
+            ? await ok(await fetch(`${DST}/releases/${(await existing.json()).id}`, { method: 'PATCH', headers: { ...oh, ...json }, body: JSON.stringify(meta) }))
+            : await ok(await fetch(`${DST}/releases`, { method: 'POST', headers: { ...oh, ...json }, body: JSON.stringify(meta) }));
+          console.log(`${existing.ok ? 'Updated' : 'Created'} release ${TAG} on octowow`);
+
+          const have = new Map((dst.assets || []).map((a) => [a.name, a]));
+          for (const a of rel.assets || []) {
+            const cur = have.get(a.name);
+            if (cur && cur.size === a.size) { console.log(`Asset ${a.name} already there`); continue; }
+            if (cur) await ok(await fetch(`${DST}/releases/${dst.id}/assets/${cur.id}`, { method: 'DELETE', headers: oh }));
+            const dl = await fetch(a.browser_download_url, { headers: sh });
+            if (!dl.ok) throw new Error(`Download of ${a.name} failed: ${dl.status}`);
+            const form = new FormData();
+            form.append('attachment', await dl.blob(), a.name);
+            await ok(await fetch(`${DST}/releases/${dst.id}/assets?name=${encodeURIComponent(a.name)}`, { method: 'POST', headers: oh, body: form }));
+            console.log(`Uploaded ${a.name}`);
+          }
+          EOF
+          node /tmp/copy.mjs

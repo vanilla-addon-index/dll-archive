@@ -123,7 +123,7 @@ job build_bench_alloctrack "${X86[@]}" -Ithird_party/minhook/include tests/bench
     -o "$OUT/bench_alloctrack.exe"
 # test_watchdog: per-frame counters and freeze watchdog with stubbed core services.
 job build_test_watchdog "${X86[@]}" -fno-exceptions -fno-rtti -Wno-unused-function -DDP_TEST -DDP_DIAG tests/test_watchdog.cpp \
-    src/modules/framestats.cpp src/modules/capianim.cpp src/modules/floattext.cpp src/modules/watchdog.cpp src/modules/sitetimer.cpp \
+    src/modules/framestats.cpp src/modules/capianim.cpp src/modules/floattext.cpp src/modules/watchdog.cpp src/modules/sitetimer.cpp src/modules/allocstats.cpp \
     -o "$OUT/test_watchdog.exe"
 # test_shadowcall: shadow calls (diff check of replacements) and the 0x6720F0 normalize demo, with MinHook.
 job build_test_shadowcall "${X86[@]}" -Ithird_party/minhook/include tests/test_shadowcall.cpp "${mh_objs[@]}" \
@@ -147,6 +147,11 @@ x86 test_texbuf        # texture decode buffer guard (0.9.67): client's mip layo
 x86 test_diskcheck     # disk check tally by folder (0.9.44): folder keys, top folders, full table
 x86 test_walkskip      # folder walk skip rules (0.9.47): dot folders, top-level _ and named folders
 x86 test_packetstats   # server messages by opcode (0.9.48): opcode peek, per-frame list, session totals
+x86 test_netlog        # network message journal (1.0.1): ring, logout verdict, folded lines, crash-safe text
+# test_crashlog (1.0.1): crash report units, then the real build/ducielperf.dll in a child with WoW.exe
+# mapped at 0x400000 (not run): journal at the world exit, a real crash, the game's filter chained.
+job build_test_crashlog "${X86[@]}" -Wl,--image-base=0x20000000 -Wl,--stack,0x100000 \
+    tests/test_crashlog.cpp -o "$OUT/test_crashlog.exe"
 # test_netrec: packet record / replay (0.9.64): file records, replay plan, move times, frame
 # histogram, save states (libdeflate for compressed updates, as in the DLL).
 job build_test_netrec "${X86[@]}" -Ithird_party/libdeflate tests/test_netrec.cpp "${ld_objs[@]}" -o "$OUT/test_netrec.exe"
@@ -165,11 +170,16 @@ x86 test_hookmap       # hook map (0.9.67): jump decoding, diff runs, patch inst
 # hand-chained second hook, redirected import and pointer; main-thread sampling).
 job build_test_hookmap_live "${X86[@]}" -fno-exceptions -fno-rtti -Wno-unused-function -DDP_TEST -DDP_DIAG -Ithird_party/minhook/include \
     tests/test_hookmap_live.cpp src/modules/hookmap.cpp "${mh_objs[@]}" -o "$OUT/test_hookmap_live.exe"
+# test_allocstats (1.0.1): allocations in freezes; record table, caller walk, report, then the
+# real hooks on this program's ntdll and a stand-in SMemAlloc, and the cost per heap call.
+job build_test_allocstats "${X86[@]}" -fno-exceptions -fno-rtti -Wno-unused-function -DDP_TEST -Ithird_party/minhook/include \
+    tests/test_allocstats.cpp src/modules/allocstats.cpp "${mh_objs[@]}" -o "$OUT/test_allocstats.exe"
 x86 test_ossched       # OS scheduling (0.9.64): CPU set parsing, P-core choice, VanillaFixes overlap, working set
 x86 test_uimerge      # UI draw merge (0.9.65): same triangles and states as the client's draws, byte check
 x86 test_modelpool     # world model pool (0.9.58): per-addon cap, refusal reasons, owner from the chunk name
 x86 test_loadbar       # loading screen redraw throttle rule (0.9.52)
 x86 test_worldboss     # world boss lockouts (1.0): server messages, weekly reset, expiry, file
+x86 test_itemcache     # DP_GetCachedItemIds (1.0.1): item cache walk, client bytes, the real itemcache.wdb
 x86 test_luagc        # Lua GC fixes (0.9.40): sweeplist with the 5.0.3 weak-table mask
 x86 test_allocidx      # Lua allocator chunk index (0.9.41): every lookup = the client's scan
 # test_strlit: plain-text gsub/gfind (0.9.34) against the real Lua 5.0.3 string library.
@@ -209,6 +219,10 @@ job build_test_replaysandbox "${X86[@]}" -Ithird_party/minhook/include tests/tes
     src/modules/replaysandbox.cpp src/core/core.cpp "${mh_objs[@]}" -o "$OUT/test_replaysandbox.exe"
 # test_ringmodel: generated ring M2/BLP files (models module) are self-consistent.
 job build_test_ringmodel "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_ringmodel.cpp -o "$OUT/test_ringmodel.exe"
+# test_losradii (1.1): ground shapes cut by the line of sight (radii, cache, star mesh, zCut, paths).
+job build_test_losradii "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_losradii.cpp -o "$OUT/test_losradii.exe"
+# test_shapemerge (1.1): merged ground shapes (union of circles, cones, line of sight cuts, groups).
+job build_test_shapemerge "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_shapemerge.cpp -o "$OUT/test_shapemerge.exe"
 job build_test_m2patch "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_m2patch.cpp -o "$OUT/test_m2patch.exe"
 # test_addon: the embedded settings addon on a mock WoW API, in real Lua 5.0.
 LUA_LIB=(tests/lua50/lib/lauxlib.c tests/lua50/lib/lbaselib.c tests/lua50/lib/lstrlib.c tests/lua50/lib/ltablib.c
@@ -244,6 +258,8 @@ job run_texbuf "$OUT/test_texbuf.exe"
 job run_diskcheck "$OUT/test_diskcheck.exe"
 job run_walkskip "$OUT/test_walkskip.exe"
 job run_packetstats "$OUT/test_packetstats.exe"
+job run_netlog "$OUT/test_netlog.exe"
+job run_crashlog "$OUT/test_crashlog.exe"
 job run_netrec "$OUT/test_netrec.exe"
 job run_replaylist "$OUT/test_replaylist.exe"
 job run_replaystatus "$OUT/test_replaystatus.exe" tests/addon/wow_mock.lua tests/addon/replay_mock.lua \
@@ -255,11 +271,13 @@ job run_mousepick "$OUT/test_mousepick.exe"
 job run_capianim "$OUT/test_capianim.exe"
 job run_hookmap "$OUT/test_hookmap.exe"
 job run_hookmap_live "$OUT/test_hookmap_live.exe"
+job run_allocstats "$OUT/test_allocstats.exe"
 job run_ossched "$OUT/test_ossched.exe"
 job run_uimerge "$OUT/test_uimerge.exe"
 job run_modelpool "$OUT/test_modelpool.exe"
 job run_loadbar "$OUT/test_loadbar.exe"
 job run_worldboss "$OUT/test_worldboss.exe"
+job run_itemcache "$OUT/test_itemcache.exe"
 job run_allocidx "$OUT/test_allocidx.exe"
 job run_strlit "$OUT/test_strlit.exe"
 job run_luacache "$OUT/test_luacache.exe"
@@ -280,6 +298,8 @@ job run_eventstats "$OUT/test_eventstats.exe"
 job run_config "$OUT/test_config.exe"
 job run_replaysandbox "$OUT/test_replaysandbox.exe"
 job run_ringmodel "$OUT/test_ringmodel.exe"
+job run_losradii "$OUT/test_losradii.exe"
+job run_shapemerge "$OUT/test_shapemerge.exe"
 job run_m2patch "$OUT/test_m2patch.exe"
 job run_particlefill "$OUT/test_particlefill.exe"
 job run_fxcache "$OUT/test_fxcache.exe"

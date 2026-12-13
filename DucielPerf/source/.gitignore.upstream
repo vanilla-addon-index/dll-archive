@@ -3,6 +3,7 @@ tools/*
 !tools/bench-loop.ps1
 !tools/bench-campaign.ps1
 !tools/bench-analyze.py
+!tools/allocstats.py
 !tools/campaign-v1.json
 !tools/campaign-night.json
 !tools/assetaudit/

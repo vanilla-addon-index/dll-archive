@@ -24,6 +24,7 @@
 
 #include "../core/core.h"
 #include "../core/infolog.h"
+#include "allocstats.h"
 #include "framestats.h"
 #include "../core/timing.h"
 
@@ -37,6 +38,7 @@ namespace {
 
 constexpr uint32_t SAMPLE_MS = 20;
 constexpr uint32_t IDLE_POLL_MS = 50;
+constexpr uint32_t ALLOC_POLL_MS = 10; // allocstats on: arms its heap timing closer to a third of the threshold
 constexpr uint32_t MAX_SAMPLES = 1500; // 30 s at 20 ms
 constexpr uint32_t MAX_RET = 48;       // stack candidates kept per sample
 constexpr uint32_t STACK_SCAN = 16384; // bytes scanned from ESP
@@ -350,6 +352,14 @@ void formatAddr(char *out, size_t n, uint32_t a) {
     }
 }
 
+// Module name of an address, WoW.exe's Lua VM range apart (allocstats report).
+void moduleLabelOf(char *out, size_t n, uint32_t a) {
+    const Module *m = moduleOf(a);
+    if (!m) snprintf(out, n, "?");
+    else if (m->base == 0x400000 && a >= 0x6F0000 && a < 0x704000) snprintf(out, n, "WoW.exe (Lua)");
+    else snprintf(out, n, "%s", m->name);
+}
+
 // --- Categories: where a thread's time went, from one EIP ----------------------------
 
 enum Category {
@@ -546,7 +556,8 @@ void putWorkers(Out &o) {
     }
 }
 
-void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Frame &frame, double sampled_from_ms) {
+void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Frame &frame, double sampled_from_ms,
+                 int64_t frame_start) {
     static char buf[64 * 1024];
     static Count eip_c[4096], stack_c[8192], lua_c[1024];
     Out o{buf, 0, sizeof buf};
@@ -643,6 +654,10 @@ void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Fra
         o.put("\n");
     }
     putWorkers(o);
+    // 1.0.1: who allocated memory in this frame (setting allocstats)
+    if (allocstats::isOn() && o.len + 1 < o.cap)
+        o.len += allocstats::formatFreeze(o.buf + o.len, o.cap - o.len, frame_start, freeze_ms, &moduleLabelOf,
+                                          &formatAddr);
     o.put("\n");
 
     char path[MAX_PATH];
@@ -703,11 +718,14 @@ DWORD WINAPI watchdogThread(void *param) {
     refreshModules();
     while (g_gen == gen) {
         const uint32_t bench = g_bench_ms;
-        Sleep(bench ? 1 : IDLE_POLL_MS);
+        const bool allocs = allocstats::isOn() != 0;
+        Sleep(bench ? 1 : allocs ? ALLOC_POLL_MS : IDLE_POLL_MS);
         if (!g_main_tid || !g_stack_base || !openMainThread()) continue;
         int64_t start = frameStart();
         double elapsed = ms(now() - start);
         const uint32_t threshold = threshold_now(), sample_ms = bench ? g_bench_sample_ms : SAMPLE_MS;
+        // 1.0.1: allocstats times the heap and SMemAlloc from a third of the threshold on.
+        if (allocs && elapsed >= threshold / 3.0) allocstats::arm(start);
         if (elapsed < threshold / 2.0 || gameMinimized()) continue;
 
         // Long frame in progress: sample until it ends (or stop sampling when
@@ -733,7 +751,7 @@ DWORD WINAPI watchdogThread(void *param) {
         // The SceneEnd hook copies the slow frame's counters before publishing the new frame start.
         bool have_frame = g_slow_frame_start == start;
         Frame frame = g_slow_frame;
-        writeReport(n, frame_ms, have_frame, frame, sampled_from);
+        writeReport(n, frame_ms, have_frame, frame, sampled_from, start);
         closeWorkers();
         refreshModules(); // modules may have been loaded since
     }
@@ -798,6 +816,7 @@ uint32_t reportCount() { return g_reports; }
 void refreshModuleTable() { refreshModules(); }
 bool isModuleAddress(uint32_t a) { return moduleOf(a) != nullptr; }
 void formatAddress(char *out, size_t n, uint32_t a) { formatAddr(out, n, a); }
+void moduleLabel(char *out, size_t n, uint32_t a) { moduleLabelOf(out, n, a); }
 
 } // namespace wd
 } // namespace fstats

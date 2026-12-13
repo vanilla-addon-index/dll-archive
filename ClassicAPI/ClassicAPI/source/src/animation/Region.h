@@ -31,8 +31,9 @@ void RegisterGroup(void *region, Group *group);
 // CScriptRegion::NotifyAnimBegin / NotifyAnimEnd.
 void NotifyBegin(void *region, Group *group);
 void NotifyEnd(void *region, Group *group);
-// CScriptRegion::PreOnAnimUpdate: put the animated state back to its base
-// before the animations apply themselves for this update.
+// CScriptRegion::PreOnAnimUpdate, once per UI frame: the region and every
+// region below it get their stored state back, unless a group already did
+// that in this frame. Every group on a region applies on top of one restore.
 void PreOnAnimUpdate(void *region);
 // Alpha's SetChange (4.3.4's CScriptRegion::AddAnimAlpha) on the group's
 // region: the stored alpha plus `alpha`.
@@ -59,6 +60,9 @@ void SetAnimVertexColor(void *region, void *target, uint32_t bgra);
 // FlipBook: the texture shows the cell for `progress` and keeps it.
 void SetAnimFlipBookFrame(void *region, void *target, uint32_t rows, uint32_t columns, uint32_t frames,
                           uint32_t frameWidth, uint32_t frameHeight, float progress);
+// RadialProgress: the texture's radial progress bar shows `percent` and
+// keeps it (other regions ignore it).
+void SetAnimRadialProgress(void *region, void *target, float percent);
 // TextureCoordTranslation: (u, v) added to the stored coordinates of every
 // texture it reaches (a frame passes it down).
 void AddAnimTexCoord(void *region, void *target, float u, float v);

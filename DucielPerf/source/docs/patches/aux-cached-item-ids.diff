@@ -1,0 +1,34 @@
+diff --git a/core/cache.lua b/core/cache.lua
+index 29cc514..2a9fb88 100644
+--- a/core/cache.lua
++++ b/core/cache.lua
+@@ -169,7 +169,20 @@ function merchant_sell_scan()
+ 	end
+ end
+ 
++-- DucielPerf DLL (1.0.1): DP_GetCachedItemIds gives the ids the client's item cache holds, in
++-- ascending order: the only ones GetItemInfo can answer. Without it, every id is probed.
++local cached_ids, cached_pos
++local function next_item_id(item_id)
++	if not cached_ids then return item_id + 1 end
++	cached_pos = cached_pos + 1
++	return cached_ids[cached_pos] or MAX_ITEM_ID + 1
++end
++
+ function scan_wdb(item_id)
++	if not item_id and DP_GetCachedItemIds then
++		cached_ids, cached_pos = DP_GetCachedItemIds(MIN_ITEM_ID, MAX_ITEM_ID), 0
++		item_id = cached_ids and next_item_id()
++	end
+ 	item_id = item_id or MIN_ITEM_ID
+ 
+ 	local processed, scanned = 0, 0
+@@ -198,7 +211,7 @@ function scan_wdb(item_id)
+ 			end
+ 		end
+ 		scanned = scanned + 1
+-		item_id = item_id + 1
++		item_id = next_item_id(item_id)
+ 	end
+ 
+ 	if item_id <= MAX_ITEM_ID then

@@ -8,7 +8,9 @@
 #   partial k  the first game makes only k rows
 #   setup      the DLL refuses the window ("benchmark not started")
 #   old_dll    an older DLL: no window_start_s value
-# Every game is logged to fake_calls.log: "<tag>|<bench.txt line 2>|<netplay_runs>|<netplay_session>".
+# Every game is logged to fake_calls.log: "<tag>|<bench.txt line 2>|<netplay_runs>|<netplay_session>|<line 3>".
+# A variant's frame time: 10 ms + 0.2 ms for each key it sets to 0 (whatever its place in the
+# variants line), + "drift" ms (fake_scenario.json) per run of the game.
 param([Parameter(Mandatory = $true)][string]$Game)
 $ErrorActionPreference = 'Stop'
 $enc = New-Object System.Text.UTF8Encoding($false)
@@ -20,7 +22,7 @@ $rec = $bench[0]; $line2 = $bench[1]; $line3 = $bench[2]
 $tag = if ($bench.Count -gt 3 -and $bench[3].StartsWith('tag=')) { $bench[3].Substring(4) } else { '' }
 $base = $tag.Split('#')[0]
 $runs = [int]$cfg['netplay_runs']; $session = [int]$cfg['netplay_session']
-[IO.File]::AppendAllText((Join-Path $Game 'fake_calls.log'), "$base|$line2|$runs|$session`r`n", $enc)
+[IO.File]::AppendAllText((Join-Path $Game 'fake_calls.log'), "$base|$line2|$runs|$session|$line3`r`n", $enc)
 
 $scen = @{}
 $sp = Join-Path $Game 'fake_scenario.json'
@@ -61,7 +63,8 @@ for ($i = 1; $i -le $runs; $i++) {
     $vi = 0; $variant = ''
     if ($variants.Count -ge 2) { $vi = Get-VariantForRun $left $variants.Count; $variant = $variants[$vi] }
     elseif ($tag.Contains('#')) { $variant = ''; $vi = if ($tag -match '=1') { 1 } else { 0 } }
-    $avg = 10 + 0.2 * $vi + 0.001 * $rnd.NextDouble()
+    $zeros = if ($variant) { @($variant -split ' ' | Where-Object { $_ -match '=0$' }).Count } else { $vi }
+    $avg = 10 + 0.2 * $zeros + 0.001 * $rnd.NextDouble() + $(if ($scen.drift) { [double]$scen.drift * $i } else { 0 })
     $date = (Get-Date).AddSeconds($i).ToString('yyyy-MM-dd HH:mm:ss')
     $row = @($date, $rec, '90.0', '9000', $avg.ToString('0.000', $inv), '1.0', '10', '14', '18', '40', '1000', '0.4', '6.0', '0.6',
         '0.2', '1.5', $variant, '1.0', $tag, "$i", "$left", '1', ($avg * 0.7).ToString('0.0000', $inv), ($avg * 0.9).ToString('0.0000', $inv),

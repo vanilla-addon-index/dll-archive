@@ -16,6 +16,7 @@
 #include "../Game.h"
 #include "../Offsets.h"
 #include "../guid/Guid.h"
+#include "../lua/MixinTable.h"
 #include "../object/Resolve.h"
 #include "../unit/Identity.h"
 #include "Arg.h"
@@ -223,6 +224,11 @@ int IDForName(const char *name, uint32_t flags) {
 }
 
 int IDForArg(void *L, int idx, uint32_t flags) {
+    // 3.80.2 tests a string for an item GUID before it looks for a link.
+    uint64_t guid = 0;
+    if (Game::Lua::Type(L, idx) == Game::Lua::TYPE_STRING &&
+        ParseGUIDString(Game::Lua::ToString(L, idx), &guid))
+        return Item::ID::FromCGItem(ResolveByGUID(guid));
     const Item::Arg::Resolved arg = Item::Arg::Resolve(L, idx);
     return arg.itemID > 0 ? arg.itemID : IDForName(arg.name, flags);
 }
@@ -376,6 +382,16 @@ bool FindByGUID(uint64_t guid, bool includeBank, ByGUIDResult *out) {
                   PLACE_BANK))
             return true;
     return false;
+}
+
+void PushLocation(void *L, const ByGUIDResult &found) {
+    Game::Lua::MixinTable::Push(L, "ItemLocationMixin", 3);
+    if (found.equipmentSlotIndex != 0) {
+        Game::Lua::SetFieldNumber(L, "equipmentSlotIndex", found.equipmentSlotIndex);
+        return;
+    }
+    Game::Lua::SetFieldNumber(L, "bagID", found.bagID);
+    Game::Lua::SetFieldNumber(L, "slotIndex", found.slotIndex);
 }
 
 bool FindLocationByGUID(uint64_t guid, ByGUIDResult *out) {

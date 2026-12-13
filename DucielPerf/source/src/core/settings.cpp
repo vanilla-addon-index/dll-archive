@@ -3,9 +3,12 @@
 
 #include <string.h>
 
+#include "../modules/allocstats.h"
+#include "../modules/crashlog.h"
 #include "../modules/floattext.h"
 #include "../modules/framestats.h"
 #include "../modules/m2animlod.h"
+#include "../modules/netlog.h"
 #include "../modules/modules.h"
 #include "../modules/fxcache.h"
 #include "../modules/ossched.h"
@@ -68,7 +71,7 @@ constexpr Group k_groups[] = {
      "up on time. Applies at the next start.",
      SWITCH, false},
     {"experimental", "perf", "Experimental",
-     "Being measured: off by default. Turn them on one at a time and compare.", LIST, true},
+     "Off by default: no gain measured in a raid so far. Turn them on one at a time and compare.", LIST, true},
     {"legacy", "perf", "Older world options",
      "Replaced by \"Update only the map chunks in view\" (Long view distance) and kept for comparison.", LIST,
      true},
@@ -226,6 +229,12 @@ bool infoPcSet(int v) {
     infolog::setPc(v != 0);
     return true;
 }
+int netlogGet() { return netlog::on(); }
+bool netlogSet(int v) { return netlog::setOn(v); }
+int netlogInstalled() { return netlog::installed(); }
+int crashlogGet() { return crashlog::on(); }
+bool crashlogSet(int v) { return crashlog::setOn(v); }
+int crashlogInstalled() { return crashlog::installed(); }
 int ftMergeHealsGet() { return fstats::ftMergeHeals(); }
 bool ftMergeHealsSet(int v) { return fstats::setFtMergeHeals(v != 0); }
 int wrCountersGet() { return fstats::wrCounters(); }
@@ -244,6 +253,8 @@ int watchdogGet() { return fstats::wd::enabled(); }
 bool watchdogSet(int v) { return fstats::wd::setEnabled(v != 0, fstats::wd::threshold()); }
 int watchdogMsGet() { return (int)fstats::wd::threshold(); }
 bool watchdogMsSet(int v) { return fstats::wd::setEnabled(fstats::wd::enabled(), (uint32_t)v); }
+int allocStatsGet() { return allocstats::isOn(); }
+bool allocStatsSet(int v) { return allocstats::setOn(v != 0); }
 int allocGet() { return alloctrack::isOn(); }
 bool allocSet(int v) { return alloctrack::setOn(v != 0); }
 int nestedGet() { return nested::wanted(); }
@@ -506,8 +517,8 @@ constexpr Setting k_settings[] = {
      "The game's Lua interpreter (luaV_execute) rebuilt from its own code with a modern compiler: the same "
      "results, taint and errors, faster dispatch, values kept in registers, table lookups and number "
      "comparisons inline. Everything else (metamethods, function calls, garbage collection, other DLLs' hooks) "
-     "is the game's code. Off by default (new, being measured): /dperf luavm bench compares it with the game's. "
-     "Live; luavm=-1 in ducielperf.cfg leaves the game's code alone.",
+     "is the game's code. Off by default: faster in /dperf luavm bench, but a 40-man raid replay ran 8.7% "
+     "slower with luavm and luahget on (benchmark night of 8-9 Dec). Live; luavm=-1 in ducielperf.cfg leaves the game's code alone.",
      true, 0, 0, 1, MOD_PERF, &swGet<g_sw_luavm>, &luavmSet, &swInstalled<g_sw_luavm>, EXPERT, false},
     {"luahget", "experimental", "Faster Lua table lookups (test)",
      "The game's table lookups (luaH_get, luaH_getstr, luaH_getnum) rebuilt the same way, for everything that "
@@ -518,13 +529,15 @@ constexpr Setting k_settings[] = {
     {"shadow_particlefill", "experimental", "Faster particle vertices (testing)",
      "The game's particle vertex builder (fire, spells, smoke: every particle every frame) replaced by a "
      "rewrite that writes the same bytes, about twice as fast. 0 off, 1 on, 2 check (the game's code runs and "
-     "every 64th call both run and are compared; differences in Logs\\ducielperf_diff.log). Default off (being measured). Live.",
+     "every 64th call both run and are compared; differences in Logs\\ducielperf_diff.log). Default off: no difference "
+     "measured in a 40-man raid replay (5 Dec). Live.",
      false, 0, 0, 2, -1, &pfillGet, &pfillSet, nullptr, EXPERT, false},
     {"fxcache", "experimental", "Reuse spell ground effect geometry (testing)",
      "Spell effects drawn on the ground under a model ask the world for the triangles under them every frame. "
      "This answers from a copy of the last answer for the same spot (at most fxcache_ms old, 250 by default; "
      "dropped when a map object moves or loads). 0 off, 1 on, 2 check (the world is asked anyway and the copy "
-     "compared; counts in Logs\\ducielperf.log). Default off (being measured). Live.",
+     "compared; counts in Logs\\ducielperf.log). Default off: no difference measured in a 40-man raid "
+     "replay (5 Dec). Live.",
      false, 0, 0, 2, -1, &fxcGet, &fxcSet, nullptr, EXPERT, false},
     {"os_mmcss", "experimental", "MMCSS \"Games\" priority",
      "Registers the main thread with the Windows multimedia scheduler as a game, which raises its scheduling "
@@ -690,6 +703,19 @@ constexpr Setting k_settings[] = {
      "Include Windows version, CPU, RAM, graphics card and screen in the session info log (written at the next "
      "game start). Live.",
      true, 1, 0, 1, -1, &infoPcGet, &infoPcSet, nullptr, BASIC, false},
+    {"netlog", "reports", "Network message journal",
+     "Keeps the last 1024 messages the game received from the server and sent to it (time, message, size) in "
+     "memory, and writes them to Logs\\ducielperf_net.log when you leave the world (logout, logout by the "
+     "server, disconnect), with whether the logout was asked by this game, and in the crash report. "
+     "/dperf netlog writes it now. No file is written per message. Needs the replay hooks (replay=1, the "
+     "default). Default on. Live.",
+     true, 1, 0, 1, MOD_REPLAY, &netlogGet, &netlogSet, &netlogInstalled, EXPERT, false},
+    {"crashlog", "reports", "Crash report",
+     "When the game crashes, writes Logs\\ducielperf_crash.log before the game's own error report (which still "
+     "comes, with its minidump): which DLL the crash is in and where, the registers, the call stack with the "
+     "module of each address, the Lua function that was running, the last network messages and the loaded DLLs. "
+     "Default on. Live.",
+     true, 1, 0, 1, -1, &crashlogGet, &crashlogSet, &crashlogInstalled, EXPERT, false},
 
     // --- diag: Diagnostics (page diag)
     {"framestats", "diag", "Frame counters",
@@ -719,6 +745,14 @@ constexpr Setting k_settings[] = {
      MOD_FRAMESTATS, &watchdogGet, &watchdogSet, nullptr, EXPERT, false},
     {"watchdog_ms", "diag", "Watchdog threshold (ms)", "Frames longer than this are reported (100-10000).", false,
      1000, 100, 10000, MOD_FRAMESTATS, &watchdogMsGet, &watchdogMsSet, nullptr, EXPERT, false},
+    {"allocstats", "diag", "Allocations in freezes",
+     "With the freeze watchdog on, adds to each report in Logs\\ducielperf_freezes.log who allocated memory "
+     "during the frame: page commits and releases (VirtualAlloc, heap growth) timed over the whole frame, heap "
+     "(malloc, HeapAlloc) and the game's allocator (SMemAlloc) from a third of the threshold on, per module "
+     "(WoW.exe, its Lua, each DLL) and per call site, with the session's totals. /dperf allocstats shows the "
+     "session; tools/allocstats.py sums a log. Measurement only. Hooks ntdll's allocation functions while on, so "
+     "default off. Live.",
+     true, 0, 0, 1, MOD_FRAMESTATS, &allocStatsGet, &allocStatsSet, nullptr, EXPERT, false},
     {"alloctrack", "diag", "Allocation tracking",
      "Charges every Lua allocation to the addon that made it (garbage per addon, used by PerfLog).", true, 0, 0,
      1, MOD_ALLOCTRACK, &allocGet, &allocSet, nullptr, EXPERT, false},
@@ -907,6 +941,7 @@ void settings_init() {
     if (g_module_active[MOD_FRAMESTATS] && !fstats::wd::enabled())
         fstats::wd::setEnabled(false, (uint32_t)g_saved[find("watchdog_ms")]);
     if (g_module_active[MOD_ALLOCTRACK] && g_saved[find("alloctrack")]) alloctrack::setOn(true);
+    if (g_module_active[MOD_FRAMESTATS] && g_saved[find("allocstats")]) allocstats::setOn(true); // 1.0.1
     if (g_module_active[MOD_CLICKTHROUGH]) clickthrough::g_on = true;
     if (g_module_active[MOD_MODELS]) models::g_hitbox_circle = g_saved[find("hitbox_circle")];
     if (g_module_active[MOD_MODELS]) models::setAddonCap(g_saved[find("models_addon_cap")]);

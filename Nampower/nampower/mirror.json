@@ -9,7 +9,7 @@
     "url": "https://github.com/brues-code/nampower",
     "api": "https://api.github.com/repos/brues-code/nampower"
   },
-  "commit": "adb52c48e6fa67491d2a97d84c4d06099731f144",
+  "commit": "98c49ec96a8e6ef65b1fa7a6d182daaf1b69f999",
   "sourceFiles": {
     ".gitattributes.upstream": {
       "sha256": "e753774a5c6c845d5b43db5e4e133c8b7308c233f036517be1e2ae01cb068790",
@@ -44,8 +44,8 @@
       "bytes": 1355
     },
     "CHANGELOG.md": {
-      "sha256": "c8983ead56ae97c21129728d992c42b70c973b9b601319bac15df4698d2f834b",
-      "bytes": 14476
+      "sha256": "b19b27046cfe9f50a6ffbcf315de8ce70ed5d9a34461207ab29d5ba708d5b857",
+      "bytes": 14987
     },
     "cmake/embed_addon.cmake": {
       "sha256": "1ee46eccce6483ebff791cfe3445262076e603eec57e5b91b735873d87f27a68",
@@ -387,17 +387,25 @@
       "sha256": "aeec66c49eaf3d1b8adefb6fc64ec169dc0aece0d5bbbb08b924cf0019a8b5ee",
       "bytes": 2461
     },
+    "nampower/embed/NampowerSettings/Locales/ruRU.lua": {
+      "sha256": "d01c3ab12c3715916d02158181b4c8bd7d0e6c5769a3fe07433aa1b499606a77",
+      "bytes": 24986
+    },
+    "nampower/embed/NampowerSettings/Locales/zhCN.lua": {
+      "sha256": "33629910c6e436c3becd4e8471c9bc7104d16fcb8158157448e662b7dbae3f52",
+      "bytes": 16187
+    },
     "nampower/embed/NampowerSettings/Localization.lua": {
-      "sha256": "8dff20503fdcfdc3a496ebcc6a9a839814383fbf6acd5870868cee61cecef63f",
-      "bytes": 16717
+      "sha256": "3220b59caa98e6f36850e454b6490e2cf7392bef23c7404dc6775eda95db3059",
+      "bytes": 337
     },
     "nampower/embed/NampowerSettings/menu.lua": {
       "sha256": "cbe64d4b36a280462173b62db82ab0053d466e1a70261e62b2cf6e93b0c7f5a4",
       "bytes": 7998
     },
     "nampower/embed/NampowerSettings/NampowerSettings.toc": {
-      "sha256": "cd6c5229635267600d2d73eb3a0069b4d35b678403fe01b68a1c4ffc53ae73fa",
-      "bytes": 401
+      "sha256": "ceffa333636967c9d334a31147cf18913e69bf9ea8792a7d96c7c484f90a7a96",
+      "bytes": 569
     },
     "nampower/embed/NampowerSettings/settings.lua": {
       "sha256": "c908732ec3cb1c3ec57cea2950ad752642e9733438f679fbc1a6189ae89698d7",
@@ -412,12 +420,12 @@
       "bytes": 19221
     },
     "nampower/game.cpp": {
-      "sha256": "ca6edcb3e86461cddc48c3514e1fd40ef980916bfd504cd0cdc18c7855857413",
-      "bytes": 10510
+      "sha256": "535da18ff2ed8f1335f26fdae72f8981d1cc3874aed681883249b1cd1aa279d5",
+      "bytes": 10884
     },
     "nampower/game.hpp": {
-      "sha256": "b715e004afe99240292d649ce1549657ffa9ff542e711dcdd24c1c25cb83f932",
-      "bytes": 24362
+      "sha256": "150f5b5c642b3c819267a80f0ce4dfd9fcb554aeca08061eb76319d5b9b00850",
+      "bytes": 24565
     },
     "nampower/helper.cpp": {
       "sha256": "2c5f5a76b81f345b7ea2d3180bc83e44c9a8fae11ed8486a4abf97c7f8877275",
@@ -472,8 +480,8 @@
       "bytes": 138
     },
     "nampower/offsets.hpp": {
-      "sha256": "b168efa8bf135b2b9d120c41b264b420496134f89c4436344fee9e7dab033c44",
-      "bytes": 10745
+      "sha256": "047dab4b8e98a38b8e6ddb0ac544b49ddd50d234d1ffbc320f4206c930326908",
+      "bytes": 10959
     },
     "nampower/party_member_fields.cpp": {
       "sha256": "4bbe7c08154f9a2264d2326eb89fc5504ad7ba747333ee1169e4b15568cd6c39",
@@ -552,8 +560,8 @@
       "bytes": 144
     },
     "nampower/unit_scripts.cpp": {
-      "sha256": "5985bcc196d5827b9a03fd03048fe9e99c4a72ef025b850650a59dabc9634e2f",
-      "bytes": 16241
+      "sha256": "e93ffbf9b7740cb40a6eecc95f1662a97a66082e569702d9baf42df6953ae7a9",
+      "bytes": 16554
     },
     "nampower/unit.cpp": {
       "sha256": "1c24599da9bf923c3a67a19e89000e0fe417fc24d48028f657de6be059d2a195",
@@ -574,40 +582,40 @@
   },
   "symlinks": {},
   "releases": {
-    "470072041": {
-      "tag": "v5.0.1",
-      "folder": "v5.0.1--470072041",
+    "480038882": {
+      "tag": "v5.0.2",
+      "folder": "v5.0.2--480038882",
       "assets": {
-        "835500886": {
-          "sha256": "50780282435b908385babebfc1721d692b32287c3ed6dfff8e16725e5d1a8e79",
-          "bytes": 432128,
-          "id": "835500886",
-          "name": "nampower.dll",
-          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.1/nampower.dll",
-          "path": "releases/v5.0.1--470072041/assets/nampower.dll"
-        },
-        "835500887": {
-          "sha256": "4993e598a0c1dcf9b875452c5424e4a11017080b3db56f14107e1120a41c827f",
-          "bytes": 2379165,
-          "id": "835500887",
-          "name": "nampower-v5.0.1.zip",
-          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.1/nampower-v5.0.1.zip",
-          "path": "releases/v5.0.1--470072041/assets/nampower-v5.0.1.zip"
-        },
-        "835500888": {
-          "sha256": "2d021014dbc6aee8f48de62e45dcf4bb2e4c87cddf806d43da9e83691dff231f",
-          "bytes": 8712192,
-          "id": "835500888",
+        "872775724": {
+          "sha256": "92aa0fdc11a7000b1296033dc8ffbd004f7c34ffa22c41e229fe7e600c58a6cd",
+          "bytes": 8720384,
+          "id": "872775724",
           "name": "nampower.pdb",
-          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.1/nampower.pdb",
-          "path": "releases/v5.0.1--470072041/assets/nampower.pdb"
+          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.2/nampower.pdb",
+          "path": "releases/v5.0.2--480038882/assets/nampower.pdb"
+        },
+        "872775725": {
+          "sha256": "e7b363d90fc25e5d67f9e5d26759a165ae2171cf9ac119654ace34a6c5a2ebc5",
+          "bytes": 2342213,
+          "id": "872775725",
+          "name": "nampower-v5.0.2.zip",
+          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.2/nampower-v5.0.2.zip",
+          "path": "releases/v5.0.2--480038882/assets/nampower-v5.0.2.zip"
+        },
+        "872775730": {
+          "sha256": "d27c2de1ea0010b14e123e32c75e5fc2952a0a5de89417885a0c6b4f6c21a933",
+          "bytes": 457216,
+          "id": "872775730",
+          "name": "nampower.dll",
+          "url": "https://github.com/brues-code/nampower/releases/download/v5.0.2/nampower.dll",
+          "path": "releases/v5.0.2--480038882/assets/nampower.dll"
         }
       },
       "source": {
-        "sha256": "8833446f420ee530012e5a6fee0d359b8d449346d2325fc101ec64c2c14ff90b",
-        "bytes": 180379,
-        "path": "releases/v5.0.1--470072041/upstream-source.tar.gz",
-        "url": "https://api.github.com/repos/brues-code/nampower/tarball/v5.0.1"
+        "sha256": "f0a409498f04b87ffde8c8d088a4ebb0b627b91d06c2fbbbedcf58fbbc0448fa",
+        "bytes": 185545,
+        "path": "releases/v5.0.2--480038882/upstream-source.tar.gz",
+        "url": "https://api.github.com/repos/brues-code/nampower/tarball/v5.0.2"
       }
     }
   }

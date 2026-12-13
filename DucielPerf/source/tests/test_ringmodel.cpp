@@ -303,11 +303,13 @@ static void checkDraped() {
         for (auto &p : v.v) top = fmaxf(top, p.z);
         CHECK(top > 3.0f);
     }
-    // The largest shapes stay within the ray budget and the 16-bit index limit.
+    // The largest shapes stay within the ray budget (the grid's, and one a vertex of the
+    // edges: 1.1) and the 16-bit index limit.
     for (auto s : {spec(CIRCLE, 100, 0, 0), spec(RECT, 100, 100, 100), spec(CONE, 100, 360, 50)}) {
         auto w = world([](float, float) { return std::vector<float>{0.0f}; });
         Verts v = checkShapeFile(drapedModel(s, 0, 0, 0, 0, w, &rays));
-        CHECK(rays <= GRID_MAX * GRID_MAX && v.v.size() < 65535);
+        const Mesh fm = shapeMesh(s, drapeStep(shapeExtent(s)));
+        CHECK(rays <= GRID_MAX * GRID_MAX + (int)(fm.v.size() - fm.fillVerts) && v.v.size() < 65535);
     }
 }
 
@@ -355,12 +357,19 @@ static void checkGroundCache() {
             int rays = 0;
             CHECK(drapedModel(s, wx, wy, wz, facing, cached, &rays) == plain);
             CHECK(c.stats.cast - casts <= 1 && rays > 100); // the first ray starts from the z given
-            // A yard further (a moving unit): the same as uncached, a fraction of the rays cast.
+            // A yard further (a moving unit): the same as uncached, a fraction of the grid's
+            // rays cast (1.1: the edges' rays are new at a new spot; models.cpp keeps them in
+            // a cache of their own and lays a moving shape without them).
             casts = c.stats.cast;
             float nz = wz + 0.2f;
-            std::vector<uint8_t> moved = drapedModel(s, wx + 1, wy, nz, facing, cached, &rays);
+            const float st = drapeStep(shapeExtent(s));
+            int edgeRays = 0;
+            std::vector<uint8_t> moved = drapedFile(
+                s, drapeMeshEdges(shapeMesh(s, st), st, wx + 1, wy, nz, facing, cached, w, &rays, nullptr, nullptr,
+                                  DRAPE_LIFT, &edgeRays));
             CHECK(moved == drapedModel(s, wx + 1, wy, nz, facing, w));
             int cast = (int)(c.stats.cast - casts);
+            rays -= edgeRays;
             if (cast * 4 > rays) printf("  kind %c facing %g: %d of %d rays cast after a 1-yard move\n", s.kind, facing, cast, rays);
             CHECK(cast * 4 <= rays);
         }
@@ -381,7 +390,8 @@ static void checkDrapeCost() {
         int side = (int)ceilf(2 * r / step) + 2;
         Verts v = checkShapeFile(drapedModel(spec(CIRCLE, r, 0, 0, 0.0f), 100, 50, 20, 0, w, &rays, &misses));
         for (auto &p : v.v) CHECK(fabsf(p.z - (0.3f * p.x - 0.2f * p.y + L)) < 0.03f);
-        if (r >= 20) CHECK(rays * 2 < side * side);
+        const Mesh fm = shapeMesh(spec(CIRCLE, r, 0, 0, 0.0f), step);
+        if (r >= 20) CHECK((rays - (int)(fm.v.size() - fm.fillVerts)) * 2 < side * side); // the grid's
         CHECK(misses == 0);
         // A filled one still samples it all.
         int full = 0;
@@ -487,7 +497,7 @@ static void checkPatterns() {
         ShapeSpec big = spec(CONE, 100, 360, 99.5f, 1, 1);
         big.r = big.g = big.bl = 1, big.rot = 359, big.top = true;
         big.stripe = 100, big.stripeGap = 100, big.stripeAngle = 179, big.stripeFill = 1;
-        big.dash = 100, big.dashGap = 100, big.fillEnd = 0.5f;
+        big.dash = 100, big.dashGap = 100, big.fillEnd = 0.5f, big.fadeIn = 100;
         CHECK(normalizeSpec(big));
         shapePath(path, sizeof path, big);
         CHECK(strlen(path) < 90);
@@ -502,6 +512,7 @@ static void checkPatterns() {
                    s.stripeFill = (float)(i % 9) / 8.0f;
         if (i % 3) s.dash = (float)(i % 19) / 5.0f, s.dashGap = (float)(i % 7) / 2.0f;
         s.fillEnd = i % 5 ? (float)(i % 13) / 12.0f : -1;
+        s.fadeIn = i % 4 ? (float)(i % 9) * 0.7f : 0;
         CHECK(normalizeSpec(s));
         shapePath(path, sizeof path, s);
         ShapeSpec back;
@@ -515,6 +526,33 @@ static void checkPatterns() {
         CHECK(!parseShapePath("S_R_30_5_8_FF8000_40E6_S3_7_200_4C.m2", &back)); // angle past 179
         CHECK(!parseShapePath("S_R_30_5_8_FF8000_40E6_E40.m2", &back));         // fade to the fill itself
         CHECK(parseShapePath("S_R_30_5_8_FF8000_40E6_S3_7_45_4C_D2_2_E00_T.m2", &back) && back.top && back.dash == 2);
+        // 1.1 fadeIn: only after a fade, in tenths.
+        CHECK(parseShapePath("S_C_20_0_0_FF0000_0080_E80_F1.5.m2", &back) && back.fadeIn == 1.5f);
+        CHECK(!parseShapePath("S_C_20_0_0_FF0000_0080_F1.5.m2", &back));     // no fade
+        CHECK(!parseShapePath("S_C_20_0_0_FF0000_0080_E80_F1.55.m2", &back)); // not in tenths
+    }
+    // 1.1: fadeIn without fillEnd (or with fillEnd equal to fill) is no fade: the old path.
+    {
+        char plain[96];
+        ShapeSpec s = luaSpec(CIRCLE, 20, 0, 0, 0), f = s;
+        f.fadeIn = 2;
+        CHECK(normalizeSpec(s) && normalizeSpec(f) && f.fadeIn == 0 && sameSpec(s, f));
+        shapePath(plain, sizeof plain, s), shapePath(path, sizeof path, f);
+        CHECK(strcmp(plain, path) == 0);
+        f.fillEnd = 0;
+        CHECK(normalizeSpec(f) && f.fadeIn == 0);
+        f.fillEnd = 0.5f, f.fadeIn = 2;
+        CHECK(normalizeSpec(f) && f.fadeIn == 2);
+        shapePath(path, sizeof path, f);
+        CHECK(strstr(path, "_E80_F2.m2") != nullptr);
+        // Without fadeIn, a fading spec's mesh is the one from before (the fade from the point).
+        ShapeSpec e = f;
+        e.fadeIn = 0;
+        CHECK(normalizeSpec(e));
+        Mesh me = shapeMesh(e, 1.25f);
+        for (const MV &v : me.v)
+            if (&v - me.v.data() < (ptrdiff_t)me.fillVerts)
+                CHECK(fabsf(alphaOf(v.u) - 0.5f * sqrtf(v.x * v.x + v.y * v.y) / 20) < 0.01f);
     }
     // A turned striped circle keeps its turn in the stripe angle.
     {
@@ -640,11 +678,123 @@ static void checkPatterns() {
     }
 }
 
+// 1.1: rocky ground (Molten Core, 11 Dec 2026): bumps between the grid's samples hid the
+// edge of rings of 20-23 yards. A rolling floor with 400 random bumps (0.3-1.1 yards high,
+// 0.5-1.3 wide, sides at most ~40 degrees): every edge vertex is above the true ground
+// (to 0.02 yard); before (the grid's heights only) many were under it. Along the edges'
+// triangle sides (between vertices, sampled every 0.1 yard) the part under the ground is
+// measured too. Flat ground and a uniform slope: the same meshes as before. spec.lift.
+struct Bump {
+    float x, y, h, s;
+};
+static std::vector<Bump> g_bumps;
+static float bumpy(float x, float y) {
+    float z = 0.08f * x - 0.05f * y + 0.7f * sinf(0.21f * x) * cosf(0.17f * y);
+    for (const Bump &b : g_bumps) {
+        const float dx = x - b.x, dy = y - b.y, d2 = dx * dx + dy * dy;
+        if (d2 < 16 * b.s * b.s) z += b.h * expf(-d2 / (2 * b.s * b.s));
+    }
+    return z;
+}
+static void checkBumpyEdges() {
+    using namespace ringmodel;
+    srand(11);
+    auto rnd = [] { return (float)rand() / (float)RAND_MAX; };
+    for (int i = 0; i < 400; i++) {
+        Bump b;
+        b.x = -40 + 80 * rnd(), b.y = -40 + 80 * rnd(), b.s = 0.5f + 0.8f * rnd();
+        b.h = fminf(0.3f + 0.8f * rnd(), 1.2f * b.s); // sides at most ~40 degrees
+        g_bumps.push_back(b);
+    }
+    auto w = world([](float x, float y) { return std::vector<float>{bumpy(x, y)}; });
+    struct Case {
+        ShapeSpec s;
+        float x, y, facing;
+    };
+    std::vector<Case> cases;
+    for (float r : {8.0f, 20.0f, 23.0f}) cases.push_back({spec(CIRCLE, r, 0, 0, 0.0f), 1.3f, -2.1f, 0});
+    cases.push_back({spec(CIRCLE, 23, 0, 0, 0.2f), -3.7f, 4.4f, 0}); // filled: its edges
+    cases.push_back({spec(CONE, 20, 90, 0, 0.2f), 2.2f, 0.6f, 0.8f});
+    ShapeSpec dashed = spec(CIRCLE, 21, 0, 0, 0.0f);
+    dashed.dash = 2, dashed.dashGap = 1;
+    cases.push_back({dashed, -1.0f, -1.0f, 0.3f});
+    for (const Case &c : cases) {
+        const float st = drapeStep(shapeExtent(c.s)), cz = bumpy(c.x, c.y);
+        int under[2] = {0, 0}, verts = 0, rays[2] = {0, 0}, edgeRays = 0;
+        double sideUnder[2] = {0, 0}, sideLen = 0;
+        float worst[2] = {0, 0};
+        for (int edges = 0; edges < 2; edges++) {
+            Mesh m = drapeMeshEdges(shapeMesh(c.s, st), st, c.x, c.y, cz, c.facing, w, w, &rays[edges], nullptr,
+                                    nullptr, DRAPE_LIFT, &edgeRays, edges != 0);
+            for (size_t i = m.fillVerts; i < m.v.size(); i++) {
+                const MV &v = m.v[i];
+                const float below = bumpy(c.x + v.x, c.y + v.y) + 0.02f - (cz + v.z);
+                if (below > 0) under[edges]++, worst[edges] = fmaxf(worst[edges], below);
+                verts += edges;
+            }
+            for (size_t t = m.fillEnd; t + 2 < m.t.size(); t += 3)
+                for (int k = 0; k < 3; k++) {
+                    const MV &a = m.v[m.t[t + k]], &b = m.v[m.t[t + (k + 1) % 3]];
+                    const float len = hypotf(b.x - a.x, b.y - a.y);
+                    const int n = (int)ceilf(len / 0.1f);
+                    for (int j = 0; j < n; j++) {
+                        const float f = (j + 0.5f) / (float)n, x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f;
+                        if (cz + a.z + (b.z - a.z) * f < bumpy(c.x + x, c.y + y)) sideUnder[edges] += len / n;
+                        if (edges) sideLen += len / n;
+                    }
+                }
+        }
+        printf("  bumpy %c %g fill %g: edge vertices under the ground %d -> %d of %d (worst %.2f -> %.2f yd); "
+               "edge sides under it %.1f%% -> %.1f%%; rays %d -> %d (+%d)\n",
+               c.s.kind, (double)c.s.a, (double)c.s.fill, under[0], under[1], verts, (double)worst[0],
+               (double)worst[1], 100 * sideUnder[0] / sideLen, 100 * sideUnder[1] / sideLen, rays[0], rays[1],
+               edgeRays);
+        CHECK(under[0] > 0);  // the bug: the grid's heights alone
+        CHECK(under[1] == 0); // every edge vertex above the ground
+        CHECK(sideUnder[1] < sideUnder[0] * 0.5);
+    }
+    // Flat ground, a uniform slope: the same mesh as the grid's alone (the same files).
+    for (int slope = 0; slope < 2; slope++) {
+        auto p = world([slope](float x, float y) { return std::vector<float>{slope ? 0.3f * x - 0.2f * y : 2.0f}; });
+        for (float facing : {0.0f, 0.6f}) {
+            ShapeSpec s = spec(CIRCLE, 23, 0, 0, 0.0f);
+            const float st = drapeStep(23);
+            Mesh a = drapeMeshEdges(shapeMesh(s, st), st, 10.3f, -4.2f, slope ? 0.3f * 10.3f + 0.2f * 4.2f : 2.0f,
+                                    facing, p, p, nullptr, nullptr, nullptr, DRAPE_LIFT, nullptr, false);
+            Mesh b = drapeMeshEdges(shapeMesh(s, st), st, 10.3f, -4.2f, slope ? 0.3f * 10.3f + 0.2f * 4.2f : 2.0f,
+                                    facing, p, p);
+            CHECK(heightKey(a) == heightKey(b) && drapedFile(s, a) == drapedFile(s, b));
+        }
+    }
+    // spec.lift: in the path (not the default), parsed back, the heights above the ground.
+    {
+        ShapeSpec s = spec(CIRCLE, 10, 0, 0, 0.0f);
+        s.lift = 0.2f;
+        CHECK(shapepath::normalizeSpec(s) && s.lift == 0); // the default: the old path
+        s.lift = 0.53f;
+        CHECK(shapepath::normalizeSpec(s) && s.lift == 0.5f);
+        char path[200];
+        shapepath::shapePath(path, sizeof path, s);
+        CHECK(strstr(path, "_H0.5") != nullptr);
+        ShapeSpec back;
+        CHECK(shapepath::parseShapePath(path + strlen("Spells\\DPRing"), &back) && back.lift == 0.5f);
+        s.lift = 99;
+        CHECK(shapepath::normalizeSpec(s) && s.lift == LIFT_MAX);
+        auto flat = world([](float, float) { return std::vector<float>{0.0f}; });
+        s.lift = 0.5f, s.zCut = 0.3f;
+        Mesh m = drapeMesh(shapeMesh(s, drapeStep(10)), drapeStep(10), 0, 0, 0, 0, flat, nullptr, nullptr, nullptr,
+                           liftOf(s));
+        for (const MV &v : m.v) CHECK(fabsf(v.z - 0.5f) < 1e-4f);
+        CHECK(applyZCut(m, s.zCut) == 0); // zCut measures from the ground, not the lifted vertex
+    }
+}
+
 int main(int argc, char **argv) {
     checkFilled();
     checkDraped();
     checkGroundCache();
     checkDrapeCost();
+    checkBumpyEdges();
     checkPatterns();
     for (float r : {0.5f, 5.0f, 18.0f, 18.5f, 43.0f, 100.0f}) checkModel(r);
     for (float f : {1.5f, 9.2f, 18.0f}) for (float bk : {0.0f, 0.5f, f - 9.0f, f}) if (bk >= 0) checkModel(f, bk);

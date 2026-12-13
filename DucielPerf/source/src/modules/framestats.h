@@ -381,6 +381,8 @@ void captureMainThread(); // called once on the main thread
 void refreshModuleTable();
 bool isModuleAddress(uint32_t a);
 void formatAddress(char *out, size_t n, uint32_t a);
+// 1.0.1 (allocstats): the module of an address ("WoW.exe (Lua)" for the client's Lua code, "?" outside any).
+void moduleLabel(char *out, size_t n, uint32_t a);
 } // namespace wd
 
 // Shared with the watchdog: start of the current frame and a snapshot of the

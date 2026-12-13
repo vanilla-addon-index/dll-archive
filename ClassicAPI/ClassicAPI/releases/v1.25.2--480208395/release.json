@@ -1,0 +1,9 @@
+{
+  "id": "480208395",
+  "tag": "v1.25.2",
+  "name": "v1.25.2",
+  "body": "## What's Changed\n* feat(localization): the missing Russian gamepad and targeting strings by @shikulja in https://github.com/brues-code/ClassicAPI/pull/178\n\n\n**Full Changelog**: https://github.com/brues-code/ClassicAPI/compare/v1.25.1...v1.25.2",
+  "published": "2026-12-13T08:08:20Z",
+  "prerelease": false,
+  "url": "https://github.com/brues-code/ClassicAPI/releases/tag/v1.25.2"
+}

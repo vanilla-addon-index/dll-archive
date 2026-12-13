@@ -1,0 +1,9 @@
+{
+  "id": "461606067",
+  "tag": "v3.2.1",
+  "name": "Version 3.2.1",
+  "body": "## Bug fixes and Improvements\r\n- **Temporarily disabled descriptor heaps on Blackwell GPUs** (RTX 50 series) to work around a driver issue causing GPU hangs. (#6067).\r\n- Fixed a D3D9 regression that broke the launchers of **DayZ**, **Warhammer 40k: Darktide**, and potentially others. (PR #5972)\r\n- Fixed a regression that would lead to the shader compiler locking up. Affects **Black Desert Online** and potentially other games.\r\n- Fixed an issue that would cause newer WebView2 to fail initialization.\r\n- Worked around a Turnip issue that would cause crashes in many Unity Engine games.\r\n- **Dark Souls: Prepare to Die Edition**: Fixed a small performance regression. (#6087)\r\n- **Dawn of War 4**: Further improved resource eviction logic to better handle the game's extreme VRAM demands.\r\n  **Note:** RADV users may want to set `RADV_PERFTEST=nogttspill` for this game to work around amdgpu performance issues.\r\n- **Spider-Man (2002)**: Fixed intro video playback. (#4665)",
+  "published": "2026-12-08T13:38:35Z",
+  "prerelease": false,
+  "url": "https://github.com/doitsujin/dxvk/releases/tag/v3.2.1"
+}

@@ -77,7 +77,7 @@ class Group : public Object {
     bool setToFinalAlpha = false;
 
     void NotifyAnimAdded(Anim *anim);
-    void NotifyOrderChanged(Anim *anim, int oldOrder);
+    void SetAnimOrder(Anim *anim, int value);
     void NotifyAnimRemoved(Anim *anim);
     void SortAnimations();
     void ComputeDuration();
@@ -98,10 +98,9 @@ class Group : public Object {
     std::vector<std::vector<Anim *>> animLists;  // m_animLists, by order
 
   private:
-    std::vector<Anim *> *FindAnimList(int order);
     std::vector<Anim *> *RegisterAnimList(int order);
     bool AddAnimListNode(std::vector<Anim *> *list, Anim *anim);
-    bool RemoveAnimListNode(std::vector<Anim *> *list, Anim *anim);
+    bool RemoveAnimListNode(Anim *anim);
     bool AdvanceLoopState(float elapsedSec, float remaining);
     bool DoGroupUpdateWork(float elapsedSec);
     void ResetAnims();
@@ -124,6 +123,9 @@ enum AnimKind {
     KIND_TEXCOORD,
     KIND_LINE_TRANSLATION,
     KIND_LINE_SCALE,
+    // Retail's SimpleAnimRadialProgress: a texture's radial progress bar
+    // percent (Texture::Radial).
+    KIND_RADIAL_PROGRESS,
 };
 
 class Anim : public Object {
@@ -139,6 +141,7 @@ class Anim : public Object {
     static Class s_texCoordClass;    // "TextureCoordTranslation"
     static Class s_lineTranslationClass; // "LineTranslation", a Translation
     static Class s_lineScaleClass;   // "LineScale", a Scale
+    static Class s_radialProgressClass; // "RadialProgress"
     // The class of a CreateAnimation type name, any case; Animation for any
     // other (3.80.2's factory 0x1405A76A0). Texture coordinates are
     // "TextureCoord" here.
@@ -168,10 +171,12 @@ class Anim : public Object {
     void SetStartDelay(float delay, bool notify);
     void SetEndDelay(float delay, bool notify);
     void SetDuration(float value, bool notify);
-    void SetOrder(int value, bool notify, bool wrap);
+    static int ClampOrder(int value) { return value < 0 ? 0 : (value > 99 ? 99 : value); }
     void SetSmoothing(float in, float out);
     bool GetSmoothing(float &in, float &out) const;
-    bool ChangeParent(Group *group);
+    // SetParent to another group: out of the old group at the order it has,
+    // then into the new one at `newOrder`.
+    void ChangeParent(Group *group, int newOrder);
     // XML: 4.3.4's PostLoadXML - OnLoad.
     void PostLoadXML();
 
@@ -226,6 +231,9 @@ class Anim : public Object {
     uint32_t flipRows = 0, flipColumns = 0, flipFrames = 0, flipFrameWidth = 0, flipFrameHeight = 0;
     // TextureCoordTranslation: what is added to the texture coordinates.
     float texOffsetU = 0.0f, texOffsetV = 0.0f;
+    // RadialProgress: the fill percentage it moves from and to, 0 by default
+    // (UI.xsd's RadialProgressType).
+    float fromPercent = 0.0f, toPercent = 0.0f;
     // Whether the start delay is running (3.80.2's Alpha and FlipBook draw
     // nothing then).
     bool InStartDelay() const;

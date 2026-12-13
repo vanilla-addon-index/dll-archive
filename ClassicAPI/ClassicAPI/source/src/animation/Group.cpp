@@ -103,27 +103,6 @@ bool Group::HasTexCoordAnim() const {
 
 // ---- Order lists ----------------------------------------------------------------
 
-std::vector<Anim *> *Group::FindAnimList(int order) {
-    if (order == -1)
-        return nullptr;
-    int low = 0;
-    int high = static_cast<int>(animLists.size()) - 1;
-    while (low <= high) {
-        const int middle = static_cast<int>(static_cast<unsigned>(high + low) >> 1);
-        std::vector<Anim *> &list = animLists[middle];
-        if (!list.empty()) {
-            const int listOrder = list.front()->order;
-            if (listOrder < order)
-                low = middle + 1;
-            else if (listOrder > order)
-                high = middle - 1;
-            else
-                return &list;
-        }
-    }
-    return nullptr;
-}
-
 std::vector<Anim *> *Group::RegisterAnimList(int order) {
     if (order == -1)
         return nullptr;
@@ -156,16 +135,27 @@ bool Group::AddAnimListNode(std::vector<Anim *> *list, Anim *anim) {
     return true;
 }
 
-bool Group::RemoveAnimListNode(std::vector<Anim *> *list, Anim *anim) {
-    if (list == nullptr)
-        return false;
-    const auto it = std::find(list->begin(), list->end(), anim);
-    if (it == list->end())
-        return false;
-    list->erase(it);
-    if (list->empty())
-        SortAnimations();
-    return true;
+// 3.80.2's FUN_1405A8D60: the list is found by the animation's order as it
+// stands, so a caller changing the order removes first and writes after. A
+// list left empty goes; a playing group whose current order is now past the
+// last list stops.
+bool Group::RemoveAnimListNode(Anim *anim) {
+    for (size_t i = 0; i < animLists.size(); ++i) {
+        std::vector<Anim *> &list = animLists[i];
+        if (list.empty() || list.front()->order != anim->order)
+            continue;
+        const auto it = std::find(list.begin(), list.end(), anim);
+        if (it == list.end())
+            continue;
+        list.erase(it);
+        if (list.empty()) {
+            animLists.erase(animLists.begin() + static_cast<ptrdiff_t>(i));
+            if (loopState != STATE_NONE && currentOrder >= static_cast<int>(animLists.size()))
+                Stop(false);
+        }
+        return true;
+    }
+    return false;
 }
 
 void Group::ComputeDuration() {
@@ -193,23 +183,23 @@ void Group::NotifyAnimAdded(Anim *anim) {
         ComputeDuration();
 }
 
-void Group::NotifyOrderChanged(Anim *anim, int oldOrder) {
-    if (anim == nullptr)
+// 3.80.2's FUN_1405A81B0 (SetOrder, and SetParent to the same group): out of
+// the old order's list, the clamped order written, into the new one.
+void Group::SetAnimOrder(Anim *anim, int value) {
+    if (anim == nullptr || anim->order == value)
         return;
-    if (RemoveAnimListNode(FindAnimList(oldOrder), anim))
-        if (AddAnimListNode(RegisterAnimList(anim->order), anim))
-            ComputeDuration();
+    RemoveAnimListNode(anim);
+    anim->order = Anim::ClampOrder(value);
+    AddAnimListNode(RegisterAnimList(anim->order), anim);
+    ComputeDuration();
 }
 
 void Group::NotifyAnimRemoved(Anim *anim) {
     if (anim == nullptr)
         return;
     animations.erase(std::remove(animations.begin(), animations.end(), anim), animations.end());
-    std::vector<Anim *> *list = FindAnimList(anim->order);
-    if (RemoveAnimListNode(list, anim)) {
-        // RemoveAnimListNode sorts when the list emptied; the list may be gone.
+    if (RemoveAnimListNode(anim))
         ComputeDuration();
-    }
 }
 
 void Group::SortAnimations() {
@@ -260,8 +250,12 @@ void Group::Stop(bool requested) {
     if (loopState == STATE_NONE || (flags & GROUP_STOPPING))
         return;
     flags |= GROUP_STOPPING;
-    const std::vector<Anim *> list = animLists[currentOrder];
-    for (Anim *anim : list)
+    // 3.80.2's FUN_1405A7450: every order's playing animations, not only the
+    // current order's (whose list may just have gone).
+    std::vector<Anim *> all;
+    for (const std::vector<Anim *> &list : animLists)
+        all.insert(all.end(), list.begin(), list.end());
+    for (Anim *anim : all)
         anim->Stop(requested);
     Region::NotifyEnd(RegionObject(), this);
     flags &= 0xF0;
@@ -316,18 +310,29 @@ bool Group::AdvanceLoopState(float /*elapsedSec*/, float /*remaining*/) {
 // OnUpdate scripts get the frame's step. The step's real time is the scaled
 // step over the multiplier; a multiplier that is not positive moves the
 // animations once and ends the update.
+//
+// The region is put back once per frame, by the first group to update it
+// (Region::PreOnAnimUpdate), so every group on a region applies on top of
+// the others. The orders already played apply once, before
+// the loop, as 3.80.2 does: an order that ends mid-step and starts the next
+// does not apply its end again. Started forward, the orders before the
+// current one hold their end (1); started in reverse, the orders after it
+// hold their start (0).
 bool Group::DoGroupUpdateWork(float elapsedSec) {
-    float remaining = elapsedSec < 0.0f ? 0.0f : (elapsedSec >= 60.0f ? 60.0f : elapsedSec);
-    while (true) {
-        for (Anim *anim : animLists[currentOrder]) {
-            void *region = anim->GetRegionParent();
-            if (region != nullptr)
-                Region::PreOnAnimUpdate(region);
-        }
+    if (void *region = RegionObject())
+        Region::PreOnAnimUpdate(region);
+    const int count = static_cast<int>(animLists.size());
+    if (startedReverse) {
+        for (int i = count - 1; i > currentOrder; --i)
+            for (Anim *anim : animLists[i])
+                anim->Apply(0.0f);
+    } else {
         for (int i = 0; i < currentOrder; ++i)
             for (Anim *anim : animLists[i])
                 anim->Apply(1.0f);
-
+    }
+    float remaining = elapsedSec < 0.0f ? 0.0f : (elapsedSec >= 60.0f ? 60.0f : elapsedSec);
+    while (true) {
         float maxConsumed = 0.0f;
         bool finished = true;
         const std::vector<Anim *> list = animLists[currentOrder];

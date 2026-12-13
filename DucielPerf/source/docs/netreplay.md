@@ -121,8 +121,10 @@ except for one guild member online at the time.
 Not done (follow-ups if the numbers need them):
 
 - **Camera angle.** Only the position and facing are followed. The camera
-  orbits at whatever pitch and zoom the replaying client has, so keep them the
-  same between runs.
+  orbits at whatever pitch and zoom the replaying client has. In a benchmark
+  it is put back to the same state at every run's catch-up end since 1.0.1
+  (`netplay_camera`, "Same camera and effect lists every run" below); a watch
+  replay leaves it to the viewer.
 
 ### Leaving, in-session runs, loot, controlled units (0.9.68)
 
@@ -325,6 +327,76 @@ whisper journal and crash save.
   untouched, live play untouched, the sandbox emptied (and a junction in it not
   followed) when the next replay starts. Not checked in the game yet.
 
+### Same camera and effect lists every run (1.0.1)
+
+The nights of 5 and 8-9 Dec: in one game session (`netplay_session=1`) the frame time
+followed the run's number, not the clock. Firemaw: a cycle of about 24 runs, +-1.4 ms
+around 7.2 ms (R² 0.96), the same phase in every game and in both nights; Hakkar and
+Razorgore the same with a short period. It sat in what is drawn (M2 models and their
+animation, doodad shadows, nameplates, the mouse pick), the UI flat. And `wuModelLists`
+grew by a little every run (+0.0035 ms a run on Firemaw, +0.010 on Razorgore).
+
+**The camera.** The client's camera (`CGCamera`, Camera.cpp) is the world frame's:
+`[[0xB4B2BC]+0x65B8]`, built with it (0x481B4E -> 0x50C0E0) and freed only when the
+world frame goes (logout). A run's world entry rebuilds the objects, not the camera.
+0x511BC0 -> 0x50E8D0 updates it each frame from the followed unit; 0x50F710 gives the
+view as **yaw = unit facing + `+0xF0` + `+0x100`**, **pitch = `+0xF4` + `+0x108`**
+(clamped), at **`+0xEC` yards** (distance), `+0xFC` above the unit; `+0xF8`, `+0x104`
+and `+0x10C` are more offsets. Seven of these ease towards a target (0x50F200..0x50F6D5):
+a block {u32 start ms, f32 duration, f32 target, f32 from} and a bit of `+0x90` while it
+runs (`+0xEC`: 0x190 / 0x04000000, `+0xF0`: 0x208 / 0x01000000, `+0xF4`: 0x1D8 /
+0x02000000, `+0xFC`: 0x1C0 / 0x20000000, `+0x104`: 0x1F0 / 0x08000000, `+0x108`: 0x1A8 /
+0x10000000, `+0x10C`: 0x220 / 0x40000000); once at its target the client zeroes the
+times and clears the bit. The replay writes the unit's position and facing every frame,
+so these fields are all a run inherits from the one before.
+
+- `netplay_camera=1` (default): at the catch-up's end of every benchmark run (before
+  the preroll and the cursor park), the first run included, the camera's 9 fields go
+  back to what they were at that moment in the session's first run, every easing
+  settled there (`camstate::restore`, `netrec_core.h`). With one run per login it only
+  stops the easing (the reference is that run's own). Watch replays are not touched.
+- Logged every run (`ducielperf.log`, "netplay: camera ..."): at the catch-up's end
+  (before the reset, with how far it was from the reference), at the window's start and
+  at its end: distance, yaw and its offset, pitch and its offsets, height, the other
+  offsets, the camera's position, the easing bits, and the player's facing. The
+  summary (`Replays\Results\bench_*.txt`) has the start and end lines and whether it
+  was put back; `bench_runs.csv` gets `cam_yaw_deg`, `cam_pitch_deg`, `cam_dist` (at
+  the window start) and `cam_moved`, `cam_reset` (docs/bench-campaign.md).
+
+**The effect lists.** `wuModelLists` (0x48324E -> 0x61F680, 0x483253 -> 0x61E930)
+walks four client lists each frame. Effect_C.cpp's effects are refcounted (+0x84) and
+linked {+0x88 back, +0x8C next}:
+
+| List | What | Freed |
+|---|---|---|
+| `0xC4DEC8` | timed effects | each frame once their end time (+0x54) passed |
+| `0xC4DEE4` | finished effects (0x6203E0 moves them here, flags 0x900, off their unit) | each frame once their model has no live particle left (CM2Model `+0x3D8`, set by the model's animation, 0x717D6F): unlink 0x6203A0, release 0x6210E0 |
+| `0xC4DE28`, `0xC4DE2C` | spell visuals (link at +0x80 / +0x84) | each frame when done, and all at every world load (0x401BC0 -> 0x61E8F0) |
+
+Only the world teardown at logout (0x4036C0 -> 0x61F640) empties the first two. A
+finished effect whose model is no longer animated (its unit and its world gone with the
+run's rebuild) keeps `+0x3D8` set: it stays in `0xC4DEE4` for good, and each run added
+its own. `netplay_fxflush=1` (default): when a benchmark run's world is cleared (the
+first run's start and every `restartBench`), every effect of `0xC4DEE4` is unlinked and
+released as the client's own frame update does when a model is done (an effect still
+held elsewhere is only unlinked; its holder frees it). The four lengths are logged
+("netplay: effect lists ...") before that and at the window's end; the summary and
+`bench_runs.csv` (`fx_finished` at the window end, `fx_released` at the start) have them.
+
+Unit-tested (`tests/test_netrec.cpp`: the same camera state at the start of 30 runs that
+each swing it and start easings, the easings settled, other bits kept; the finished list
+over 40 simulated runs, 240 left without the release, at most one run's 6 with it).
+**Not yet checked in the game**: the next benchmark night shows it (below).
+
+How the next night confirms it: in session mode, `cam_yaw_deg` and `cam_dist` must be
+the same in every run of a game, and `cam_moved` (how far the camera had gone from the
+reference by the next catch-up) shows the per-run shift the reset now cancels: it should
+be about the same every run if the shift is a fixed angle. Then `avg_ms` against
+`run_in_proc` (after the warm-up) should lose the Firemaw cycle; if it does not, the
+camera was not the cause (the log's window start lines tell whether the view was the
+same). `fx_finished` at the window end should stay flat from run to run, and
+`wuModelLists` in the summary's counters should no longer grow.
+
 ## Using it: the DucielReplay addon
 
 `/replay` or the minimap button (spyglass; right-click records / stops, a red dot
@@ -515,6 +587,9 @@ world mouseover is the same in every run).
 0.9.68: `netplay_session` (0: one run per login; 1: every run in one game session).
 1.0: `replay_sandbox` (1: during replays the addons' `CustomData` / `Imports` files and the
 combat and chat logs go to `Replays\Sandbox\`, see "Files the addons write" above).
+1.0.1: `netplay_camera` (1: the camera put back to the session's first run's state at every
+benchmark run's catch-up end), `netplay_fxflush` (1: the client's finished effects released
+when a benchmark run's world is cleared); see "Same camera and effect lists every run".
 
 The summary contains avg / sd / p50 / p95 / p99 / max frame time over the
 window. With `framestats=1` it also has every counter as ms/frame and
@@ -544,7 +619,8 @@ Noise sources seen or expected, and how to keep them out:
   `uiUpdate` (outside `uiOnUpdate`) while every world counter matched: an addon
   doing less work that session. `ui_update_ms` is in the CSV to spot it.
 - **Where the replaying character stands and the camera zoom/pitch:** same
-  character, same spot, same camera each run.
+  character, same spot. In one session the camera is put back every run
+  (`netplay_camera=1`, 1.0.1); with one run per login it starts from the login's view.
 - **Other clients and background programs:** the summary's frames include
   them. `gputimer` already logs other WoW processes.
 - **Lua GC** timing depends on the heap at the start: the same character and

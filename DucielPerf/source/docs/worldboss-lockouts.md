@@ -5,7 +5,7 @@ the way they are. Code: `src/modules/worldboss_core.h` (rules, tested by
 `tests/test_worldboss.cpp`), `src/modules/worldboss.cpp` (Lua functions, file), the
 "World boss lockouts" section of `assets/addons/DucielPerf/DucielPerf.lua` (chat event,
 Raid Info window, `/dperf wb`; tested by `tests/addon/test_worldboss.lua`). Player page:
-wiki [World boss lockouts](https://octowow.st/git/Hapto/DucielPerf/wiki/World-boss-lockouts).
+wiki [World boss lockouts](https://git.duciel.dev/duciel/DucielPerf/wiki/World-boss-lockouts).
 
 ## What the server sends
 

@@ -949,6 +949,161 @@ int main() {
         check("trade record: the file list skips it", info.ok && info.packets == 2 && info.last_us == 200000);
     }
 
+    // --- 1.0.1: the camera between benchmark runs (camstate) ---------------------------------
+    {
+        using namespace camstate;
+        static uint8_t cam[0x268];
+        memset(cam, 0, sizeof cam);
+        auto setv = [&](int v, float f) { wrf(cam, valueOffset(v), f); };
+        setv(DIST, 12.5f), setv(YAW, 0.0f), setv(PITCH, -0.35f), setv(HEIGHT, 0.4f);
+        wru(cam, FLAGS, 0x5); // bits that are not easing
+        wrf(cam, POS, 100), wrf(cam, POS + 4, 200), wrf(cam, POS + 8, 30);
+        State ref = capture(cam);
+        check("camera: state read", ref.ok && ref.v[DIST] == 12.5f && ref.v[PITCH] == -0.35f && ref.easing == 0 &&
+                                        ref.pos[1] == 200);
+        check("camera: the fields as the client lays them out",
+              valueOffset(DIST) == 0xEC && valueOffset(YAW) == 0xF0 && valueOffset(PITCH) == 0xF4 &&
+                  valueOffset(YAW_OFS) == 0x100 && valueOffset(PITCH_OFS) == 0x108 && valueOffset(V_10C) == 0x10C);
+
+        // One run of the client: the camera swings by a fixed angle, eases its distance and
+        // pitch towards targets of its own, and sets an unrelated bit.
+        auto run = [&]() {
+            setv(YAW, wrapAngle(rdf(cam, valueOffset(YAW)) + 0.2618f)); // 15 degrees
+            for (int i = 0; i < N_EASES; i++)
+                if (EASES[i].value == DIST || EASES[i].value == PITCH) {
+                    wru(cam, EASES[i].block, 123456);
+                    wrf(cam, EASES[i].block + 4, 500);
+                    wrf(cam, EASES[i].block + 8, EASES[i].value == DIST ? 20.0f : -0.1f);
+                    wru(cam, FLAGS, rdu(cam, FLAGS) | EASES[i].flag);
+                }
+            setv(DIST, 15.0f), setv(PITCH, -0.2f);
+            wru(cam, FLAGS, rdu(cam, FLAGS) | 0x100);
+        };
+        bool same = true, cycled = false;
+        for (int r = 0; r < 30; r++) {
+            restore(cam, ref); // the catch-up's end of every run, the first included
+            State s = capture(cam);
+            same = same && maxDiff(s, ref) == 0 && s.easing == 0;
+            run();
+            cycled = cycled || maxDiff(capture(cam), ref) > 0.2f;
+        }
+        check("camera: the same state at the start of 30 runs", same);
+        check("camera: (each run moved it)", cycled);
+        check("camera: (the last run left easing on)", (rdu(cam, FLAGS) & EASE_FLAGS) != 0);
+        restore(cam, ref);
+        bool settled = true;
+        for (int i = 0; i < N_EASES; i++) {
+            const Ease &e = EASES[i];
+            if (rdu(cam, e.block) != 0 || rdf(cam, e.block + 4) != 0 || rdf(cam, e.block + 8) != ref.v[e.value] ||
+                rdf(cam, e.block + 12) != ref.v[e.value])
+                settled = false;
+        }
+        check("camera: every easing settled at the restored value", settled);
+        check("camera: easing bits cleared, the other bits kept", (rdu(cam, FLAGS) & EASE_FLAGS) == 0 &&
+                                                                      (rdu(cam, FLAGS) & 0x105) == 0x105);
+        uint32_t flags = 0;
+        for (int i = 0; i < N_EASES; i++) flags |= EASES[i].flag;
+        check("camera: seven easings, one bit each", flags == EASE_FLAGS);
+        check("camera: restore stays inside the object", [] {
+            uint32_t end = 0;
+            for (int i = 0; i < N_EASES; i++) end = std::max(end, EASES[i].block + 16);
+            return end <= SPAN && valueOffset(N_VALUES) <= SPAN && SPAN <= 0x268;
+        }());
+
+        // Yaw differences wrap around: 179 and -179 degrees are 2 degrees apart.
+        State a = ref, b = ref;
+        a.v[YAW] = 3.124f, b.v[YAW] = -3.124f;
+        check("camera: yaw difference wraps", fabsf(maxDiff(a, b) - 0.0352f) < 0.001f);
+        setv(PITCH, NAN);
+        check("camera: junk is not a state", !capture(cam).ok);
+        char line[256];
+        format(ref, line, sizeof line);
+        check("camera: log line", strstr(line, "dist 12.50 yd") && strstr(line, "pitch -20.1 deg") &&
+                                      strstr(line, "easing 0x00000000"));
+    }
+
+    // --- 1.0.1: the client's finished effects between benchmark runs (fxlists) -----------------
+    {
+        // A small model of the client's effects: refcounted, linked {+0x88 back, +0x8C next}
+        // into lists whose head is a pointer in memory (0x620360 links at the front,
+        // 0x6203A0 unlinks, 0x6210E0 releases and frees at zero).
+        std::map<uint32_t, uint32_t> mem;
+        std::map<uint32_t, int> refs;
+        std::map<uint32_t, bool> stuck; // model left with the world: never "done"
+        uint32_t next_addr = 0x01000000;
+        const uint32_t HEAD = fxlists::FINISHED;
+        auto rd = [&](uint32_t a) -> uint32_t { auto it = mem.find(a); return it == mem.end() ? 0 : it->second; };
+        auto valid = [&](uint32_t a) { return a >= 0x10000; };
+        auto unlink = [&](uint32_t e) {
+            uint32_t back = rd(e + 0x88), next = rd(e + 0x8C);
+            if (back) mem[back] = next;
+            if (next) mem[next + 0x88] = back;
+            mem[e + 0x88] = 0, mem[e + 0x8C] = 0;
+        };
+        auto link = [&](uint32_t e) {
+            unlink(e);
+            mem[e + 0x88] = HEAD;
+            mem[e + 0x8C] = rd(HEAD);
+            mem[HEAD] = e;
+            if (rd(e + 0x8C)) mem[rd(e + 0x8C) + 0x88] = e + 0x8C;
+        };
+        auto release = [&](uint32_t e) {
+            if (--refs[e] == 0) {
+                unlink(e);
+                refs.erase(e), stuck.erase(e);
+            }
+        };
+        auto finish = [&](bool is_stuck, int nrefs) {
+            uint32_t e = next_addr;
+            next_addr += 0x100;
+            refs[e] = nrefs, stuck[e] = is_stuck;
+            link(e);
+            return e;
+        };
+        // The client's frame update (0x61F6B6): unlinks and releases those whose model is done.
+        auto frame = [&]() {
+            for (uint32_t e = rd(HEAD); e;) {
+                uint32_t next = rd(e + 0x8C);
+                if (!stuck[e]) unlink(e), release(e);
+                e = next;
+            }
+        };
+        auto drop = [&](uint32_t e) { unlink(e), release(e); };
+        auto count = [&]() { return fxlists::count(rd(HEAD), fxlists::EFFECT_NEXT, rd, valid); };
+
+        // 40 runs: each leaves 6 effects whose model left with the world, and 20 ordinary ones.
+        uint32_t most = 0, without = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            mem.clear(), refs.clear(), stuck.clear();
+            for (int r = 0; r < 40; r++) {
+                if (pass == 1) fxlists::dropAll(HEAD, rd, valid, drop); // the run's start (benchFx)
+                for (int i = 0; i < 20; i++) finish(false, 1);
+                for (int i = 0; i < 6; i++) finish(true, 1);
+                for (int f = 0; f < 3; f++) frame();
+                if (pass == 1) most = std::max(most, count());
+            }
+            if (pass == 0) without = count();
+        }
+        check("effects: without the release the list grows by each run", without == 240);
+        check("effects: with it the list stays at one run's leftovers", most == 6);
+        check("effects: nothing left referenced after the last release",
+              (fxlists::dropAll(HEAD, rd, valid, drop), count() == 0 && refs.empty()));
+
+        // An effect still held elsewhere is only unlinked: its holder frees it later.
+        uint32_t held = finish(true, 2);
+        finish(true, 1);
+        uint32_t n = fxlists::dropAll(HEAD, rd, valid, drop);
+        check("effects: one held elsewhere is unlinked, not freed", n == 2 && count() == 0 && refs.count(held) &&
+                                                                         refs[held] == 1);
+        // A drop that does not unlink ends the walk instead of looping.
+        finish(true, 1);
+        uint32_t calls = 0;
+        n = fxlists::dropAll(HEAD, rd, valid, [&](uint32_t) { calls++; });
+        check("effects: a drop that does not unlink stops the walk", n == 1 && calls == 1);
+        check("effects: the client's list addresses", fxlists::TIMED == 0xC4DEC8 && fxlists::FINISHED == 0xC4DEE4 &&
+                                                          fxlists::VISUALS_B == 0xC4DE2C);
+    }
+
     if (g_failures) {
         printf("test_netrec: %d FAILED\n", g_failures);
         return 1;

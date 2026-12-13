@@ -65,6 +65,11 @@
 //                       preroll starts and held there until the window ends (0: left where it is). The
 //                       client picks what is under the cursor every frame while it is over the world
 //                       (0x481190, 0.85 ms a frame in a raid) and not when it is elsewhere.
+//   netplay_camera=1    benchmark: the camera (distance, angles relative to the player, their easing)
+//                       put back at every run's catch-up end to the state it had there in the
+//                       session's first run (1.0.1; the camera outlives a run's world rebuild)
+//   netplay_fxflush=1   benchmark: the client's finished effects released when a run's world is
+//                       cleared (1.0.1; those whose model left with the world were never freed)
 #include "netrec.h"
 
 #include <math.h>
@@ -89,6 +94,7 @@
 #include "netrec_core.h"
 #include "netrec_list.h"
 #include "netrec_status.h"
+#include "netlog.h"
 #include "perf.h"
 #include "replaysandbox.h"
 #include "libdeflate.h"
@@ -1142,6 +1148,109 @@ void clearLiveObjects(const std::unordered_set<uint64_t> *keep = nullptr) {
     LOG("netplay: %d live objects removed, %d kept (the replay creates them again)", n, kept);
 }
 
+// --- Same camera and effect lists every benchmark run (1.0.1) --------------------------------
+// The 5 and 8-9 Dec nights: in one game session (netplay_session=1) the frame time went round
+// a cycle of the run's number (Firemaw: ~24 runs, +-1.4 ms around 7.2 ms), in what is drawn,
+// not in the UI: the camera is the world frame's and outlives the run's rebuild (camstate,
+// netrec_core.h). netplay_camera=1: at the catch-up's end of every benchmark run (the preroll
+// and the window follow), the camera goes back to the state it had there in the session's
+// first run. Its state is logged there and at the window's start and end, and goes to the run's
+// summary and bench_runs.csv. Watch replays are left alone.
+// netplay_fxflush=1: the client's finished effects (fxlists) are released when a run's world
+// is cleared: those whose model left with the world stayed there for good and wuModelLists
+// walked them every frame.
+int g_cfg_camera = 1, g_cfg_fxflush = 1;
+camstate::State g_cam_ref, g_cam_start, g_cam_end;
+bool g_cam_ref_set, g_cam_reset; // g_cam_reset: this run's camera was put back to g_cam_ref
+float g_cam_moved;               // how far it was from g_cam_ref before (yards / radians)
+uint32_t g_fx_dropped, g_fx_end_finished;
+
+uint32_t cameraObject() {
+    uint32_t wf = rd<uint32_t>(0xB4B2BC); // CGWorldFrame
+    if (!wow::isValidPtr(wf)) return 0;
+    uint32_t cam = rd<uint32_t>(wf + 0x65B8);
+    return wow::isValidPtr(cam) ? cam : 0;
+}
+
+bool cameraState(camstate::State &s) {
+    uint32_t cam = cameraObject();
+    if (!cam) {
+        memset(&s, 0, sizeof s);
+        return false;
+    }
+    s = camstate::capture((const uint8_t *)(uintptr_t)cam);
+    return s.ok;
+}
+
+void logCamera(const char *when, camstate::State *out = nullptr) {
+    camstate::State s;
+    bool ok = cameraState(s);
+    if (out) *out = s;
+    if (!cameraObject()) {
+        LOG("netplay: camera %s: no camera", when);
+        return;
+    }
+    char b[256];
+    camstate::format(s, b, sizeof b);
+    uint32_t me = wow::getObjectByGUID(wow::getPlayerGUID());
+    uint32_t mv = me ? rd<uint32_t>(me + addr::UNIT_MOVEMENT_OFFSET) : 0;
+    float facing = wow::isValidPtr(mv) ? rd<float>(mv + 0x1C) : 0;
+    LOG("netplay: camera %s (run %d): %s; player facing %.1f deg%s", when, g_run_in_proc, b, facing * 57.2957795f,
+        ok ? "" : " (camera fields not as expected)");
+}
+
+// The catch-up's end of a benchmark run (the preroll starts).
+void benchCamera() {
+    camstate::State now;
+    logCamera("at the catch-up's end", &now);
+    g_cam_reset = false;
+    g_cam_moved = 0;
+    if (!now.ok) return;
+    if (!g_cam_ref_set) {
+        g_cam_ref = now, g_cam_ref_set = true;
+        LOG("netplay: camera reference of this session taken (run %d)%s", g_run_in_proc,
+            g_cfg_camera ? "" : "; netplay_camera=0: not put back between runs");
+    }
+    g_cam_moved = camstate::maxDiff(now, g_cam_ref);
+    if (!g_cfg_camera) return;
+    uint32_t cam = cameraObject();
+    if (!cam) return;
+    camstate::restore((uint8_t *)(uintptr_t)cam, g_cam_ref);
+    g_cam_reset = true;
+    LOG("netplay: camera put back to the session's reference (it was %.3f away, yards or radians)", g_cam_moved);
+}
+
+bool fxValid(uint32_t a) { return wow::isValidPtr(a); }
+uint32_t fxRd(uint32_t a) { return wow::isValidPtr(a) ? rd<uint32_t>(a) : 0; }
+void fxCount(uint32_t n[4]) {
+    n[0] = fxlists::count(fxRd(fxlists::TIMED), fxlists::EFFECT_NEXT, fxRd, fxValid);
+    n[1] = fxlists::count(fxRd(fxlists::FINISHED), fxlists::EFFECT_NEXT, fxRd, fxValid);
+    n[2] = fxlists::count(fxRd(fxlists::VISUALS_A), fxlists::VISUAL_NEXT, fxRd, fxValid);
+    n[3] = fxlists::count(fxRd(fxlists::VISUALS_B), fxlists::VISUAL_NEXT, fxRd, fxValid);
+}
+void logFx(const char *when, uint32_t *finished = nullptr) {
+    uint32_t n[4];
+    fxCount(n);
+    if (finished) *finished = n[1];
+    LOG("netplay: effect lists %s (run %d): timed %u, finished %u, spell visuals %u + %u", when, g_run_in_proc, n[0],
+        n[1], n[2], n[3]);
+}
+
+// After a benchmark run's world was cleared (clearLiveObjects): its finished effects released,
+// as the client's own frame update does once their model is done (0x61F6D5: unlink, release).
+void benchFx() {
+    logFx("before the run's world is rebuilt");
+    g_fx_dropped = 0;
+    if (!g_cfg_fxflush) return;
+    typedef void(__fastcall * EffectFn)(uint32_t, uint32_t); // __thiscall(effect)
+    EffectFn unlink = (EffectFn)0x6203A0, release = (EffectFn)0x6210E0;
+    g_fx_dropped = fxlists::dropAll(fxlists::FINISHED, fxRd, fxValid, [&](uint32_t e) {
+        unlink(e, 0);
+        release(e, 0);
+    });
+    LOG("netplay: %u finished effects released (netplay_fxflush=1)", g_fx_dropped);
+}
+
 void unmap() {
     if (g_data) UnmapViewOfFile(g_data);
     if (g_mapping) CloseHandle(g_mapping);
@@ -1455,6 +1564,7 @@ bool startReplay(const char *name, bool watch) {
     registerReplayClock(); // 0.9.65: Lua date() / time() at the recording's time
     if (watch) virtStart();
     clearLiveObjects(&keep);
+    if (!watch) benchFx(); // 1.0.1
     g_state = FEEDING_ENTRY;
     snprintf(g_msg, sizeof g_msg, "%s %s", watch ? "watching" : "benchmark of", baseName(g_play_path));
     return true;
@@ -1855,6 +1965,18 @@ void writeSummary() {
                    "frames%s; last world load %.0f ms\n",
                 g_run_in_proc, g_run_in_proc == 1 ? "cold" : "warm", g_cfg_runs, g_bg_frames,
                 g_bg_frames ? " (not like the others)" : "", fstats::lastWorldLoadMs());
+        { // 1.0.1: the camera and the client's effect lists (netplay_camera, netplay_fxflush)
+            char a[256], b[256];
+            camstate::format(g_cam_start, a, sizeof a);
+            camstate::format(g_cam_end, b, sizeof b);
+            fprintf(f, "camera at the window start: %s\ncamera at the window end: %s\n", a, b);
+            fprintf(f, "camera %s (%.3f from it before, yards or radians)\n",
+                    g_cam_reset ? "put back to the session's reference at the catch-up's end"
+                                : g_cfg_camera ? "NOT put back (no camera or no reference)" : "left as it was (netplay_camera=0)",
+                    g_cam_moved);
+            fprintf(f, "finished effects: %u released at the run's start%s, %u at the window end\n", g_fx_dropped,
+                    g_cfg_fxflush ? "" : " (netplay_fxflush=0)", g_fx_end_finished);
+        }
         if (!g_variant_ok) fprintf(f, "VARIANT NOT APPLIED IN FULL: %s (see Logs\\ducielperf.log)\n", g_variant);
         uint32_t frames = g_frames1 - g_frames0;
         if (g_counting0 && frames) {
@@ -1888,7 +2010,8 @@ void writeSummary() {
     const char *header = "date,file,window_s,frames,avg_ms,sd_ms,p50_ms,p95_ms,p99_ms,max_ms,fed,packet_ms,"
                          "world_render_ms,ui_onupdate_ms,present_ms,ui_update_ms,variant,version,tag,run_in_proc,"
                          "runs_left,variant_ok,main_cpu_ms,proc_cpu_ms,other_cpu_pct,bg_frames,cursor_fixes,"
-                         "lua_hook,gc_ms,load_ms,window_start_s\n";
+                         "lua_hook,gc_ms,load_ms,window_start_s,cam_yaw_deg,cam_pitch_deg,cam_dist,cam_moved,"
+                         "cam_reset,fx_finished,fx_released\n";
     bool fresh = GetFileAttributesA(csv) == INVALID_FILE_ATTRIBUTES;
     if (!fresh) addCsvColumn(csv, header); // 0.9.68: the variant column, to a file of older runs
     FILE *c = fopen(csv, "a");
@@ -1901,9 +2024,14 @@ void writeSummary() {
         CpuWindow cw = cpuWindow(g_hist.frames);
         int hook = -1;
         if (lua_State L = lua::getContext()) hook = (*(volatile uint8_t *)((uintptr_t)L + 0x30) & 3) ? 1 : 0;
+        char cam[96] = ",,"; // 1.0.1: at the window start, empty without a camera
+        const camstate::State &cs = g_cam_start;
+        if (cs.ok)
+            snprintf(cam, sizeof cam, "%.2f,%.2f,%.2f", (cs.v[camstate::YAW] + cs.v[camstate::YAW_OFS]) * 57.2957795,
+                     (cs.v[camstate::PITCH] + cs.v[camstate::PITCH_OFS]) * 57.2957795, cs.v[camstate::DIST]);
         fprintf(c,
                 "%04u-%02u-%02u %02u:%02u:%02u,%s,%.1f,%u,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%s,"
-                "%s,%s,%d,%d,%d,%.4f,%.4f,%.2f,%u,%u,%d,%.4f,%.0f,%.1f\n",
+                "%s,%s,%d,%d,%d,%.4f,%.4f,%.2f,%u,%u,%d,%.4f,%.0f,%.1f,%s,%.4f,%d,%u,%u\n",
                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, file, secs, g_hist.frames, avg, sd,
                 g_hist.percentile(0.5), g_hist.percentile(0.95), g_hist.percentile(0.99), g_hist.max_ms, g_fed,
                 per(fstats::PACKET), per(fstats::WORLD_RENDER), per(fstats::UI_ONUPDATE), per(fstats::PRESENT),
@@ -1911,7 +2039,8 @@ void writeSummary() {
                 cw.ok ? cw.main_ms : 0.0, cw.ok ? cw.proc_ms : 0.0, cw.ok ? cw.other_pct : -1.0, g_bg_frames,
                 g_cursor_held_window, hook, per(fstats::GC), fstats::lastWorldLoadMs(),
                 g_plan.world_us != ~0ull && g_plan.start_us > g_plan.world_us ? (g_plan.start_us - g_plan.world_us) / 1e6
-                                                                               : 0.0);
+                                                                               : 0.0,
+                cam, g_cam_moved, g_cam_reset ? 1 : 0, g_fx_end_finished, g_fx_dropped);
         fclose(c);
     }
     LOG("netplay: done, %u frames avg %.3f ms p95 %.2f ms, Lua heap %.0f MB; summary %s", g_hist.frames, avg,
@@ -1930,6 +2059,7 @@ void beginWindow(int64_t now) {
     g_counting0 = fstats::snapshotTotals(&g_tot0, &g_frames0);
     g_bg_frames = 0;
     spikesBegin();
+    logCamera("at the window's start", &g_cam_start); // 1.0.1
     cpuMark(g_cpu0); // 1.0: last, nearest the first measured frame
     capianim::resetCbTime(); // capi_cbtime
     LOG("netplay: window starts (%u messages fed), Lua heap %.0f MB", g_fed, fstats::gc::heapBytes() / 1048576.0);
@@ -1948,6 +2078,8 @@ void endWindow() {
     bool counting = fstats::snapshotTotals(&g_tot1, &g_frames1);
     g_counting0 = g_counting0 && counting;
     spikesEnd();
+    logCamera("at the window's end", &g_cam_end); // 1.0.1
+    logFx("at the window's end", &g_fx_end_finished);
     if (g_cfg_modsample) perf::moduleSampleStart(0, nullptr); // the sample ends with the window
     capianim::flushCbTime(); // DucielPerf.lua's EventRegistry timing (capi_cbtime=1) to the reports log
     writeSummary();
@@ -2113,6 +2245,7 @@ void restartBench() {
     std::unordered_set<uint64_t> keep;
     benchStart(keep);
     clearLiveObjects(&keep);
+    benchFx(); // 1.0.1: what the run before left in the finished effects list
     applyVariant();
     g_run_in_proc++; // 1.0
     g_state = FEEDING_ENTRY;
@@ -2196,6 +2329,7 @@ void replayFrame() {
             feedClock(g_rec0); // 0.9.65: the game clock at the recording's time (catch-up and seeks play fast)
             if (!g_caught_up) {
                 g_caught_up = true;
+                if (!g_watch) benchCamera(); // 1.0.1: the same camera every run, before the preroll
                 if (!g_watch) parkCursor(); // 0.9.65: before the preroll
                 LOG("netplay: caught up (%u messages), playing from %.1f s", g_fed, g_rec0 / 1e6);
             }
@@ -2309,6 +2443,9 @@ void finishLeave();
 
 uint32_t __fastcall processDetour(uint32_t client, int edx, uint32_t tick, uint32_t msg) {
     bool main = timing::threadId() == fstats::g_main_tid || !fstats::g_main_tid;
+    // 1.0.1: the network journal (netlog.cpp): live messages, not the replay's own.
+    if (netlog::g_on && msg && !g_feeding)
+        netlog::onReceive(msg, g_depth > 0, g_depth == 0 && main && g_replaying && !(g_leaving && leaveReceive(messageOp(msg))));
     if (g_depth == 0 && main && !g_feeding) {
         g_client = client;
         if (g_replaying) {
@@ -2340,6 +2477,10 @@ uint32_t __fastcall processDetour(uint32_t client, int edx, uint32_t tick, uint3
 }
 
 uint32_t __fastcall sendDetour(uint32_t client, int edx, uint32_t store) {
+    if (netlog::g_on && store) { // 1.0.1: the network journal; a replay blocks all but pings and the leave
+        uint32_t op = netlog::sendOp(store);
+        netlog::onSend(store, g_replaying && op != CMSG_PING && !(g_leaving && leaveSend(op)));
+    }
     if ((g_replaying || g_rec == REC_ON) && store) {
         const uint8_t *buf = *(const uint8_t **)(uintptr_t)(store + 4);
         uint32_t size = *(const uint32_t *)(uintptr_t)(store + 0x10);
@@ -3242,6 +3383,8 @@ bool install() {
     g_cfg_modsample = config_int("netplay_modsample", 0);
     g_wd_sample_ms = config_int("netplay_wd_sample_ms", 2);
     g_park_cursor = config_int("netplay_cursor", 1);
+    g_cfg_camera = config_int("netplay_camera", 1);   // 1.0.1
+    g_cfg_fxflush = config_int("netplay_fxflush", 1); // 1.0.1
     g_autologin = config_int("netplay_autologin", 0);
     g_session = config_int("netplay_session", 0);
     g_cfg_names = config_int("netplay_names", 1);

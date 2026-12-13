@@ -27,6 +27,7 @@ Util\SortUtil.lua
 Util\Spline.lua
 Util\PixelUtil.lua
 Util\FrameUtil.lua
+Util\GamepadConstants.lua
 Util\InputUtil.lua
 Util\FormattingUtil.lua
 Util\TimeUtil.lua
@@ -38,6 +39,7 @@ Util\CallbackRegistry.lua
 Util\GlobalCallbackRegistry.lua
 Util\CvarUtil.lua
 Util\BindingUtil.lua
+Util\GamePadBindingText.lua
 Util\TemplateInfoCache.lua
 Util\FrameFactory.lua
 Util\DataProvider.lua
@@ -60,6 +62,7 @@ Util\ObjectCache.lua
 Util\SpellBookItemLocation.lua
 Util\ItemUtil.lua
 Util\ContainerFrame.lua
+Util\CharacterFrame.lua
 Util\AddOnCompat.lua
 Util\AddOnUtil.lua
 Util\FunctionUtil.lua
@@ -98,7 +101,6 @@ Util\UIParent.lua
 Util\ActionButton.lua
 Util\Cooldown.lua
 Util\WorldMap.lua
-Util\AuraDurationModifiers.lua
 Util\AuraUtil.lua
 Util\SecureUnitMenu.lua
 Util\UnitPopupRaidTargets.lua
@@ -181,6 +183,11 @@ FrameXML\ModelScene\ModelSceneControlFrame.xml
 FrameXML\DressUpFrame.xml
 FrameXML\DressUpFrame.lua
 FrameXML\ChatFrame.lua
+FrameXML\InputIcons\InputDeviceIconSetManager.lua
+FrameXML\InputIcons\InputIconTexture.lua
+FrameXML\InputIcons\InputIconTexture.xml
+FrameXML\GamePadCursor.lua
+FrameXML\BindingUI.lua
 
 Menu\MenuConstants.lua
 Menu\Mainline\MenuConstants.lua

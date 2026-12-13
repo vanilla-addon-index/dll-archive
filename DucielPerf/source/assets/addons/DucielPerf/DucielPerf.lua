@@ -2740,10 +2740,38 @@ SlashCmdList["DUCIELPERF"] = function(text)
         msg("To report a problem, send these files from your WoW folder's Logs folder:")
         msg("  ducielperf_info.log (your setup: settings, addons, DLLs, loading times)")
         msg("  ducielperf.log, ducielperf_freezes.log and ducielperf_reports.log (if present)")
+        msg("  after a crash: ducielperf_crash.log; after a disconnect: ducielperf_net.log")
         msg("  and your PerfLog log from CustomData if you use PerfLog. Close the game first so every file is complete.")
         local infoOn = DucielPerf_GetSetting and DucielPerf_GetSetting("infolog")
         if infoOn == 0 then
             msg("The session info log is off: switch on \"Session info log\" (Features tab, Bug reports) and restart the game.")
+        end
+    elseif text == "allocstats" or string.find(text, "^allocstats%s") then
+        -- 1.0.1: memory allocated in freezes (setting allocstats, with the freeze watchdog).
+        if not DucielPerf_AllocStats then
+            msg("allocstats: not available (needs the framestats module)")
+            return
+        end
+        local _, _, arg = string.find(text, "^allocstats%s*(%a*)")
+        if arg == "on" or arg == "off" then
+            DucielPerf_SetSetting("allocstats", arg == "on" and 1 or 0)
+            if arg == "on" and getSetting("watchdog") ~= 1 then
+                msg("allocstats: the freeze watchdog is off (watchdog=1): nothing is measured without it")
+            end
+        end
+        local on, freezes, summary = DucielPerf_AllocStats(arg == "" and "write" or nil)
+        msg("allocstats " .. (on and "on" or "off") .. ", " .. (freezes or 0) .. " freezes measured this session" ..
+            ((arg == "" and (freezes or 0) > 0) and " (written to Logs\\ducielperf_freezes.log)" or ""))
+        if (freezes or 0) > 0 then
+            for line in string.gfind(summary or "", "[^\n]+") do msg("  " .. line) end
+        end
+    elseif text == "netlog" then
+        -- 1.0.1: the network message journal, written now (it is also written when the world is left).
+        if not DucielPerf_NetLog then
+            msg("this ducielperf.dll has no network journal")
+        else
+            local ok, why = DucielPerf_NetLog()
+            msg(ok or why)
         end
     elseif text == "" then
         toggleFrame()
@@ -2752,12 +2780,14 @@ SlashCmdList["DUCIELPERF"] = function(text)
         local help = {
             "/dperf commands (/ducielperf alone opens the settings):",
             "  status | report (log files to send) | minimap (show/hide the button)",
+            "  netlog: write the last network messages to Logs\\ducielperf_net.log",
             "  expert: every setting one by one | group [name on|off]: a group of settings at once",
             "  wb [remove <boss>|clear]: world boss locks | reset [cancel]: queued instance reset",
             "  hidden: muted hidden unit frames | raidicons [walls|hide] | go [watch] [name]: game objects",
             "  luavm [on|off|bench]: rebuilt Lua interpreter and lookups, or the benchmark",
             "  methodcheck [on|off] | alloccheck [on|off]: check modes (method cache, allocator index)",
             "  guid [s]: object lookups by GUID | lua [s]: every Lua -> C call | hooks: who patches what",
+            "  allocstats [on|off]: memory allocated in freezes, this session (with the watchdog)",
             "  events [s]: which frames each event reaches and whether they do anything (default 30 s)",
             "  modsample [s] [label]: main-thread time by module (default 60 s, max 600)",
             "  ft [s] [chat] | ftlife <ms> | ftcap <n> | ftproj 0|1|2 | ftmerge <n>: combat text",

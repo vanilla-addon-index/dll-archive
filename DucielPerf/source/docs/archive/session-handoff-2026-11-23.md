@@ -3,7 +3,7 @@
 Written at the end of a Claude session so the next one (or anyone) can pick
 up where it stopped. Client: WoW.exe 1.12.1 build 5875 as shipped by OctoWoW
 (`D:\OctoWoW`); repository `D:\ducielperf`, remote `octowow`
-(`https://octowow.st/git/Hapto/DucielPerf.git`, branch `main`; the local
+(`https://git.duciel.dev/duciel/DucielPerf.git`, branch `main`; the local
 branch is `master`, tracking `octowow/main`). The wiki is its own repository
 in `wiki/` (remote `origin`, branch `main`).
 

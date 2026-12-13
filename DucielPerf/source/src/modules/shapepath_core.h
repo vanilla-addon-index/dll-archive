@@ -10,6 +10,10 @@
 //   _S<w>_<gap>_<deg>_<AA>     0.9.63: stripes, yards (0.1), angle 0-179, stripe alpha (1/255)
 //   _D<dash>_<gap>             0.9.63: dashed edge, yards (0.1)
 //   _E<AA>                     0.9.63: fill fading to this alpha (1/255) at the far end
+//   _F<yards>                  1.1: that fade measured from the contour, over these yards (0.1)
+//   _L<rays>_<from>_<to>_<FL>  1.1: line of sight: directions per turn, eye and target heights
+//                              (yards, 0.1; 0 = the units' own), CWorld::Intersect flags (hex)
+//   _Z<zcut>                   1.1: ground more than zcut yards (0.1) above or below not drawn
 //   _T                         0.9.59: drawn through walls
 #pragma once
 #include <math.h>
@@ -76,6 +80,26 @@ inline bool normalizeSpec(ringmodel::ShapeSpec &s) {
     }
     s.fillEnd = s.fillEnd < 0 ? -1.0f : unbyte(s.fillEnd);
     if (s.fillEnd == s.fill) s.fillEnd = -1; // no fade: the old path
+    // 1.1 fadeIn: only with a fade; off: 0 (the old path).
+    s.fadeIn = s.fillEnd >= 0 && s.fadeIn >= 0.05f ? tenth(clampf(s.fadeIn, 0.1f, MAX_SIZE)) : 0;
+    // 1.1 line of sight: circles and cones only. Off: every field 0 (the old path).
+    if (s.los) {
+        if (s.kind == ringmodel::RECT) return false;
+        s.losRays = s.losRays > 0 ? (s.losRays < ringmodel::LOS_RAYS_MIN   ? ringmodel::LOS_RAYS_MIN
+                                     : s.losRays > ringmodel::LOS_RAYS_MAX ? ringmodel::LOS_RAYS_MAX
+                                                                           : s.losRays)
+                                  : ringmodel::losAutoRays(s.a);
+        s.losFrom = s.losFrom > 0 ? tenth(clampf(s.losFrom, 0.1f, 30)) : 0;
+        s.losTo = s.losTo > 0 ? tenth(clampf(s.losTo, 0.1f, 30)) : 0;
+        s.losFlags &= ringmodel::LOS_ALLOWED_FLAGS;
+        if (!s.losFlags) s.losFlags = ringmodel::LOS_DEFAULT_FLAGS;
+    } else {
+        s.losRays = 0, s.losFrom = s.losTo = 0, s.losFlags = 0;
+    }
+    s.zCut = s.zCut > 0 ? tenth(clampf(s.zCut, 0.1f, MAX_SIZE)) : 0;
+    // 1.1: lift (draped shapes); the default (DRAPE_LIFT) as 0: the old path.
+    s.lift = s.lift > 0 ? tenth(clampf(s.lift, 0.1f, ringmodel::LIFT_MAX)) : 0;
+    if (s.lift == tenth(ringmodel::DRAPE_LIFT)) s.lift = 0;
     return true;
 }
 
@@ -90,6 +114,11 @@ inline void shapePath(char *out, size_t n, const ringmodel::ShapeSpec &s) {
                      byte01(s.stripeFill)));
     if ((size_t)k < n && s.dash > 0) add(snprintf(out + k, n - k, "_D%g_%g", (double)s.dash, (double)s.dashGap));
     if ((size_t)k < n && s.fillEnd >= 0) add(snprintf(out + k, n - k, "_E%02X", byte01(s.fillEnd)));
+    if ((size_t)k < n && s.fadeIn > 0) add(snprintf(out + k, n - k, "_F%g", (double)s.fadeIn));
+    if ((size_t)k < n && s.los)
+        add(snprintf(out + k, n - k, "_L%d_%g_%g_%X", s.losRays, (double)s.losFrom, (double)s.losTo, s.losFlags));
+    if ((size_t)k < n && s.zCut > 0) add(snprintf(out + k, n - k, "_Z%g", (double)s.zCut));
+    if ((size_t)k < n && s.lift > 0) add(snprintf(out + k, n - k, "_H%g", (double)s.lift));
     if ((size_t)k < n) snprintf(out + k, n - k, "%s.m2", s.top ? "_T" : "");
 }
 
@@ -97,7 +126,9 @@ inline bool sameSpec(const ringmodel::ShapeSpec &a, const ringmodel::ShapeSpec &
     return a.kind == b.kind && a.a == b.a && a.b == b.b && a.c == b.c && a.r == b.r && a.g == b.g && a.bl == b.bl &&
            a.fill == b.fill && a.edge == b.edge && a.rot == b.rot && a.top == b.top && a.stripe == b.stripe &&
            a.stripeGap == b.stripeGap && a.stripeAngle == b.stripeAngle && a.stripeFill == b.stripeFill &&
-           a.dash == b.dash && a.dashGap == b.dashGap && a.fillEnd == b.fillEnd;
+           a.dash == b.dash && a.dashGap == b.dashGap && a.fillEnd == b.fillEnd && a.los == b.los &&
+           a.losRays == b.losRays && a.losFrom == b.losFrom && a.losTo == b.losTo && a.losFlags == b.losFlags &&
+           a.zCut == b.zCut && a.lift == b.lift && a.fadeIn == b.fadeIn;
 }
 
 // A size as %g writes it: digits, then optionally a dot and digits. sscanf's %f would
@@ -143,6 +174,32 @@ inline bool parseShapePath(const char *rest, ringmodel::ShapeSpec *s) {
         used = 0;
         if (sscanf(rest + 2, "%2x%n", &a, &used) != 1 || used != 2) return false;
         s->fillEnd = (float)a / 255.0f, rest += 4;
+    }
+    if (rest[0] == '_' && upperIs(rest[1], 'F')) { // 1.1
+        rest += 2;
+        if (!readSize(rest, &s->fadeIn) || s->fadeIn <= 0) return false;
+    }
+    if (rest[0] == '_' && upperIs(rest[1], 'L')) { // 1.1
+        int k = 0;
+        unsigned int flags = 0;
+        used = 0;
+        if (sscanf(rest + 2, "%d%n", &k, &used) != 1 || !used) return false;
+        rest += 2 + used;
+        if (*rest++ != '_' || !readSize(rest, &s->losFrom) || *rest++ != '_' || !readSize(rest, &s->losTo) ||
+            *rest++ != '_')
+            return false;
+        used = 0;
+        if (sscanf(rest, "%x%n", &flags, &used) != 1 || !used) return false;
+        rest += used;
+        s->los = true, s->losRays = k, s->losFlags = flags;
+    }
+    if (rest[0] == '_' && upperIs(rest[1], 'Z')) { // 1.1
+        rest += 2;
+        if (!readSize(rest, &s->zCut) || s->zCut <= 0) return false;
+    }
+    if (rest[0] == '_' && upperIs(rest[1], 'H')) { // 1.1
+        rest += 2;
+        if (!readSize(rest, &s->lift) || s->lift <= 0) return false;
     }
     if (rest[0] == '_' && upperIs(rest[1], 'T')) s->top = true, rest += 2; // 0.9.59
     if (strlen(rest) != 3 || rest[0] != '.' || !upperIs(rest[1], 'M') || rest[2] != '2') return false;

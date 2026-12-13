@@ -5,6 +5,7 @@
  "run_s": 130,
  "login_run_s": 100,
  "stall_min": 8,
+ "game_order": "rotate",
  "cfg": {
   "framestats": 1,
   "wr_counters": 1,
@@ -79,6 +80,7 @@
    "recording": "2026-12-03_195606.bin",
    "fight": 1,
    "run_s": 210,
+   "warmup_s": 900,
    "note": "Lua and addons, heavy addon messages",
    "experiments": [
     {
@@ -171,6 +173,7 @@
    "recording": "2026-11-26_195731.bin",
    "fight": 4,
    "run_s": 130,
+   "warmup_s": 900,
    "note": "UI, the reference window since 27 Nov",
    "experiments": [
     {

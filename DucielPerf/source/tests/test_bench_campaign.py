@@ -40,8 +40,8 @@ ba = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ba)
 
 
-def row(tag, variant, avg, run_in_proc, file="a.bin", start="100.0", **kw):
-    r = {"date": "2026-12-04 01:00:%02d" % run_in_proc, "file": file, "avg_ms": "%.3f" % avg, "variant": variant,
+def row(tag, variant, avg, run_in_proc, file="a.bin", start="100.0", date=None, **kw):
+    r = {"date": date or "2026-12-04 01:00:%02d" % run_in_proc, "file": file, "avg_ms": "%.3f" % avg, "variant": variant,
          "tag": tag, "run_in_proc": str(run_in_proc), "variant_ok": "1", "main_cpu_ms": "%.3f" % (avg * 0.7),
          "proc_cpu_ms": "%.3f" % (avg * 0.9), "p99_ms": "18", "gc_ms": "0.1", "other_cpu_pct": "0.5",
          "bg_frames": "0", "cursor_fixes": "0", "lua_hook": "0", "window_start_s": start}
@@ -90,6 +90,45 @@ def test_analyze():
     check("one-recording campaign: no segment heading", "## " not in out.getvalue())
 
 
+def test_analyze_warmup():
+    print("bench-analyze.py: warm-up, position in the game, nights")
+    exp = {"name": "fm.ui", "experiment": "ui", "segment": "fm", "recording": "a.bin", "mode": "session",
+           "short": ["base", "uimerge=0"], "explicit": ["uimerge=1", "uimerge=0"], "warmup_runs": 4}
+    # two games, the frame time falling over the first 3 runs then flat; the order reversed in game 2
+    rows = []
+    for g, order in ((0, ["uimerge=1", "uimerge=0"]), (1, ["uimerge=0", "uimerge=1"])):
+        for i in range(1, 8):
+            v = order[(i - 1) % 2]
+            avg = 10.0 + (0.5 if v == "uimerge=0" else 0) + max(0, 5 - i) * 0.5
+            rows.append(row("fm.ui", v, avg, i, date="2026-12-0%d 01:00:%02d" % (5 + g, i)))
+    res = ba.analyse(exp, rows)
+    check("warmup_runs 4: 8 rows left out", res["dropped"].get("warm-up") == 8 and [v["n"] for v in res["variants"]] == [3, 3])
+    check("plateau: the difference without the warm-up", abs(res["variants"][1]["m"]["avg_ms"]["diff"] - 0.5) < 0.01)
+    pe = res["position"]
+    check("no position effect left, warm-up runs above the plateau",
+          abs(pe["late_pct"] - pe["early_pct"]) < 0.1 and pe["warmup_pct"]["1"] > 15)
+    one = dict(exp, warmup_runs=1)
+    pe1 = ba.analyse(one, rows)["position"]
+    check("1 warm-up run: the drift inside a game is seen", pe1["late_pct"] - pe1["early_pct"] < -1.0)
+    import io
+    out = io.StringIO()
+    ba.report([ba.analyse(one, rows)], out)
+    check("report: the drift flagged", "WARNING: the frame time drifts inside a game" in out.getvalue())
+    # a reference segment (one variant) night by night
+    ref = {"name": "ref.base", "experiment": "base", "segment": "ref", "recording": "a.bin", "mode": "session",
+           "short": ["base"], "explicit": [""], "warmup_runs": 1, "reference": True}
+    rrows = [row("ref.base", "", 10.0 + (0.2 if d == 6 else 0), i, date="2026-12-%02d 02:00:%02d" % (d, i))
+             for d in (6, 10) for i in range(1, 5)]
+    rres = ba.analyse_all([ref], rrows, since="2026-12-10 00:00:00")
+    check("reference: this night's rows only, the nights from all", rres[0]["variants"][0]["n"] == 3 and
+          [n["night"] for n in rres[0]["nights"]] == ["2026-12-05", "2026-12-09"])
+    out = io.StringIO()
+    ba.report(rres, out)
+    check("report: the reference night by night", "night by night" in out.getvalue() and "| 2026-12-05 | 3 | 10.200 | +2.00% |" in out.getvalue())
+    games = [{"tag": "ref.base", "start": "2026-12-10 01:59:00", "end": "2026-12-10 02:00:04", "profile": "abc"}]
+    check("addon profile of each row from games.csv", ba.analyse(ref, rrows[4:], games)["profiles"] == {"abc": 3})
+
+
 def powershell():
     for exe in ("powershell", "pwsh"):
         p = shutil.which(exe)
@@ -135,12 +174,12 @@ def calls(game):
     if not os.path.exists(p):
         return []
     with open(p, encoding="utf-8-sig") as fh:
-        return [l.strip().split("|") for l in fh if l.strip()]
+        return [l.rstrip(chr(13) + chr(10)).split("|", 4) for l in fh if l.strip()]
 
 
 def state(game, name):
     with open(os.path.join(game, "Replays", "Results", "campaign_" + name, "state.json"), encoding="utf-8-sig") as fh:
-        return {k: v["status"] for k, v in json.load(fh).items()}
+        return {k: v["status"] for k, v in json.load(fh).items() if not k.startswith("_")}
 
 
 def csv_rows(game):
@@ -194,9 +233,9 @@ def test_campaign(ps):
         check("bench.txt line 2: fight 10 -> 9, @start-end, start+length",
               lines2["nef.render"] == "9" and lines2["ony.ui"] == "@550-640" and lines2["zg.outdoor"] == "@1200-1350")
         check("session games: runs + warm-up, netplay_session=1",
-              [x for x in c if x[0] == "nef.render"][0][2:] == ["5", "1"])
+              [x for x in c if x[0] == "nef.render"][0][2:4] == ["5", "1"])
         check("login games: one run each, netplay_session=0",
-              all(x[2:] == ["1", "0"] for x in c if x[0] == "nef.threads") and order.count("nef.threads") == 3)
+              all(x[2:4] == ["1", "0"] for x in c if x[0] == "nef.threads") and order.count("nef.threads") == 3)
         st = state(game, "n2")
         check("state: done, done, done, skipped (refused window)",
               st == {"nef.render": "done", "nef.threads": "done", "ony.ui": "done", "zg.outdoor": "skipped"})
@@ -285,11 +324,154 @@ def test_campaign(ps):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def make_addons(game, beta="disabled"):
+    for name, ver in (("Alpha", "1.0"), ("Beta", "2.0"), ("Gamma", "")):
+        d = os.path.join(game, "Interface", "AddOns", name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name + ".toc"), "w") as fh:
+            fh.write("## Interface: 11200\n" + ("## Version: %s\n" % ver if ver else "") + "a.lua\n")
+        with open(os.path.join(d, "a.lua"), "w") as fh:
+            fh.write("-- %s\n" % name)
+    ch = os.path.join(game, "WTF", "Account", "ACC", "Realm", "Char")
+    os.makedirs(ch, exist_ok=True)
+    with open(os.path.join(ch, "AddOns.txt"), "w") as fh:
+        fh.write("Alpha: enabled\nBeta: %s\n" % beta)
+    return os.path.join(ch, "AddOns.txt")
+
+
+def settle():
+    """The fake game dates its rows 1, 2, 3... s ahead: wait until they are in the past before
+    another campaign in the same folder (which counts the rows from its own start)."""
+    import time
+    time.sleep(9)
+
+
+def log_of(game, name):
+    with open(os.path.join(game, "Replays", "Results", "campaign_" + name, "campaign.log"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_campaign_order(ps):
+    print("bench-campaign.ps1: warm-up, order from game to game, rows since the start, reference, addons")
+    tmp = tempfile.mkdtemp(prefix="dp_campaign2_")
+    try:
+        game = make_game(tmp)
+        camp = {"name": "wo", "run_s": 100, "cfg": {"framestats": 1}, "warmup_s": 250,
+                "segments": [
+                    {"name": "ref", "recording": "zg.bin", "fight": 1, "reference": True,
+                     "experiments": [{"name": "base", "mode": "session", "runs": 2, "sessions": 1, "variants": ["base"]}]},
+                    {"name": "ony", "recording": "ony.bin", "fight": 2,
+                     "experiments": [{"name": "ui", "mode": "session", "runs": 4, "sessions": 2,
+                                      "variants": ["base", "uimerge=0"]}]}]}
+        p = run_campaign(ps, game, camp, "-DryRun")
+        check("dry run: warm-up from warmup_s and run_s (250 s / 100 s: 3 runs)",
+              p.returncode == 0 and "warm-up 3 run(s) a game (warmup_s 250); a run every 100 s (run_s); order rotate" in p.stdout)
+        p = run_campaign(ps, game, camp)
+        c = [x for x in calls(game) if x[0] == "ony.ui"]
+        check("session game: runs + 3 warm-up runs", p.returncode == 0 and [x[2] for x in c] == ["7", "7"])
+        check("order: game 2 rotated",
+              [x[4] for x in c] == ["variants: uimerge=1 | uimerge=0", "variants: uimerge=0 | uimerge=1"])
+        r = [x for x in calls(game) if x[0] == "ref.base"]
+        check("one variant: no variants line, warm-up from warmup_s", [x[2:] for x in r] == [["5", "1", ""]])
+        d = os.path.join(game, "Replays", "Results", "campaign_wo")
+        rep = open(os.path.join(d, "report.md"), encoding="utf-8").read()
+        check("report: warm-up rows left out, the variant's difference",
+              "left out: warm-up 6." in rep and re.search(r"\| ui \| uimerge=0 \| 4 \| \+0\.(19|20)", rep) is not None)
+        check("report: the reference segment", "Reference segment **ref.base**, night by night" in rep)
+        st = json.load(open(os.path.join(d, "state.json"), encoding="utf-8-sig"))
+        check("state: the campaign's start", re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$", st.get("_since", "")) is not None)
+        with open(os.path.join(d, "games.csv"), encoding="utf-8-sig") as fh:
+            gl = list(csv.DictReader(fh))
+        check("games.csv: a line a game, its order", [g["order"] for g in gl if g["tag"] == "ony.ui"] == ["0 1", "1 0"])
+
+        # the same segment and experiment names, another campaign: tonight's rows only;
+        # warmup_runs (experiment) over warmup_s (campaign); the run spacing from earlier rows
+        camp2 = dict(camp, name="wo2", segments=[dict(camp["segments"][1])])
+        camp2["segments"][0]["experiments"] = [dict(camp["segments"][1]["experiments"][0], warmup_runs=2)]
+        n = len(calls(game))
+        settle()
+        p = run_campaign(ps, game, camp2)
+        c2 = calls(game)[n:]
+        check("earlier nights' rows do not count: 2 games again, 4 + 2 runs",
+              p.returncode == 0 and [x[2] for x in c2] == ["6", "6"])
+        rep2 = open(os.path.join(game, "Replays", "Results", "campaign_wo2", "report.md"), encoding="utf-8").read()
+        check("report: this campaign's rows only", "| ui | uimerge=0 | 4 |" in rep2)
+        camp3 = dict(camp2, name="wo3", warmup_s=5)
+        camp3["segments"] = [dict(camp2["segments"][0], experiments=[dict(camp["segments"][1]["experiments"][0])])]
+        p = run_campaign(ps, game, camp3, "-DryRun")
+        check("run spacing from earlier rows (the fake game: 1 s)",
+              re.search(r"warm-up 5 run\(s\) a game \(warmup_s 5\); a run every 1 s \(\d+ earlier runs\)", p.stdout) is not None)
+
+        # logged out at each world entry: the whole campaign pauses, then the same experiment
+        g3 = make_game(os.path.join(tmp, "c"))
+        with open(os.path.join(g3, "fake_scenario.json"), "w") as fh:
+            json.dump({"ony.ui": {"kick": 2}, "zg.outdoor": {"kick": 9}}, fh)
+        kc = {"name": "kick", "run_s": 100, "cfg": {"framestats": 1}, "kick_pause_min": [30, 60],
+              "segments": [
+                  {"name": "ony", "recording": "ony.bin", "fight": 2,
+                   "experiments": [{"name": "ui", "mode": "session", "runs": 2, "sessions": 1, "variants": ["base", "uimerge=0"]}]},
+                  {"name": "zg", "recording": "zg.bin", "fight": 1,
+                   "experiments": [{"name": "outdoor", "mode": "session", "runs": 2, "sessions": 1,
+                                    "variants": ["base", "chunkcull=0"]}]}]}
+        p = run_campaign(ps, g3, kc, "-MaxFailures", "1")
+        order = [x[0] for x in calls(g3)]
+        lg = log_of(g3, "kick")
+        check("kicked: pauses (30, 60 min), the same experiment again, done",
+              order[:3] == ["ony.ui"] * 3 and "the whole campaign pauses 30 min (pause 1 of 2), then ony.ui again" in lg
+              and "pauses 60 min (pause 2 of 2), then ony.ui again" in lg and state(g3, "kick")["ony.ui"] == "done")
+        check("kicks after the last pause: a failure of the experiment's own",
+              order[3:6] == ["zg.outdoor"] * 3 and "KICKED again after 2 pause(s): counted as a failed game of zg.outdoor" in lg
+              and state(g3, "kick")["zg.outdoor"] == "skipped")
+        rep = open(os.path.join(g3, "Replays", "Results", "campaign_kick", "report.md"), encoding="utf-8").read()
+        check("report: the kicked games and the pauses",
+              "**Logged out to the character screen at each world entry**: 5 game(s)" in rep and "paused 4 time(s), 180 min" in rep)
+
+        # the addon profile
+        g2 = make_game(os.path.join(tmp, "b"))
+        txt = make_addons(g2)
+        prof = os.path.join(tmp, "profile.json")
+        base = {"name": "ad", "run_s": 100, "cfg": {"framestats": 1},
+                "addons": {"character": "ACC/Realm/Char", "reference": prof},
+                "segments": [{"name": "ony", "recording": "ony.bin", "fight": 2,
+                              "experiments": [{"name": "ui", "mode": "session", "runs": 2, "sessions": 1,
+                                               "variants": ["base", "uimerge=0"]}]}]}
+        p = run_campaign(ps, g2, base, "-SaveAddonProfile", prof)
+        pj = json.load(open(prof, encoding="utf-8-sig"))
+        check("-SaveAddonProfile: the loaded addons (not the disabled one), versions",
+              p.returncode == 0 and sorted(pj["addons"]) == ["Alpha", "Gamma"] and pj["addons"]["Alpha"]["version"] == "1.0"
+              and re.match(r"[0-9a-f]{10}$", pj["fingerprint"]) is not None)
+        p = run_campaign(ps, g2, base)
+        gl = list(csv.DictReader(open(os.path.join(g2, "Replays", "Results", "campaign_ad", "games.csv"), encoding="utf-8-sig")))
+        rep = open(os.path.join(g2, "Replays", "Results", "campaign_ad", "report.md"), encoding="utf-8").read()
+        check("profile as the reference: the game runs, its fingerprint in games.csv and the report",
+              p.returncode == 0 and len(calls(g2)) == 1 and gl[0]["profile"] == pj["fingerprint"]
+              and "addon profile: %s (every game)" % pj["fingerprint"] in rep)
+        with open(os.path.join(g2, "Interface", "AddOns", "Alpha", "a.lua"), "a") as fh:
+            fh.write("x = 1\n")
+        p = run_campaign(ps, g2, dict(base, name="ad2"), fails=True)
+        check("code changed: refused, no game, exit 2",
+              p.returncode == 2 and len(calls(g2)) == 1 and "Alpha: code changed" in log_of(g2, "ad2"))
+        settle()
+        p = run_campaign(ps, g2, dict(base, name="ad3", addons=dict(base["addons"], on_mismatch="warn")))
+        check("on_mismatch warn: logged, the games run",
+              p.returncode == 0 and len(calls(g2)) == 2 and "WARNING: before the night" in log_of(g2, "ad3"))
+        ref_txt = os.path.join(tmp, "ref-AddOns.txt")
+        with open(ref_txt, "w") as fh:
+            fh.write("Alpha: enabled\nBeta: enabled\n")
+        p = run_campaign(ps, g2, dict(base, name="ad4", addons=dict(base["addons"], reference=ref_txt)), "-DryRun")
+        check("an AddOns.txt as the reference: which addons are enabled",
+              "Beta: loaded in the reference, not now" in p.stdout)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     test_analyze()
+    test_analyze_warmup()
     ps = powershell()
     if ps:
         test_campaign(ps)
+        test_campaign_order(ps)
     else:
         print("bench-campaign.ps1: no PowerShell, skipped")
     print("test_bench_campaign: " + ("all passed" if not failures else "%d FAILED" % failures))

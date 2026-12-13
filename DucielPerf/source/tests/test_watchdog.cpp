@@ -10,6 +10,8 @@
 #include <windows.h>
 
 #include "../src/core/core.h"
+#include "../src/core/timing.h"
+#include "../src/modules/allocstats.h"
 #include "../src/modules/floattext.h"
 #include "../src/modules/framestats.h"
 #include "../src/modules/floattext_core.h"
@@ -528,7 +530,12 @@ int main() {
     HANDLE busy_t = CreateThread(nullptr, 0, &busyWorker, nullptr, 0, nullptr);
     HANDLE idle_t = CreateThread(nullptr, 0, &idleWorker, idle_ev, 0, nullptr);
     Sleep(50);
+    // 1.0.1 allocstats: on for this frame (the core stub installs no hook), with one
+    // commit made under SMemAlloc recorded as its hook would.
+    check("allocstats on", allocstats::setOn(true));
     for (int i = 0; i < 5; i++) frame(5);
+    allocstats::testRecord(allocstats::P_VCOMMIT, allocstats::F_UNDER_SMEM, (uint32_t)(uintptr_t)&frame + 4,
+                           (uint32_t)(uintptr_t)&idle + 4, 65536, timing::freq() * 3 / 1000);
     Sleep(800);
     fstats::onFrameEnd();
     idle(300);
@@ -572,6 +579,16 @@ int main() {
     check("worker threads sampled: busy worker listed",
           strstr(last, "other threads") && strstr(last, "(started at test_watchdog.exe+"));
     check("idle worker counted as idle", strstr(last, " idle the whole time") && !strstr(last, " 0 idle the whole"));
+    // 1.0.1 allocstats
+    check("allocstats: section in the report, armed during the frame",
+          strstr(last, "allocations (allocstats, main thread; virtual memory over the whole frame, heap and SMemAlloc from "));
+    check("allocstats: total line", strstr(last, "alloc total: vcommit 1/64 KB/3.0 ms\n") != nullptr);
+    check("allocstats: module line", strstr(last, "alloc module test_watchdog.exe: vcommit 1/64 KB/3.0 ms\n") != nullptr);
+    check("allocstats: site under SMemAlloc with its caller",
+          strstr(last, "alloc site vcommit+smem test_watchdog.exe+") && strstr(last, " via test_watchdog.exe+"));
+    check("allocstats: session line", strstr(last, "alloc session so far: 1 freezes, ") != nullptr);
+    check("allocstats: earlier reports have no section", !strstr(buf, "alloc total") || strstr(buf, "alloc total") > last);
+    check("allocstats off", allocstats::setOn(false) && !allocstats::isOn());
 
     printf("GC deferral in combat:\n");
     {

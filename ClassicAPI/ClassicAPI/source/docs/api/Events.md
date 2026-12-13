@@ -439,6 +439,38 @@ Behavior notes:
 - Clicks during a loading screen or a screen fade do not fire the
   events. Clicks that the open console takes also do not fire them.
 
+## `GLOBAL_REGION_MOUSE_DOWN` / `GLOBAL_REGION_MOUSE_UP` events
+
+```
+GLOBAL_REGION_MOUSE_DOWN: region, button
+GLOBAL_REGION_MOUSE_UP: region, button
+```
+
+`GLOBAL_REGION_MOUSE_DOWN` fires when you press a mouse button, and
+`GLOBAL_REGION_MOUSE_UP` fires when you release one. `region` is the
+frame, texture or font string that gets the press or the release. When the
+click goes to the world, or to nothing, `region` is nil. `button` is the
+name of the button, the same as for `GLOBAL_MOUSE_DOWN`.
+
+```lua
+local f = CreateFrame("Frame")
+f:RegisterEvent("GLOBAL_REGION_MOUSE_DOWN")
+f:SetScript("OnEvent", function(self, event, region, button)
+    if region then
+        print(region:GetName(), button)
+    else
+        print("world", button)
+    end
+end)
+```
+
+Behavior notes:
+
+- The events fire before `region` gets its `OnMouseDown` or `OnMouseUp`.
+- When you press a second button while you hold the first, the second
+  press goes to the same `region`.
+- A press that moves or sizes a frame does not fire the events.
+
 ## `ACTION_RANGE_CHECK_UPDATE` event
 
 Fires when an action-bar slot that has
@@ -750,6 +782,33 @@ Each event fires one time in a frame at most.
   and one time with the ID of the session that changed.
 - `DAMAGE_METER_CURRENT_SESSION_UPDATED` fires when a new session starts.
 - `DAMAGE_METER_RESET` fires when the sessions are cleared.
+
+## `ENCHANT_SPELL_SELECTED` / `UPDATE_SPELL_TARGET_ITEM_CONTEXT` events
+
+These events have no payload.
+
+- `UPDATE_SPELL_TARGET_ITEM_CONTEXT` fires when the spell that waits for an
+  item target changes. It also fires when such a spell starts to wait. It
+  fires again when the spell stops waiting, because you chose an item or
+  cancelled the spell. When this event fires, use
+  `C_Item.DoesItemMatchTargetEnchantingSpell` on your item buttons again.
+- `ENCHANT_SPELL_SELECTED` fires immediately after
+  `UPDATE_SPELL_TARGET_ITEM_CONTEXT` when the new spell is an enchant, an
+  oil, or a stone. Use it to open the bags or the character frame.
+
+Each event fires not more than one frame after the change.
+
+```lua
+local f = CreateFrame("Frame")
+f:RegisterEvent("ENCHANT_SPELL_SELECTED")
+f:RegisterEvent("UPDATE_SPELL_TARGET_ITEM_CONTEXT")
+f:SetScript("OnEvent", function()
+    if event == "ENCHANT_SPELL_SELECTED" then
+        -- open the bags
+    end
+    -- redraw the bag buttons
+end)
+```
 
 ## `EQUIPMENT_SETS_CHANGED` event
 
@@ -1530,6 +1589,14 @@ already gives the new answer.
 When you learn or unlearn a spell while a glow is active, the events fire
 for the spells that start or stop glowing. For example, a new rank of a
 glowing spell starts to glow at once.
+
+## `TRADE_SKILL_FILTER_UPDATE` event
+
+Fires with no payload when
+[`SetTradeSkillItemNameFilter`](TradeSkillUI.md#settradeskillitemnamefiltertext)
+changes the name filter of the trade-skill window. When the window opens on
+a different profession, or after a logout, the filter clears, but this
+event does not fire.
 
 ## `UI_SCALE_CHANGED` event
 

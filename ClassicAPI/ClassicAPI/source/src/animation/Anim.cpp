@@ -69,6 +69,7 @@ Class &ClassOf(AnimKind kind) {
     case KIND_TEXCOORD: return Anim::s_texCoordClass;
     case KIND_LINE_TRANSLATION: return Anim::s_lineTranslationClass;
     case KIND_LINE_SCALE: return Anim::s_lineScaleClass;
+    case KIND_RADIAL_PROGRESS: return Anim::s_radialProgressClass;
     default: return Anim::s_class;
     }
 }
@@ -98,6 +99,8 @@ AnimKind Anim::KindOf(const char *typeName) {
         return KIND_LINE_TRANSLATION;
     if (Ascii::EqualCI(typeName, "LineScale"))
         return KIND_LINE_SCALE;
+    if (Ascii::EqualCI(typeName, "RadialProgress"))
+        return KIND_RADIAL_PROGRESS;
     return KIND_ANIMATION;
 }
 
@@ -259,6 +262,11 @@ void Anim::Apply(float p) {
         return;
     switch (kind) {
     case KIND_ALPHA:
+        // 3.80.2's Alpha apply (0x1405B3AF0) writes nothing during the start
+        // delay (0x1405B1700): a waiting Alpha leaves the region to the
+        // animations before it in the list.
+        if (InStartDelay())
+            break;
         if (alphaRelative)
             Region::AddAnimAlpha(region, target, static_cast<int16_t>(change * p));
         else
@@ -313,6 +321,9 @@ void Anim::Apply(float p) {
         Region::AddAnimLineScale(region, target, originPoint, originX, originY, 1.0f - x, 1.0f - y);
         break;
     }
+    case KIND_RADIAL_PROGRESS:
+        Region::SetAnimRadialProgress(region, target, fromPercent + (toPercent - fromPercent) * p);
+        break;
     default:
         break;
     }
@@ -346,17 +357,6 @@ void Anim::SetDuration(float value, bool notify) {
         GetGroup()->ComputeDuration();
 }
 
-void Anim::SetOrder(int value, bool notify, bool wrap) {
-    const int oldOrder = order;
-    if (wrap)
-        order = value < 0 || value > 99 ? 0 : value;
-    else
-        order = value < 0 ? 0 : (value > 99 ? 99 : value);
-    // 4.3.4 compares the old order with the argument, not the clamped value.
-    if (notify && parent != nullptr && oldOrder != value)
-        GetGroup()->NotifyOrderChanged(this, oldOrder);
-}
-
 void Anim::SetSmoothing(float in, float out) {
     if ((in > 0.0f && in <= 1.0f) || (out > 0.0f && out <= 1.0f)) {
         hasSmoother = true;
@@ -371,14 +371,14 @@ bool Anim::GetSmoothing(float &in, float &out) const {
     return hasSmoother;
 }
 
-bool Anim::ChangeParent(Group *group) {
-    if (group == nullptr || parent == group)
-        return false;
+// 3.80.2's FUN_1428D00A0 for a new group: removed at the old order, the
+// clamped order written, added.
+void Anim::ChangeParent(Group *group, int newOrder) {
     if (parent != nullptr)
         GetGroup()->NotifyAnimRemoved(this);
     parent = group;
+    order = ClampOrder(newOrder);
     group->NotifyAnimAdded(this);
-    return true;
 }
 
 void Anim::Mirror() {
@@ -553,7 +553,7 @@ int __fastcall Script_SetOrder(void *L) {
     Anim *a = Self(L);
     int value;
     if (a != nullptr && MethodArg::Integer(L, 2, "Usage: self:SetOrder(newOrder)", value) && a->parent != nullptr)
-        a->SetOrder(value, true, false);
+        a->GetGroup()->SetAnimOrder(a, value);
     return 0;
 }
 // A weight pair that is all 0 ("NONE") leaves the smoothing as it is.
@@ -624,13 +624,13 @@ int __fastcall Script_SetParent(void *L) {
         Game::Lua::RaiseClientPendingError(L, name, "SetParent", "Invalid object for SetParent() call. (<unnamed>)");
         return 0;
     }
-    const int oldOrder = a->order;
     int order = a->order;
     if (!MethodArg::Missing(L, 3) && !MethodArg::Integer(L, 3, "Usage: self:SetParent(parent [, order])", order))
         return 0;
-    a->SetOrder(order, false, false);
-    if (!a->ChangeParent(group) && oldOrder != a->order)
-        group->NotifyOrderChanged(a, oldOrder);
+    if (a->parent == group)
+        group->SetAnimOrder(a, order);
+    else
+        a->ChangeParent(group, order);
     return 0;
 }
 
@@ -1007,6 +1007,32 @@ int __fastcall Script_GetEndColor(void *L) {
     return a != nullptr ? PushColor(L, a->endColor) : 0;
 }
 
+// ---- RadialProgress (retail's SimpleAnimRadialProgressAPI) ----
+
+void SetPercentEnd(void *L, float Anim::*end, const char *usage) {
+    Anim *a = SelfOf(L, Anim::s_radialProgressClass);
+    float percent;
+    if (a != nullptr && MethodArg::Number(L, 2, usage, percent))
+        a->*end = percent;
+}
+int __fastcall Script_SetFromPercent(void *L) {
+    SetPercentEnd(L, &Anim::fromPercent, "Usage: self:SetFromPercent(percent)");
+    return 0;
+}
+int __fastcall Script_SetToPercent(void *L) {
+    SetPercentEnd(L, &Anim::toPercent, "Usage: self:SetToPercent(percent)");
+    return 0;
+}
+int GetPercentEnd(void *L, float Anim::*end) {
+    Anim *a = SelfOf(L, Anim::s_radialProgressClass);
+    if (a == nullptr)
+        return 0;
+    Game::Lua::PushNumber(L, static_cast<double>(a->*end));
+    return 1;
+}
+int __fastcall Script_GetFromPercent(void *L) { return GetPercentEnd(L, &Anim::fromPercent); }
+int __fastcall Script_GetToPercent(void *L) { return GetPercentEnd(L, &Anim::toPercent); }
+
 // ---- FlipBook (3.80.2's table 0x14458F8D0) ----
 //
 // Each value is a number from 0 to 4294967295, truncated. 0 is accepted
@@ -1173,6 +1199,12 @@ const Game::Lua::FrameMethodEntry kFlipBookMethods[] = {
     {"SetFlipBookFrames", &Script_SetFlipBookFrames},
     {"SetFlipBookRows", &Script_SetFlipBookRows},
 };
+const Game::Lua::FrameMethodEntry kRadialProgressMethods[] = {
+    {"GetFromPercent", &Script_GetFromPercent},
+    {"GetToPercent", &Script_GetToPercent},
+    {"SetFromPercent", &Script_SetFromPercent},
+    {"SetToPercent", &Script_SetToPercent},
+};
 const Game::Lua::FrameMethodEntry kTexCoordMethods[] = {
     {"GetOffset", &Script_GetTexCoordOffset},
     {"SetOffset", &Script_SetTexCoordOffset},
@@ -1197,6 +1229,8 @@ Class Anim::s_texCoordClass{"TextureCoordTranslation", &Anim::s_class, nullptr, 
 // and Scale's (3.80.2 shares their tables).
 Class Anim::s_lineTranslationClass{"LineTranslation", &Anim::s_translationClass, nullptr, 0, nullptr, 0, 0, 0};
 Class Anim::s_lineScaleClass{"LineScale", &Anim::s_scaleClass, nullptr, 0, nullptr, 0, 0, 0};
+Class Anim::s_radialProgressClass{"RadialProgress", &Anim::s_class, nullptr, 0, kRadialProgressMethods,
+                                  Count(kRadialProgressMethods), 0, 0};
 
 // ---- AnimationGroup:CreateAnimation ------------------------------------------------------
 //
