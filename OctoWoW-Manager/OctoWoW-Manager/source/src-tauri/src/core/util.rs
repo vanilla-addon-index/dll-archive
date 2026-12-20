@@ -18,12 +18,162 @@ pub fn http() -> &'static reqwest::Client {
     })
 }
 
+pub type Progress<'a> = &'a (dyn Fn(u64, u64, &str) + Sync);
+
 pub async fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
-    let res = http().get(url).send().await.map_err(|e| format!("Couldn't reach {}: {e}", host_of(url)))?;
-    if !res.status().is_success() {
-        return Err(format!("{} answered HTTP {}", host_of(url), res.status()));
+    transfer(url, "", &|_, _, _| {}).await
+}
+
+fn network_error(url: &str, e: reqwest::Error) -> String {
+    let reason = if e.is_timeout() {
+        "Request timed out"
+    } else if e.is_connect() {
+        "Connection failed. Check your network, proxy and DNS"
+    } else {
+        "Transfer interrupted"
+    };
+    format!("{}: {reason}", host_of(url))
+}
+
+fn status_error(url: &str, res: &reqwest::Response) -> String {
+    let host = host_of(url);
+    if res.status().as_u16() == 429
+        || res.headers().get("x-ratelimit-remaining").is_some_and(|v| v == "0") && !res.status().is_success()
+    {
+        let wait = res
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| {
+                res.headers()
+                    .get("x-ratelimit-reset")?
+                    .to_str()
+                    .ok()?
+                    .parse::<u64>()
+                    .ok()
+                    .map(|end| end.saturating_sub(now()))
+            });
+        return format!(
+            "{host} rate limit reached. {}",
+            wait.map_or("Try again later.".into(), |n| format!(
+                "Retry in {} min.",
+                n.div_ceil(60).max(1)
+            ))
+        );
     }
-    Ok(res.bytes().await.map_err(|e| e.to_string())?.to_vec())
+    format!("{host} answered HTTP {}", res.status())
+}
+
+async fn read_response(
+    url: &str,
+    mut response: reqwest::Response,
+    file: &str,
+    progress: Progress<'_>,
+) -> Result<Vec<u8>, String> {
+    if !response.status().is_success() {
+        return Err(status_error(url, &response));
+    }
+    let total = response.content_length().unwrap_or(0);
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| network_error(url, e))? {
+        data.extend_from_slice(&chunk);
+        progress(data.len() as u64, total, file);
+    }
+    Ok(data)
+}
+pub async fn transfer(url: &str, file: &str, progress: Progress<'_>) -> Result<Vec<u8>, String> {
+    let response = http().get(url).send().await.map_err(|e| network_error(url, e))?;
+    read_response(url, response, file, progress).await
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn fingerprint(data: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    super::torrent::hex(&Sha1::digest(data))
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Cached {
+    checked: u64,
+    etag: Option<String>,
+    hash: String,
+}
+
+pub struct Downloads {
+    root: PathBuf,
+    refresh: bool,
+    seen: std::collections::HashMap<String, Result<Vec<u8>, String>>,
+}
+
+impl Downloads {
+    pub fn new(cache: &Path, refresh: bool) -> Self {
+        Self {
+            root: cache.join("releases"),
+            refresh,
+            seen: Default::default(),
+        }
+    }
+    pub async fn get(&mut self, url: &str, key: &str, file: &str, progress: Progress<'_>) -> Result<Vec<u8>, String> {
+        let id = fingerprint(format!("{url}\n{key}").as_bytes());
+        if let Some(result) = self.seen.get(&id) {
+            return result.clone();
+        }
+        let result = self.fetch(url, &id, !key.is_empty(), file, progress).await;
+        self.seen.insert(id, result.clone());
+        result
+    }
+    async fn fetch(&self, url: &str, id: &str, versioned: bool, file: &str, progress: Progress<'_>) -> Result<Vec<u8>, String> {
+        static LOCKS: [tokio::sync::Mutex<()>; 6] = [const { tokio::sync::Mutex::const_new(()) }; 6];
+        let _guard = LOCKS[id.as_bytes()[0] as usize % LOCKS.len()].lock().await;
+        let path = self.root.join(id);
+        let meta = path.with_extension("json");
+        let old = std::fs::read(&meta)
+            .ok()
+            .and_then(|v| serde_json::from_slice::<Cached>(&v).ok())
+            .and_then(|m| std::fs::read(&path).ok().filter(|b| fingerprint(b) == m.hash).map(|b| (m, b)));
+        let mut req = http().get(url);
+        if file.is_empty() {
+            req = req.timeout(Duration::from_secs(18));
+        }
+        if let Some((m, b)) = &old {
+            if versioned || !self.refresh && now().checked_sub(m.checked).is_some_and(|age| age < 600) {
+                return Ok(b.clone());
+            }
+            if let Some(tag) = &m.etag {
+                req = req.header("If-None-Match", tag);
+            }
+        }
+        let response = req.send().await.map_err(|e| network_error(url, e))?;
+        let (info, data) = if response.status() == 304 {
+            let (mut m, b) = old.ok_or("Source returned no data")?;
+            m.checked = now();
+            (m, b)
+        } else {
+            let etag = response.headers().get("etag").and_then(|v| v.to_str().ok()).map(String::from);
+            let data = read_response(url, response, file, progress).await?;
+            let m = Cached {
+                checked: now(),
+                etag,
+                hash: fingerprint(&data),
+            };
+            std::fs::create_dir_all(&self.root).map_err(|e| format!("Cannot create download cache: {e}"))?;
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, &data)
+                .and_then(|_| std::fs::rename(tmp, &path))
+                .map_err(|e| format!("Download could not be saved. Check disk space and security alerts. {e}"))?;
+            (m, data)
+        };
+        if let Ok(bytes) = serde_json::to_vec(&info) {
+            let _ = std::fs::write(meta, bytes);
+        }
+        Ok(data)
+    }
 }
 
 fn host_of(url: &str) -> &str {
@@ -70,47 +220,6 @@ pub fn copy_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Puts `src` at `dest`, replacing whatever was there. The old copy is only
-/// deleted once the new one is in place, so a failure never leaves `dest` empty.
-pub fn replace_dir(src: &Path, dest: &Path) -> Result<(), String> {
-    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let backup = dest.with_file_name(format!(".octowow-old-{name}"));
-    let _ = remove_dir_force(&backup);
-    let had_old = dest.exists();
-    if had_old {
-        std::fs::rename(dest, &backup).map_err(|e| format!("Couldn't replace '{name}' (is the game running?): {e}"))?;
-    }
-    if let Err(e) = std::fs::rename(src, dest).or_else(|_| copy_dir(src, dest)) {
-        if had_old {
-            let _ = std::fs::rename(&backup, dest);
-        }
-        return Err(format!("Couldn't install '{name}': {e}"));
-    }
-    let _ = remove_dir_force(&backup);
-    let _ = remove_dir_force(src);
-    Ok(())
-}
-
-/// Extracts a zip into `dest`, refusing entries that would escape it.
-pub fn extract_zip(reader: impl Read + std::io::Seek, dest: &Path) -> Result<(), String> {
-    let mut zip = zip::ZipArchive::new(reader).map_err(|e| format!("Not a valid zip file: {e}"))?;
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        let Some(rel) = entry.enclosed_name() else { continue };
-        let out = dest.join(rel);
-        if entry.is_dir() {
-            std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-            continue;
-        }
-        if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let mut f = std::fs::File::create(&out).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut f).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
 /// Reads one file out of a .tar.gz by its path inside the archive.
 pub fn read_from_targz(bytes: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
@@ -128,28 +237,46 @@ pub fn read_from_targz(bytes: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
 
 /// Unique scratch folder next to `near` (same volume, so renames are cheap).
 pub fn scratch_dir(near: &Path, tag: &str) -> Result<PathBuf, String> {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
     let dir = near.join(format!(".octowow-{tag}-{nanos:x}"));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(near).map_err(|e| e.to_string())?;
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn replace_dir_swaps_contents() {
-        let root = std::env::temp_dir().join(format!("octo-util-{}", std::process::id()));
-        let _ = remove_dir_force(&root);
-        std::fs::create_dir_all(root.join("new/sub")).unwrap();
-        std::fs::create_dir_all(root.join("dest")).unwrap();
-        std::fs::write(root.join("dest/old.txt"), "old").unwrap();
-        std::fs::write(root.join("new/sub/a.txt"), "a").unwrap();
-        replace_dir(&root.join("new"), &root.join("dest")).unwrap();
-        assert!(root.join("dest/sub/a.txt").is_file());
-        assert!(!root.join("dest/old.txt").exists());
-        assert!(!root.join("new").exists());
-        remove_dir_force(&root).unwrap();
+    use std::io::Write;
+    #[tokio::test]
+    async fn cached_download_survives_restart_and_interrupted_refresh() {
+        let dir = scratch_dir(&std::env::temp_dir(), "download-test").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/release", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for body in ["complete", "short"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut buf = [0; 1024];
+                let _ = socket.read(&mut buf).unwrap();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        let mut first = Downloads::new(&dir, true);
+        for _ in 0..2 {
+            assert_eq!(first.get(&url, "", "", &|_, _, _| {}).await.unwrap(), b"complete");
+        }
+        assert!(Downloads::new(&dir, true).get(&url, "", "", &|_, _, _| {}).await.is_err());
+        server.join().unwrap();
+        assert_eq!(
+            Downloads::new(&dir, false).get(&url, "", "", &|_, _, _| {}).await.unwrap(),
+            b"complete"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

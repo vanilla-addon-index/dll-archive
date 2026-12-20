@@ -89,9 +89,11 @@ mod tests {
         .unwrap();
         std::fs::create_dir(root.join("WDB")).unwrap();
         std::fs::write(root.join("WDB/cache.wdb"), b"cache").unwrap();
-        let mut t = Tweaks::default();
-        t.clear_wdb = true;
-        t.unlimited_script_memory = true;
+        let mut t = Tweaks {
+            clear_wdb: true,
+            unlimited_script_memory: true,
+            ..Tweaks::default()
+        };
         configure(&root, &t).unwrap();
         assert!(root.join("WDB").is_file());
         let config = std::fs::read_to_string(root.join("WTF/Config.wtf")).unwrap();

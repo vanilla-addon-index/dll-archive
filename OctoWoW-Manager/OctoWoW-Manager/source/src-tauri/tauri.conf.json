@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OctoWoW Manager",
-  "version": "3.0.5",
+  "version": "3.0.6",
   "identifier": "com.octowow.manager",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -45,7 +45,7 @@
     "copyright": "Copyright © 2026 zmarotrix. GPL-3.0.",
     "category": "Game",
     "shortDescription": "OctoWoW Manager",
-    "longDescription": "Client tweaks, plugins, MPQ patches, addons and updates for the OctoWoW 1.12.1 client.",
+    "longDescription": "Game settings, client mods, custom patches and updates for the OctoWoW 1.12.1 client.",
     "macOS": {
       "signingIdentity": "-"
     }

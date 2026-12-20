@@ -68,6 +68,41 @@ int main() {
     t.add("logs", true, 5);
     check("works after clear", t.used == 1 && t.top(top, 3) == 1 && top[0]->calls == 1);
 
+    // 1.2: the info log line, from the start-up of 13 Dec 2026 21:02 (9,900 checks in 181 ms):
+    // the account folders as one, no account name, no path outside the game folder.
+    t.clear();
+    auto many = [&](const char *k, int calls, int ticks) {
+        for (int i = 0; i < calls; i++) t.add(k, true, i ? 0 : ticks);
+    };
+    many("customdata", 1868, 41);
+    many("replays\\results", 824, 16);
+    many("interface\\addons\\pfquest", 434, 7);
+    many("interface\\addons\\bigwigs", 391, 7);
+    many("wtf\\account\\haptorozoide", 367, 6);
+    many("wtf\\account\\duciel", 351, 6);
+    many("wtf\\account\\hapto", 308, 5);
+    many("interface\\addons\\pfui", 268, 4);
+    many("c:\\users\\someone\\x", 3, 1);
+    many(".", 10, 1);
+    char line[400];
+    int w = formatInfoLine(t, "the login screen", 64, 1.0, 6, line, sizeof line);
+    printf("    %s\n", line);
+    check("info line: totals and walkskip",
+          strstr(line, "disk checks before the login screen: 4824 (4824 found) in 94 ms, 10 folders, 64 skipped (walkskip); ") ==
+              line);
+    check("info line: accounts merged, first", strstr(line, "; wtf\\account\\* (3) 1026 17.0 ms, customdata 1868") == nullptr &&
+                                                strstr(line, "; customdata 1868 41.0 ms, wtf\\account\\* (3) 1026 17.0 ms, "
+                                                             "replays\\results 824 16.0 ms") != nullptr);
+    check("info line: no account name, no outside path",
+          !strstr(line, "haptorozoide") && !strstr(line, "duciel") && !strstr(line, "someone") && !strstr(line, "c:"));
+    check("info line: 6 folders", strstr(line, "interface\\addons\\pfui 268") != nullptr && !strstr(line, ", . 10"));
+    check("info line: length returned", w == (int)strlen(line));
+    w = formatInfoLine(t, "the login screen", 64, 1.0, 6, line, 140);
+    check("info line: cut at a folder", w == (int)strlen(line) && w < 140 && line[w - 1] == 's');
+    many("c:\\users\\someone\\y", 3000, 2);
+    formatInfoLine(t, "the UI load", 64, 1.0, 2, line, sizeof line);
+    check("info line: outside folders merged", strstr(line, "; (outside the game folder) (2) 3003 3.0 ms, customdata") != nullptr);
+
     printf(g_failures ? "FAILED (%d)\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

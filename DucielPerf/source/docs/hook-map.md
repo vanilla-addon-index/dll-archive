@@ -18,11 +18,11 @@ From each DLL's imports and embedded strings (scanner:
 |---|---|---|---|
 | ClassicAPI | MinHook (own copy) | yes (Toolhelp + `SuspendThread`) | 0x764330 (UI update callback), 0x76B2C0 `CSimpleFrame::OnLayerUpdate` (RunnerHook), call site 0x765799, several 0x76B2C0 call sites; replaces Lua globals (`tinsert`, `UpdateAddOnMemoryUsage`...) |
 | ducielperf | MinHook | yes, but batched since 0.9.46 (`hooks: 22 changes applied at once in 1.0 ms`) | ~many: framestats counters, methodcache (0x7020B0 / resolvers), packet stats (0x537AA0), 0x483460 timing, 0x482EA0 worldmarkers... |
-| nampower | hadesmem detours | yes | `OnChatMessage` patch at 0x49DB9F (its log); hook init takes **1.5 s** (22:46:36.513 -> 38.051 on 27 Nov) |
+| nampower | hadesmem detours (until 4.x; **MinHook since 5**, see section 8) | yes | `OnChatMessage` patch at 0x49DB9F (its log); hook init takes **1.5 s** (22:46:36.513 -> 38.051 on 27 Nov) |
 | perf_boost | hadesmem detours | yes | 0x483460 scene (detour), 0x68414D (6-byte jump to 0x1001FDC0) |
 | SuperWoWhook | own detours (`WriteProcessMemory`) | yes | not documented; static refs to 0x49DB9F, 0x768ED0 |
 | VanillaHelpers, VanillaMultiMonitorFix, AuctionQueryThrottle | `VirtualProtect` + Toolhelp/`SuspendThread` (MinHook-like) | yes | few targets (30 / 4 / 30 static refs) |
-| UnitXP_SP3 | `VirtualProtect` only | no | 2 static refs |
+| UnitXP_SP3 | `VirtualProtect` only (UPX-packed); **MinHook since v91**, 21 hooks, not packed (section 8) | no | 2 static refs |
 
 Six DLLs carry their own thread-pausing hook engine. Each pause walks every
 thread (DucielPerf measured ~250 ms for one-by-one enables, see
@@ -539,6 +539,9 @@ frame at its first `OnShow` instead of at load.
 
 ### 7.3 UnitXP_SP3
 
+*Before v91 (the build of 23 Sep). Since v91 UnitXP no longer replaces the
+math functions below and is not packed: see section 8.*
+
 **Unpacked** from memory (`capi_dump=1`, `Logs\UnitXP_SP3.mem`, base
 0x68AD0000 in that session; UPX 4.22, LZMA). It installs **36 detours in
 WoW.exe** with its own installer (+0x389E0; target, detour and the slot for the
@@ -642,6 +645,78 @@ and other users of the same hash).
 | 4 | totems module on a paladin: 1.3-3 ms per roster / spell change | disable the module | player |
 | 5 | `CHAT_MSG_ADDON` through pfUI's registry: 3.3 ms/s | plain frame for updatenotify | pfUI change |
 | 6 | UnitXP: client math moved into UnitXP, ~16 ms/s | none needed (replaced work); a float version | UnitXP author |
+
+## 8. nampower 5 and UnitXP v94 (14 Dec 2026)
+
+Deployed on 14 Dec 2026 at 01:30 (backups of the old ones in
+`D:\OctoWoW\dll-backups\*.20261214-013004`). Checked on the DLL files
+(`D:\OctoWoW\dll`), not in a running game: both carry MinHook's
+instruction-length table (hde32; the old nampower did not), and their hook
+records in `.data` give the targets below (scripts outside the repo, in
+`C:\tmp\claudex\classicapi125-fix\tools`: `hookrecs.py`, `refctx.py`).
+
+**UnitXP_SP3 v94** (482,304 bytes, PE date 11 Dec 2026): MinHook, no UPX
+(plain `.text`/`.rdata`/`.data` sections; the build of 23 Sep was 185,344
+bytes, UPX). **21 hooks**, each record named by UnitXP itself. None of the
+~20 math replacements of section 7.3 (0x7BCA80, 0x7BCAE0, 0x7BC6A0...) is
+left: their time in sections 6 and 7 is back in the client. The interpolation
+0x5B7BB0 is still hooked.
+
+| Address | UnitXP's name | Also hooked by |
+|---|---|---|
+| 0x402350 | `InitializeGlobal` | |
+| 0x41F9B0 | `EventPostClose` | |
+| 0x420F70 | `ContextUpdateFrameTime` | |
+| 0x42A320 | `CheckFunctionPointer` (Lua protection check) | ClassicAPI, perf_boost, nampower |
+| 0x4586B0 | `SetWeatherAmbience` | |
+| 0x482D70 | `CGWorldFrame::RenderCallback` | ducielperf (framestats) |
+| 0x511BC0 | `CCamera::OnFrame` | ducielperf |
+| 0x517350 | `Script::UnitXP` | |
+| 0x51C760 | `ScanAddOns` | ClassicAPI, nampower 5 |
+| 0x592430 | `CGxDevice::PresentFrame` | |
+| 0x599900 | the D3D resource release | |
+| 0x5A1680 | `CGxDeviceD3d::BeginFrame` | |
+| 0x5A17A0 | `CGxDeviceD3d::EndScene` (`SceneEnd`) | ducielperf (framestats) |
+| 0x5A4810 | `TgaSave` | |
+| 0x5B7BB0 | `CosineInterpolate` | |
+| 0x6086E0 | `CGUnit_C::UpdateNamePlate` | |
+| 0x648620 | `SFile::Load` | ClassicAPI, nampower 5, ducielperf (files) |
+| 0x648A30 | `SFileExistsEx` | ClassicAPI, nampower 5, ducielperf (loadtime, 1.2) |
+| 0x672170 | `TraceWorldSegment` (world intersect) | |
+| 0x67BAF0 | `SetWeather` | |
+| 0x6C73F0 | `PLAYERNAMEDESC::AddWorldText` | |
+
+**nampower 5.0.2** (457,216 bytes, PE date 13 Dec 2026; 4.x was 1,058,816):
+MinHook, about 55 hook records. Against the 4.x build it replaced:
+
+- no longer hooks `SceneEnd` 0x5A17A0 nor `SetCVar` 0x488C10 (the Lua
+  function: the `SetCVar` entry of WoW.exe's script table at 0x83DEF0; in
+  section 6 it is the "(not named)" 0x488C10 under nampower);
+- hooks `UIRenderRoot` 0x764330 (the UI update callback, also ClassicAPI's
+  `UIRenderRoot_h` and DucielPerf framestats' 0x765650 under it),
+  `SFileExistsEx` 0x648A30, `SFile::Load` 0x648620 and `ScanAddOns`
+  0x51C760 (all also hooked by ClassicAPI and UnitXP v94);
+- still hooks `SetRaidTarget` 0x4BBEC0 (its `NP_EnableLocalSetRaidTarget`)
+  and still names the chat handler 0x49DB9F;
+- replaces `Region:GetName` 0x7A1390, with two `VirtualQuery` per call: since
+  1.2 its `VirtualQuery` import leads to ducielperf.dll (`np_ptrcheck`,
+  [nampower-ptrcheck.md](nampower-ptrcheck.md)).
+
+**What DucielPerf does about them (1.2).** Two DucielPerf hooks checked
+the client's first bytes and found another DLL's jump instead (0x648A30 already
+went to ClassicAPI in the dump of 14 Dec 01:21, before nampower 5 and UnitXP
+v94; 0x4BBEC0 to a nampower 4 stub):
+`perf: UI load timing: no file check split (unexpected bytes)` (0x648A30) and
+`worldmarkers: SetRaidTarget 0x4BBEC0 has unexpected bytes (another DLL?)`.
+Both now accept a prologue that starts with a jump out of WoW.exe followed by
+padding and the client's bytes (`src/modules/prologue_core.h`), hook on top of
+it, and log `... already detoured by another DLL (jump to ...)`. MinHook copies
+that jump into the trampoline: ours runs, then theirs, then the client's, in
+either load order. For `SetRaidTarget`, chaining rather than leaving it to
+nampower: DucielPerf's solo icons do not depend on nampower's
+`NP_EnableLocalSetRaidTarget` setting nor on the order in `dlls.txt`. Solo, the
+outer detour sets the icon and returns; in a group both pass the call to the
+game's. Host test: `tests/test_prologue.cpp`.
 
 ## Tools used (outside the repo)
 

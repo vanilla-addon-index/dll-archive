@@ -20,6 +20,9 @@
 use crate::config::Settings;
 use std::path::Path;
 
+#[expect(clippy::approx_constant, reason = "Match the four-decimal FoV used by the client settings")]
+const DEFAULT_FOV: f64 = 1.5708;
+
 /// One patch: what to do when building the exe. `None` = leave the game default.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tweaks {
@@ -49,7 +52,7 @@ impl Tweaks {
     pub fn from_settings(s: &Settings) -> Self {
         let t = &s.tweaks;
         Self {
-            fov: ((t.fov - 1.5708).abs() >= 0.0001).then(|| f32_of(t.fov)),
+            fov: ((t.fov - DEFAULT_FOV).abs() >= 0.0001).then(|| f32_of(t.fov)),
             farclip: (t.farclip != 777).then(|| f32_of(t.farclip)),
             frill_distance: (t.frill != 70).then(|| f32_of(t.frill)),
             nameplate_distance: (t.nameplate != 20).then(|| f32_of(t.nameplate)),
@@ -219,7 +222,7 @@ mod tests {
     #[test]
     fn game_defaults_are_left_alone() {
         let mut s = Settings::default();
-        s.tweaks.fov = 1.5708;
+        s.tweaks.fov = DEFAULT_FOV;
         (s.tweaks.farclip, s.tweaks.frill, s.tweaks.nameplate, s.tweaks.sound_channels, s.tweaks.max_camera) = (777, 70, 20, 12, 50);
         let t = Tweaks::from_settings(&s);
         assert_eq!((t.fov, t.farclip, t.sound_channels, t.max_camera_distance), (None, None, None, None));
@@ -236,7 +239,7 @@ mod tests {
                 a.extend([flag.to_string(), value]);
             }
         };
-        opt((t.fov - 1.5708).abs() < 0.0001, "--fov", t.fov.to_string(), "--no-fov");
+        opt((t.fov - DEFAULT_FOV).abs() < 0.0001, "--fov", t.fov.to_string(), "--no-fov");
         opt(t.farclip == 777, "--farclip", t.farclip.to_string(), "--no-farclip");
         opt(t.frill == 70, "--frilldistance", t.frill.to_string(), "--no-frilldistance");
         opt(t.nameplate == 20, "--nameplatedistance", t.nameplate.to_string(), "--no-nameplatedistance");
@@ -280,7 +283,7 @@ mod tests {
         let mut s = Settings::default();
         s.tweaks.fov = 2.1235;
         cases.push(s.clone()); // the defaults
-        for fov in [1.5708, 1.925, 2.2689, 2.5307, 1.9106, 2.0943, 2.7144] {
+        for fov in [DEFAULT_FOV, 1.925, 2.2689, 2.5307, 1.9106, 2.0943, 2.7144] {
             let mut c = s.clone();
             c.tweaks.fov = fov;
             cases.push(c);
@@ -335,7 +338,7 @@ mod tests {
     }
     #[test]
     fn rejects_wrong_files() {
-        assert!(patch(&mut vec![0u8; 100], &Tweaks::from_settings(&Settings::default())).is_err());
+        assert!(patch(&mut [0u8; 100], &Tweaks::from_settings(&Settings::default())).is_err());
         let mut exe = blank();
         let mut t = Tweaks::from_settings(&Settings::default());
         t.sound_channels = Some(1000);

@@ -498,7 +498,7 @@ struct FileInfo {
     uint64_t mark_us[MAX_MARKS];
     uint32_t mark_id[MAX_MARKS];
     char mark_name[MAX_MARKS][32]; // a start mark's name (boss), "" if none
-    char character[48], zone[64]; // the first character note, the last zone note
+    char character[48], zone[64]; // the first character note; the zone the recording started in
 };
 
 inline void copyNote(char *out, size_t cap, const uint8_t *p, uint32_t n) {
@@ -507,6 +507,12 @@ inline void copyNote(char *out, size_t cap, const uint8_t *p, uint32_t n) {
     out[n] = 0;
 }
 
+// The zone a recording started in: its first zone note (the addon writes one at each zone
+// change) that was not replaced within ZONE_SETTLE_US. In the first polls after a loading
+// screen the client still gives the zone left (a raid recording: "Blackrock Mountain", then
+// "Blackwing Lair" 0.1 s later).
+constexpr uint64_t ZONE_SETTLE_US = 5000000;
+
 inline FileInfo scanFile(const uint8_t *d, size_t n) {
     FileInfo fi;
     memset(&fi, 0, sizeof fi);
@@ -514,6 +520,8 @@ inline FileInfo scanFile(const uint8_t *d, size_t n) {
     Reader rd;
     if (!rd.open(d, n)) return fi;
     fi.ok = true;
+    uint64_t zone_us = 0; // when fi.zone was noted
+    bool zone_settled = false;
     Rec r;
     while (rd.next(r)) {
         fi.last_us = r.us;
@@ -541,8 +549,12 @@ inline FileInfo scanFile(const uint8_t *d, size_t n) {
         case REC_NOTE:
             if (r.size >= 1 && r.body[0] == NOTE_CHARACTER && !fi.character[0])
                 copyNote(fi.character, sizeof fi.character, r.body + 1, r.size - 1);
-            if (r.size >= 1 && r.body[0] == NOTE_ZONE) // the last one: where a raid recording ends up
-                copyNote(fi.zone, sizeof fi.zone, r.body + 1, r.size - 1);
+            if (r.size > 1 && r.body[0] == NOTE_ZONE && !zone_settled) { // an empty one says nothing
+                if (fi.zone[0] && r.us - zone_us >= ZONE_SETTLE_US)
+                    zone_settled = true;
+                else
+                    copyNote(fi.zone, sizeof fi.zone, r.body + 1, r.size - 1), zone_us = r.us;
+            }
             break;
         case REC_INPUT:
             fi.inputs++;
@@ -1452,6 +1464,90 @@ struct WorldTracker {
         std::stable_sort(mv.begin(), mv.end(), [](const WorldMsg &a, const WorldMsg &b) { return a.us < b.us; });
         out.insert(out.end(), mv.begin(), mv.end());
         return out;
+    }
+};
+
+// --- A save state read a slice at a time (1.2) -----------------------------------------------
+//
+// A watch replay's rewind reads the recording from its world entry up to the target
+// (WorldTracker, compressed updates inflated): 160-300 ms for the raid recordings of
+// 7-11 Dec 2026, all of it inside the click on the replay bar (DucielReplay_Control),
+// so every rewind was a freeze. SnapshotBuild reads the same records in the same order,
+// a few at a time (step), so the replay spreads the reading over frames.
+// With a save state (snap): every record up to `at`, then the state is taken (msgs), then
+// on up to `created_until` only to know what the seconds played fast after it create.
+// Without (or when the recording has no world entry before `at`: ok false), only `created`
+// from `from` up to `created_until` (what the world played from the entry creates again).
+// `created` collects every object a create block makes from `from` on (clearLiveObjects
+// keeps those alive).
+struct SnapshotBuild {
+    WorldTracker w;
+    Reader r;
+    Rec x;
+    size_t pos = 0;
+    uint64_t at = 0, created_until = 0;
+    bool snap = false;   // a save state is wanted
+    bool taking = false; // still before `at`
+    bool done = false;
+    bool ok = false;     // done: the save state is in msgs (snap), or created is complete (!snap)
+    std::unordered_set<uint64_t> created;
+    std::vector<WorldMsg> msgs; // the save state
+    uint32_t osms = 0;          // the recording client's clock at the state's moment
+    size_t entry_pos = 0;       // the world entry the state belongs to (fed first)
+    size_t resume_pos = 0;      // the first record after `at`
+    uint32_t objects = 0, moves = 0, state = 0, errors = 0, records = 0; // at the state, for the log
+    uint32_t steps = 0;
+
+    void start(const uint8_t *data, size_t size, size_t from, InflateFn inflate, bool want_snap, uint64_t at_us,
+               uint64_t created_until_us) {
+        w = WorldTracker();
+        w.inflate = inflate;
+        r.data = data, r.size = size, r.pos = from;
+        memset(&x, 0, sizeof x);
+        pos = from;
+        snap = taking = want_snap;
+        at = at_us, created_until = created_until_us;
+        done = ok = false;
+        created.clear();
+        msgs.clear();
+        osms = 0, entry_pos = resume_pos = 0;
+        objects = moves = state = errors = records = steps = 0;
+    }
+
+    // Reads at most n records; true once done.
+    bool step(uint32_t n) {
+        if (done) return true;
+        steps++;
+        w.created = &created; // (here: the object may have been moved since start)
+        for (; n; n--) {
+            bool got = r.next(x);
+            if (taking) {
+                if (got && x.us <= at) {
+                    w.feed(x, pos);
+                    pos = r.pos;
+                    continue;
+                }
+                taking = false; // x: the first record after `at`, if any
+                if (!w.have_entry) return finish(false);
+                msgs = w.snapshot();
+                osms = w.last_osms, entry_pos = w.entry_pos, resume_pos = pos;
+                objects = (uint32_t)w.objs.size(), moves = (uint32_t)w.moves.size();
+                state = (uint32_t)(w.state.size() + w.cooldowns.size());
+                errors = w.errors, records = w.records;
+                ok = true;
+            }
+            if (!got || x.us > created_until) return finish(true);
+            w.feed(x, pos);
+            pos = r.pos;
+        }
+        return false;
+    }
+
+    bool finish(bool good) {
+        done = true;
+        ok = good;
+        w = WorldTracker(); // the tracker's maps are not needed any more
+        return true;
     }
 };
 

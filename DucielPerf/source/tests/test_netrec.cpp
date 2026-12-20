@@ -5,9 +5,11 @@
 #include <string.h>
 
 #include <map>
+#include <string>
 #include <vector>
 
 #include "../src/modules/netrec_core.h"
+#include "../src/modules/replayclock_core.h"
 #include "libdeflate.h"
 
 using namespace netrec;
@@ -359,6 +361,32 @@ int main() {
                                   near(fi.mark_us[1], 40.0) && fi.mark_id[1] == MARK_STOP);
         check("scan: notes", strcmp(fi.character, "Ducie") == 0 && strcmp(fi.zone, "Molt") == 0);
         check("scan: not a recording", !scanFile(f.d.data(), 8).ok);
+    }
+
+    {   // The zone of a recording is the one it started in.
+        auto zoneOf = [](std::initializer_list<std::pair<uint64_t, const char *>> notes) {
+            File f;
+            f.packet(0, SMSG_NEW_WORLD);
+            for (const auto &n : notes) {
+                std::vector<uint8_t> b(1 + strlen(n.second));
+                b[0] = NOTE_ZONE;
+                memcpy(b.data() + 1, n.second, b.size() - 1);
+                f.rec(REC_NOTE, n.first, b.data(), (uint32_t)b.size());
+            }
+            return std::string(scanFile(f.d.data(), f.d.size()).zone);
+        };
+        check("zone: a raid recording ended outside",
+              zoneOf({{100000, "Blackwing Lair"}, {4197000000ull, "Blackrock Mountain"}}) == "Blackwing Lair");
+        check("zone: the zone left, noted right after the loading screen, is not it",
+              zoneOf({{100000, "Blackrock Mountain"}, {210000, "Blackwing Lair"}, {3885000000ull, "Blackrock Mountain"}}) ==
+                  "Blackwing Lair");
+        check("zone: several notes in the first seconds, the one that stays",
+              zoneOf({{100000, "Blackrock Mountain"}, {4000000, "Blackrock Spire"}, {8000000, "Blackwing Lair"},
+                      {60000000, "Orgrimmar"}}) == "Blackwing Lair");
+        check("zone: an empty note is skipped",
+              zoneOf({{100000, ""}, {9000000, "Molten Core"}, {20000000, ""}, {30000000, "Orgrimmar"}}) == "Molten Core");
+        check("zone: a single note, a very short recording", zoneOf({{100000, "Onyxia's Lair"}}) == "Onyxia's Lair");
+        check("zone: no note", zoneOf({}) == "");
     }
 
     {   // Inputs.
@@ -737,6 +765,150 @@ int main() {
                                                             again.objs[N].vals[0x16] == 900 && again.moves.size() == 1);
     }
 
+    {   // 1.2: a rewind's save state read a slice at a time gives what the one-go reading gave.
+        File f;
+        auto put = [&](const std::vector<uint8_t> &m, uint64_t us) {
+            std::vector<uint8_t> b(8 + m.size());
+            put32(&b[0], (uint32_t)(us / 1000)), put32(&b[4], (uint32_t)(us / 1000) + 7);
+            memcpy(&b[8], m.data(), m.size());
+            f.rec(REC_PACKET, us, b.data(), (uint32_t)b.size());
+        };
+        Buf login;
+        login.u16(SMSG_LOGIN_VERIFY_WORLD).u32(409).f(1).f(2).f(3).f(0);
+        put(login.b, 0);
+        const uint64_t S = 1000000;
+        // 300 units over 5 minutes: created, updated, moved, some out of range, some created
+        // inside compressed updates; a frame record now and then.
+        for (uint32_t i = 0; i < 300; i++) {
+            uint64_t g = 0xF130000F2A000000ull + i, t = (uint64_t)i * S;
+            Buf inner;
+            inner.u32(1).u8(0).u8(3).pguid(g).u8(3).bytes(livingMovement((float)i, 6)).bytes(
+                valuesBlock({{0, (uint32_t)g}, {0x16, 100 + i}}));
+            if (i % 3 == 0) {
+                Buf cu;
+                cu.u16(SMSG_COMPRESSED_UPDATE_OBJECT).u32((uint32_t)inner.b.size()).bytes(zlibStored(inner.b));
+                put(cu.b, t + 1000);
+            } else {
+                Buf u = updateHeader(1);
+                u.u8(3).pguid(g).u8(3).bytes(livingMovement((float)i, 6)).bytes(valuesBlock({{0, (uint32_t)g}, {0x16, 100 + i}}));
+                put(u.b, t + 1000);
+            }
+            Buf v = updateHeader(1);
+            v.u8(0).pguid(g).bytes(valuesBlock({{0x16, 50 + i}}));
+            put(v.b, t + 300000);
+            Buf mv;
+            mv.u16(SMSG_MONSTER_MOVE).pguid(g).f((float)i).f(6).f(10).u32(i).u8(1);
+            put(mv.b, t + 500000);
+            if (i % 7 == 0 && i > 10) {
+                Buf oor = updateHeader(1);
+                oor.u8(4).u32(1).pguid(g - 10);
+                put(oor.b, t + 700000);
+            }
+            Buf a;
+            a.u16(SMSG_UPDATE_AURA_DURATION).u8((uint8_t)(i % 5)).u32(1000 * i);
+            put(a.b, t + 800000);
+            if (i % 10 == 0) f.frame((t + 900000) / 100000, FRAME_IN_WORLD);
+        }
+        // The one-go reading (buildSnapshot before 1.2, its loop as it was).
+        struct Ref {
+            std::vector<WorldMsg> msgs;
+            std::unordered_set<uint64_t> created;
+            size_t resume = 0, entry = 0;
+            uint32_t osms = 0;
+            bool ok = false;
+        };
+        auto oneGo = [&](uint64_t at, uint64_t until) {
+            Ref o;
+            WorldTracker w;
+            w.inflate = inflateFn;
+            w.created = &o.created;
+            Reader r;
+            r.open(f.d.data(), f.d.size());
+            Rec x;
+            size_t pos = r.pos;
+            bool past = false;
+            while (r.next(x)) {
+                if (x.us > at) {
+                    past = true;
+                    break;
+                }
+                w.feed(x, pos);
+                pos = r.pos;
+            }
+            if (!w.have_entry) return o;
+            o.ok = true;
+            o.msgs = w.snapshot();
+            o.osms = w.last_osms, o.resume = pos, o.entry = w.entry_pos;
+            if (past && x.us <= until) {
+                w.feed(x, pos);
+                while (r.next(x) && x.us <= until) w.feed(x, pos);
+            }
+            return o;
+        };
+        auto same = [](const std::vector<WorldMsg> &a, const std::vector<WorldMsg> &b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); i++)
+                if (a[i].us != b[i].us || a[i].tick != b[i].tick || a[i].osms != b[i].osms || a[i].bytes != b[i].bytes)
+                    return false;
+            return true;
+        };
+        uint64_t at = 200 * S + 400000, until = at + 3 * S;
+        Ref ref = oneGo(at, until);
+        check("save state reference: a world to rebuild", ref.ok && ref.msgs.size() > 3 && ref.created.size() >= 200);
+        for (uint32_t slice : {UINT32_MAX, 64u, 1u}) {
+            SnapshotBuild b;
+            b.start(f.d.data(), f.d.size(), HEADER_BYTES, inflateFn, true, at, until);
+            uint32_t frames = 0;
+            while (!b.step(slice)) frames++;
+            char what[96];
+            snprintf(what, sizeof what, "save state in slices of %u records: the same messages", slice);
+            check(what, b.done && b.ok && same(b.msgs, ref.msgs));
+            snprintf(what, sizeof what, "slices of %u: same created objects, entry, resume point, clock", slice);
+            check(what, b.created == ref.created && b.entry_pos == ref.entry && b.resume_pos == ref.resume &&
+                            b.osms == ref.osms && b.objects > 0 && b.records > 0);
+            if (slice == 1) check("slices of 1 record: one step per record", frames > 500 && b.steps == frames + 1);
+            if (slice == UINT32_MAX) check("all at once: one step", frames == 0);
+        }
+        {   // Without a save state: only the objects created from the entry up to the target.
+            std::unordered_set<uint64_t> want;
+            WorldTracker w;
+            w.inflate = inflateFn;
+            w.created = &want;
+            Reader r;
+            r.open(f.d.data(), f.d.size());
+            Rec x;
+            size_t pos = r.pos;
+            while (r.next(x) && x.us <= 15 * S) w.feed(x, pos);
+            SnapshotBuild b;
+            b.start(f.d.data(), f.d.size(), HEADER_BYTES, inflateFn, false, 0, 15 * S);
+            while (!b.step(5)) {
+            }
+            check("no save state: the created objects only", b.ok && b.msgs.empty() && b.created == want &&
+                                                                 want.size() == 15);
+        }
+        {   // A recording without a world entry before `at`: no save state (the replay plays from the entry).
+            File g;
+            Buf u = updateHeader(1);
+            u.u8(3).pguid(5).u8(3).bytes(livingMovement(1, 2)).bytes(valuesBlock({{0, 5u}}));
+            std::vector<uint8_t> b0(8 + u.b.size());
+            memcpy(&b0[8], u.b.data(), u.b.size());
+            g.rec(REC_PACKET, 1000, b0.data(), (uint32_t)b0.size());
+            SnapshotBuild b;
+            b.start(g.d.data(), g.d.size(), HEADER_BYTES, inflateFn, true, 50 * S, 53 * S);
+            check("no entry: done, no save state", b.step(64) && b.done && !b.ok && b.msgs.empty());
+            check("a finished build stays finished", b.step(64) && b.steps == 1);
+        }
+        {   // Started again (a second seek while one is read): nothing of the first stays.
+            SnapshotBuild b;
+            b.start(f.d.data(), f.d.size(), HEADER_BYTES, inflateFn, true, 290 * S, 293 * S);
+            for (int i = 0; i < 20; i++) b.step(16);
+            b.start(f.d.data(), f.d.size(), HEADER_BYTES, inflateFn, true, at, until);
+            while (!b.step(100)) {
+            }
+            check("started again: the new target's state", b.ok && same(b.msgs, ref.msgs) && b.created == ref.created);
+        }
+    }
+
     {   // Frame time histogram.
         FrameHist h;
         memset(&h, 0, sizeof h);
@@ -1102,6 +1274,134 @@ int main() {
         check("effects: a drop that does not unlink stops the walk", n == 1 && calls == 1);
         check("effects: the client's list addresses", fxlists::TIMED == 0xC4DEC8 && fxlists::FINISHED == 0xC4DEE4 &&
                                                           fxlists::VISUALS_B == 0xC4DE2C);
+    }
+
+    printf("The client's clock across replays (1.2)\n");
+    {
+        replayclock::Clock c{};
+        uint32_t real = 1000000;
+        int64_t rec = 0;
+        auto at = [&]() { c.calls = 0; return c.now(real, [&] { return rec; }); };
+        c.start(real);
+        check("first replay: starts from the PC's clock", at() == real);
+        rec = 50000;
+        c.follow(rec);
+        check("follow: no jump", at() == 1000000);
+        rec += 90000; // a seek of 90 s, played in 2 s
+        real += 2000;
+        uint32_t seek = at();
+        check("seek: the clock runs ahead", seek == 1090000 && c.aheadMs(real) == 88000);
+        c.letGo(); // Leave
+        real += 10000;
+        uint32_t left = at();
+        check("after Leave: real speed, still ahead", left == 1100000 && c.aheadMs(real) == 88000);
+        // The main loop reads the clock at the frame's start and sleeps until that + 1 ms: a clock
+        // put back in between is a sleep of the whole difference.
+        uint32_t frame_start = at();
+        c.start(real); // the second replay of the process, in the click
+        uint32_t after = at();
+        check("second replay: the clock does not go back", (int32_t)(after - frame_start) >= 0);
+        check("second replay: the main loop's sleep stays short", (int32_t)(frame_start + 1 - after) <= 1);
+        real += 5000; // the map loads
+        check("second replay: real speed while loading", at() == after + 5000);
+        rec = 7000; // another recording, its own times
+        c.follow(rec);
+        rec += 16;
+        real += 16;
+        check("second replay: follows its recording", at() == after + 5016);
+        real += 600000; // a pause of 10 minutes: behind, or less ahead
+        uint32_t paused = at();
+        check("pause: stands still", paused == after + 5016 && c.aheadMs(real) < 0);
+        c.letGo();
+        c.start(real);
+        check("third replay, after a long pause: no jump either way", at() == paused);
+        // Ticks wrap around at 49.7 days.
+        replayclock::Clock w{};
+        real = 0xFFFFFF00u;
+        w.start(real);
+        real += 0x200;
+        check("tick wrap-around", w.now(real, [] { return (int64_t)0; }) == 0x100);
+        // A busy loop on the clock gets a moving one.
+        rec = 0;
+        c.follow(rec);
+        c.calls = replayclock::Clock::BUSY_CALLS;
+        uint32_t b0 = c.last, b1 = c.now(real, [&] { return rec; }), b2 = c.now(real, [&] { return rec; });
+        check("busy wait: one ms per call", b1 == b0 + 1 && b2 == b0 + 2 && c.spins == 1);
+    }
+
+    printf("The connection's ping in a replay (1.3.1)\n");
+    {
+        // The client's timer (0x537FF0): a ping when the clock is 30 s past the last one. The
+        // server (MaNGOS, WorldSocket::HandlePing): a ping under 27 s after the previous one
+        // counts, one that is not starts the count again, more than 10 closes the connection.
+        struct Link {
+            replayclock::Clock c{};
+            replayclock::PingThreads pt{};
+            uint32_t real = 5000000, last = real, sent_real = real;
+            int64_t rec = 0;
+            bool fixed;
+            uint32_t pings = 0, quick = 0, worst = 0, gap_min = 0xFFFFFFFF, gap_max = 0;
+            explicit Link(bool f) : fixed(f) {
+                c.start(real);
+                c.follow(rec);
+            }
+            uint32_t osTime(uint32_t thread) { // netrec.cpp's osTimeDetour; 1 = the main thread
+                if (pt.in(thread)) return real;
+                if (thread != 1) return c.last;
+                c.calls = 0;
+                return c.now(real, [&] { return rec; });
+            }
+            void timer() { // the network thread, 2
+                if (fixed) last = replayclock::lastPing(last, real), pt.tid[replayclock::PingThreads::TIMER] = 2;
+                if ((int32_t)(osTime(2) - 30000 - last) >= 0) {
+                    last = osTime(2);
+                    uint32_t gap = real - sent_real;
+                    quick = gap < 27000 ? quick + 1 : 0;
+                    if (quick > worst) worst = quick;
+                    if (gap < gap_min) gap_min = gap;
+                    if (gap > gap_max) gap_max = gap;
+                    sent_real = real, pings++;
+                }
+                pt.tid[replayclock::PingThreads::TIMER] = 0;
+            }
+            void run(uint32_t ms, double speed) {
+                for (uint32_t t = 0; t < ms; t += 100) {
+                    real += 100, rec += (int64_t)(100 * speed);
+                    osTime(1);
+                    timer();
+                }
+            }
+            void jumps(int n) { // +30 s, less than a second apart
+                for (int i = 0; i < n; i++) rec += 30000, run(900, 1);
+            }
+        };
+        Link old(false), now(true);
+        old.jumps(14), now.jumps(14);
+        check("up to 1.3: +30 s jumps 0.9 s apart are a ping each, the server closes", old.worst > 10 && old.pings >= 13);
+        now.run(120000, 1);
+        check("now: the pings stay 30 s apart", now.pings == 4 && now.gap_min == 30000 && now.gap_max == 30000);
+        Link old2(false), now2(true);
+        old2.run(600000, 2), now2.run(600000, 2);
+        check("up to 1.3: ten minutes at x2 close the connection too", old2.worst > 10 && old2.gap_max <= 15100);
+        check("now: x2 changes nothing", now2.pings == 20 && now2.worst == 0);
+        Link old3(false), now3(true);
+        old3.run(300000, 0), now3.run(300000, 0);
+        check("a pause: pings go on (none up to 1.3)", old3.pings == 0 && now3.pings == 10);
+        // A connection made after a replay notes its time on the clock left ahead by the jumps.
+        Link re(true);
+        re.jumps(40);
+        re.c.letGo();
+        re.last = re.osTime(1);
+        bool ahead = (int32_t)(re.last - re.real) > 1000000;
+        re.pings = 0;
+        re.run(65000, 1);
+        check("a connection made after a replay: pings from the first 30 s on", ahead && re.pings == 2);
+        // The marks are per thread: the main thread keeps the replay's clock meanwhile.
+        re.pt.tid[replayclock::PingThreads::PONG] = 2;
+        check("only the thread in the ping code gets the PC's clock",
+              re.osTime(2) == re.real && re.osTime(1) != re.real && re.osTime(3) == re.c.last && !re.pt.in(0));
+        check("the last ping's time across the tick wrap-around",
+              replayclock::lastPing(0x10, 0xFFFFFFF0u) == 0xFFFFFFF0u && replayclock::lastPing(0xFFFFFFF0u, 0x10) == 0xFFFFFFF0u);
     }
 
     if (g_failures) {

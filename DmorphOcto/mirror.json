@@ -9,35 +9,51 @@
     "url": "https://octowow.st/git/bdot1/DmorphOcto",
     "api": "https://octowow.st/git/api/v1/repos/bdot1/DmorphOcto"
   },
-  "commit": "262333a852aeba0ef1ee42c302c84ffc6860b28a",
+  "commit": "f816d99c455301056cf8c91f078bd46ea920799c",
   "sourceFiles": {
     ".gitattributes.upstream": {
-      "sha256": "af56cd557ebbf4a4ecc8653bf0a4893e7cf3e703dc5be9c4ea2e61d3d982e6bb",
-      "bytes": 40
+      "sha256": "f57a3a7db7c272e601006a12694a8501e8dc7adca2c2f2e8d079542e30c951b5",
+      "bytes": 109
     },
     ".gitignore.upstream": {
-      "sha256": "acdc730d67a98397007a4ce9327e567c8532dc2c863f80587dca6be5a930341b",
-      "bytes": 227
+      "sha256": "62461201ebb4e785ceef03cdb9175c5eb05ea292eb904916bc94894026797abc",
+      "bytes": 359
     },
     "Bindings.xml": {
       "sha256": "84f76261dfb63bf8d7fd34df23c1a0fbcfd469ae081aac55b4d7b742162a1665",
       "bytes": 260
     },
-    "CLAUDE.md": {
-      "sha256": "19c5780cad7fe4dbc863f5138cd67143a8eaa49ff7292995f5431cb903dfd838",
-      "bytes": 97701
+    "Dances.lua": {
+      "sha256": "6acc65cb998e557c7e7eb6181fce0178bf69dbad38124a5ddfea54edf1928838",
+      "bytes": 4159
     },
     "Data/CharOptions.lua": {
-      "sha256": "74f4249e20ddd976b270a1afe43618ad46ef6e8e6496086f074aac060b02a683",
-      "bytes": 26504
+      "sha256": "efb415f303d7e27744c621febda5378b52c56f556c3a7aafe41db8ae282b649e",
+      "bytes": 28545
     },
     "Data/ClassicTags.lua": {
       "sha256": "0046157d89432ad17dbc3ffd229c5060ee594821a1a3599260314ff5f95dd171",
       "bytes": 25449
     },
+    "Data/CrashModels.lua": {
+      "sha256": "fa346467bd140e8061e92b50c6c07c1e0b0c47a12c8975986a5dcb3ed3d1deab",
+      "bytes": 889
+    },
     "Data/Creatures.lua": {
       "sha256": "f73841065ac80945b48e05739eee90d2b243491c7fd6723e54f773f4677703cd",
       "bytes": 270127
+    },
+    "Data/ExtraHidden.lua": {
+      "sha256": "6c2791deb8ca0eccb4e55b6d10de39351ab93c1ee2e5e61b032f4d749c796a1a",
+      "bytes": 847
+    },
+    "Data/ExtraNames.lua": {
+      "sha256": "e42b2be3a06b7078f347311497ca555574e92d9439174929ee8f89ac39614e56",
+      "bytes": 17175
+    },
+    "Data/ExtraWear.lua": {
+      "sha256": "5c1761eb6d46009d3ce6ace65208be92e29482ba2a43abbe770e003353c28fc6",
+      "bytes": 16308
     },
     "Data/Glows.lua": {
       "sha256": "2da1116e89f1a9e3766c6d3161396c0e45bb72a0ebbbb860779464ceac31fc06",
@@ -56,12 +72,12 @@
       "bytes": 272187
     },
     "Data/ItemSets.lua": {
-      "sha256": "deb56c95d6b7f40fca073c19a0b11006159555b83bb1582919138a73f18253f1",
-      "bytes": 21535
+      "sha256": "de1aa4647b3b90a05cdcfed65f23389b18fd08b86c8a9ed916ade035c272554e",
+      "bytes": 21944
     },
     "Data/ItemsExtra.lua": {
-      "sha256": "64a3d6f1aebe62db981eee75f080e4cb5b154542099f13bb95f3ed63301ad144",
-      "bytes": 146218
+      "sha256": "d3acbb92b269682e2e47f7115e9d0f92c949d5c94973c8e77bce63915eb71aa8",
+      "bytes": 293806
     },
     "Data/ItemTypes.lua": {
       "sha256": "381158970b276c6019fe912e10dc4a2e663879230347c1c494a80a1326d61db0",
@@ -72,8 +88,8 @@
       "bytes": 170491
     },
     "Data/ModelFrames.lua": {
-      "sha256": "aeb2330d406239b4a7888a57716a3df88766c8d16677d6c8eb962d37777e8e9f",
-      "bytes": 149368
+      "sha256": "f8503239b5816a8edaeb3727b62ed1c7f8f47f2b04a8a77a61cd8efe0587cf88",
+      "bytes": 149556
     },
     "Data/Models.lua": {
       "sha256": "56475e191aacbf1efc05279900797511cfdbacdf77b1d0a97252564485400b9a",
@@ -84,196 +100,64 @@
       "bytes": 32854
     },
     "Data/PortedFrames.lua": {
-      "sha256": "8dc6175ae6c9a2c61c4ddddd43e015bbaa076c3022e0dfcdfb07ac3c54d1e209",
-      "bytes": 220514
+      "sha256": "7551de3925927e77898683df08fcda0960479d7b2faf76ede5187ebce4a05db6",
+      "bytes": 220515
+    },
+    "Data/SetNamesZh.lua": {
+      "sha256": "a366ed5317613f911a31fd9c395700d2210af59cd16ca720279a341eca0e82f1",
+      "bytes": 129728
+    },
+    "Data/ShotVisuals.lua": {
+      "sha256": "f34b8cf2c7a327f384fc5d09ca7cf68021cb10a146d96b2c5a50e7125645921c",
+      "bytes": 2802
     },
     "Data/Slutmog.lua": {
       "sha256": "b9bc216c5635986c1dd84fe4640d82fb0bffd9a2f809e2fd47735686bd8ba665",
       "bytes": 1907
     },
+    "Data/WeaponDisplays.lua": {
+      "sha256": "491861358f58230b832f7f097e64400ff73d05c50ed084b042eb5a23146599b7",
+      "bytes": 28193
+    },
     "DmorphOcto.lua": {
-      "sha256": "e5710f4493f241dd40f41271ab3037c8e193654e633a3482a1ffded397df64bb",
-      "bytes": 137228
+      "sha256": "54a837a8f34b5ed12d952add6d79d117f3257b2ac941ea41ca89b398317b2d6b",
+      "bytes": 235829
     },
     "DmorphOcto.toc": {
-      "sha256": "154f5682b6174e5646de1836986da614e4fa86543a60c3341cb452bd975f6bf2",
-      "bytes": 1132
+      "sha256": "e61eaaa642ee8e2dc6be58f1b106f8ce0cf98d42b685e0cde2dc2a7d846d7abe",
+      "bytes": 1549
     },
-    "docs/.nojekyll": {
-      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "bytes": 0
-    },
-    "docs/banner.png": {
-      "sha256": "e5ebd595161ff80e9416b2055ae9dddf08e8242e00c5bc456aa5934be29a60fc",
-      "bytes": 1091993
-    },
-    "docs/favourites.jpg": {
-      "sha256": "d1f7eaf0389016b5c0e01c0a67b0fc998f9829055e854960336745c0dbd0d8da",
-      "bytes": 167886
-    },
-    "docs/glows.jpg": {
-      "sha256": "87084a4cfa1559ccb99f19d84b918235d4fdb862aad6e1a0192dcf234588acef",
-      "bytes": 177001
-    },
-    "docs/index.html": {
-      "sha256": "3282a4b5b793d227185bb47997450de197849e266bb41b2f7072ac9ffe179351",
-      "bytes": 21506
-    },
-    "docs/items.jpg": {
-      "sha256": "638075775cdd2394a86bf15e5ca6ef2c295247ccc426fe511dabb4625d530ab4",
-      "bytes": 187194
-    },
-    "docs/models.jpg": {
-      "sha256": "18e58960f5112f9141c7f6ae32a811fbc847a3939462f5e644788eb05541a9a2",
-      "bytes": 169288
-    },
-    "docs/morphs.jpg": {
-      "sha256": "1d10474cb41a85c39da79803f93f5cda16e1de04917e2108683a41edee4b53c7",
-      "bytes": 217064
-    },
-    "docs/mounts.jpg": {
-      "sha256": "0b1f36c256dba43d21dd720be7de6940eabf86107c932706f24bb16b96cfe917",
-      "bytes": 170899
-    },
-    "docs/ported-armour.jpg": {
-      "sha256": "619a69f0a6124b71fec312dbd95af801486847116e6cc0fbe020ffa8a4fc2f7f",
-      "bytes": 114847
-    },
-    "docs/ported-glow.jpg": {
-      "sha256": "c4c7734cce6a656f6c2f5135c3946c0e16de3c29197d10b4e0fa1328fcce6d35",
-      "bytes": 134744
-    },
-    "docs/ported-glow.webp": {
-      "sha256": "bcf8a70f5754368e4aa08a4e8d450749e1d33f978807dbbd5a29a50548cba2ba",
-      "bytes": 196718
-    },
-    "docs/ported-gunner.jpg": {
-      "sha256": "4efc702909e0562c40f70ef97eff74c72fc7e490b8e7675c8286b90fad494efc",
-      "bytes": 103545
-    },
-    "docs/ported-jetbike.jpg": {
-      "sha256": "e953f689b2aeeedb3ed41ecbec8ac47047fab8d6626bd7ed08927c1d1aa3b591",
-      "bytes": 71736
-    },
-    "docs/ported-mount.jpg": {
-      "sha256": "4f6b1049c3f26b5b907ad3a74524aa741398b8982f4a2a053fa5d675e3f5030c",
-      "bytes": 137353
-    },
-    "docs/ported-owl.jpg": {
-      "sha256": "cb8813509f0a0fd9b4bd23af72ccaaa6639031923e10b6eaed7befc33f296b51",
-      "bytes": 101125
-    },
-    "docs/ported-pandaria.jpg": {
-      "sha256": "4e33de3b795295e66465417a420f507e2b47e426e5155a4bbdbec659b40761f0",
-      "bytes": 102557
-    },
-    "docs/races.jpg": {
-      "sha256": "50393823a4bbe389d2ddceb521faa0bb3c23b8200a6b03dc0920d03ce147a63b",
-      "bytes": 179385
-    },
-    "docs/sets.jpg": {
-      "sha256": "928d6b985356504843db11c4d2433402a338280b769d9ff51cda9df68ea5865f",
-      "bytes": 182394
-    },
-    "docs/slutmog.jpg": {
-      "sha256": "047275a2d62244a5db38c84c5ab04d4d317ad489ebbafbb781e980a9c13f9954",
-      "bytes": 181128
-    },
-    "docs/src/banner.html": {
-      "sha256": "098f8e3bbb9abeda4166933ef4870ca684a9fc6926769d04a65c2b56196224ff",
-      "bytes": 7901
-    },
-    "docs/src/hero-group.jpg": {
-      "sha256": "64e56f22c1abfab01558341cd6c449e3973e3c7d04c4467832f24776dac1227a",
-      "bytes": 303231
-    },
-    "docs/src/morph-dragon.jpg": {
-      "sha256": "8412c8762890c16ff5536dc605d2f71235a92854d4e3f34d7ae75cdb736307e2",
-      "bytes": 180372
-    },
-    "docs/src/morph-horse.jpg": {
-      "sha256": "e1f2153f6b342c740ff920ffd45bb744d9a43dfe4d4f4458ecd059cda8352a06",
-      "bytes": 174438
-    },
-    "docs/src/morph-mech.jpg": {
-      "sha256": "fba2cad076412549c8949ef1decc3d79dbcbb22ed3783a00054e06d50070580f",
-      "bytes": 161146
-    },
-    "docs/src/morph-rider.jpg": {
-      "sha256": "93c9e7bd5b3908a8ab40ecf0404ebe4c4d042332be854a319c38ab63203a4f69",
-      "bytes": 153469
-    },
-    "docs/src/morphs.html": {
-      "sha256": "54642a6c2c8db6d884ee0f1b25b984b35b6563247b9b3d167bb2fd35ca23f31f",
-      "bytes": 1951
-    },
-    "docs/src/ported-armour.jpg": {
-      "sha256": "e01044b52d5ec0cffca406f2ffbc99a88bfbeafa5c6b90fcc888207493266e13",
-      "bytes": 170702
-    },
-    "docs/src/ported-glow-sword.jpg": {
-      "sha256": "af16073ec97cb53841c761c233053f8d11e0f3d3fc34a0a89075f9726ff71eec",
-      "bytes": 172763
-    },
-    "docs/src/ported-gunner.jpg": {
-      "sha256": "6c74cfa0738e5845828145a24026471c0ab0057e2f9e3adabe4cde342ea7ea53",
-      "bytes": 206198
-    },
-    "docs/src/ported-jetbike.jpg": {
-      "sha256": "5fc30a6bc1b4f1c6b00b5b6d22fe6f03d7ec51812321c73d0cb49cdc0c0132fa",
-      "bytes": 108938
-    },
-    "docs/src/ported-owl.jpg": {
-      "sha256": "b8217037d82ecaf2e08a3911a549a74b515c555c397455c64f8727ec1f16aacd",
-      "bytes": 116147
-    },
-    "docs/src/ported-pandaria.jpg": {
-      "sha256": "4e33de3b795295e66465417a420f507e2b47e426e5155a4bbdbec659b40761f0",
-      "bytes": 102557
-    },
-    "docs/src/ported-warmachine.jpg": {
-      "sha256": "de896e69fc1352b41dff360dd8157bf3de5e8ea36282aafed9d2c96de0285b28",
-      "bytes": 214755
-    },
-    "docs/src/world-crowd.jpg": {
-      "sha256": "6d005b2e0931109e12dcaa725d386f22b3f27c71d052c1eb91f6dd2b4b233671",
-      "bytes": 168256
-    },
-    "docs/src/world-drake.jpg": {
-      "sha256": "8c795b2915735dbd71b40501b0d3a2742ed4e02c2a3ded8abe5d68ab50814d8a",
-      "bytes": 161151
-    },
-    "docs/src/world-tiger.jpg": {
-      "sha256": "6ade9bf0495207824fa1ffeb78a50ccdd78da586b9cb1c91b506e9c8e571f673",
-      "bytes": 141882
-    },
-    "docs/src/world.html": {
-      "sha256": "254265c4c1301cac4be8e0f96bb6c9c64aed3b0e1a9a0c0ab1d92a5e9f7bdfdc",
-      "bytes": 1948
-    },
-    "docs/wardrobe.jpg": {
-      "sha256": "385b73940f7a84e05e88f8dab6802b2990cf38c72563d8cc9059fbc3287f3c09",
-      "bytes": 148784
-    },
-    "docs/weather.jpg": {
-      "sha256": "bbf8cef631fccf50cbb590ea4b1148811ffa2f6ee37ae6de114c80d2946f8148",
-      "bytes": 164159
-    },
-    "docs/world.jpg": {
-      "sha256": "62917939e026d04fbe06289cff823ea4de9d283004e5023e786dc9a37b181b92",
-      "bytes": 179807
+    "helper/AnimLayer.h": {
+      "sha256": "315dc1a684e72c0e11bff40aa5a1a07f78dbfd6612d30445c75999a5ec3c6e76",
+      "bytes": 11518
     },
     "helper/build.sh": {
       "sha256": "f4513e480d6bf46387a9c402b053b420c9de185019eb45c5c18033a82d2f948b",
       "bytes": 639
     },
+    "helper/CameraShakes.h": {
+      "sha256": "20dcb06acd6e5ccb2a243ad0e4e40cd75d69bfe283852d04bbb1e5617257ed03",
+      "bytes": 10287
+    },
+    "helper/ChainSim.h": {
+      "sha256": "f4b8d50d407765b310787f10f9eea05a7b9a2a65cc6042c8161dd5b879806fb8",
+      "bytes": 7276
+    },
     "helper/DmorphHelper.c": {
-      "sha256": "5b025b98f135e395cc2cf94ca30e6733fd3e6ce6b9e695cbbe0b3973bdc9a64e",
-      "bytes": 47985
+      "sha256": "7260c13c0154be0d54df70073a7344ca7ca34aa63d940d374d8b4b7b8216a1a3",
+      "bytes": 189213
     },
     "helper/DmorphHelper.dll": {
-      "sha256": "af99438bba7bf9e61f9a405f13fb69542885d74aae303001511b174f6fa538b3",
-      "bytes": 44032
+      "sha256": "7cdc452b2acc06b0669f20e34ef3808ddcdd7af123ef0af3b73cf10ac5f84c61",
+      "bytes": 361472
+    },
+    "helper/DmorphMotions.h": {
+      "sha256": "666e579f0c69fe176d02091a3bbb5753199327eae35b39c319e19fc09728aa9b",
+      "bytes": 1300
+    },
+    "helper/gen_motions.c": {
+      "sha256": "8fb610fce71631edfd997f93311f03e3c558704cf3cc5f5eba2bcf7dd23fb5a0",
+      "bytes": 3812
     },
     "helper/minhook/include/MinHook.h": {
       "sha256": "e34bbf7b855c842694f6e3dd78e2d280e99ed9732501e3dc1532a8626a8db8e5",
@@ -331,6 +215,26 @@
       "sha256": "27426751dde36cdd8346469e61cdcca47950b1056a69f21cc63f4b41743faf6a",
       "bytes": 3795
     },
+    "helper/MissileMotions.h": {
+      "sha256": "021bf8191e400af24861313703d556d1ff069e0760975e4b71903b45ec1bfa5d",
+      "bytes": 285345
+    },
+    "helper/MotionScript.h": {
+      "sha256": "3fd12250623d6363ff6caaf2a6f7ae1dcc04ddaf687e47bad3c53cfea3bfe61b",
+      "bytes": 26765
+    },
+    "helper/test_chain.c": {
+      "sha256": "dcc2dfd0077db663ce192c6472ea3100d0901a40527d0511bb74a094a1916fc6",
+      "bytes": 6775
+    },
+    "helper/test_layer.c": {
+      "sha256": "43459dfa7dd19840f156014d28e60c10b25cd0277124d769feac4f6e14260430",
+      "bytes": 6606
+    },
+    "helper/test_motions.c": {
+      "sha256": "d7ed6ae621244a551f8035db29eb90ccbddb93d69151bf8c57484b5547f5a628",
+      "bytes": 9433
+    },
     "HOW TO INSTALL.txt": {
       "sha256": "a6e28df39be0112ff5ba72853c6d7a35ac01655890389cbe83be53464d60e221",
       "bytes": 2096
@@ -338,6 +242,190 @@
     "Install DmorphHelper.bat": {
       "sha256": "06a9355f577e55ee070c077b1bd3ffbb46e3b609d3a934a663fd43e96840c5d6",
       "bytes": 286
+    },
+    "Locale_deDE.lua": {
+      "sha256": "6a59a9b24a2664139be6f94c564bcdded0a8eb989afb07ba985397eb9b7392bc",
+      "bytes": 119076
+    },
+    "Locale_esES.lua": {
+      "sha256": "1c1634c02825c136c3840d0b2e8951f978445d61f454ffb9715454a9c36b51e6",
+      "bytes": 119154
+    },
+    "Locale_frFR.lua": {
+      "sha256": "5cea7820598c01e76212cac0784a8e2d434d0814abde9621f84507d4be82c7e1",
+      "bytes": 120615
+    },
+    "Locale_koKR.lua": {
+      "sha256": "267c514faf997d1d096493567401498f3dcc8499bc5ce857cb0c6e1b375bc79c",
+      "bytes": 121738
+    },
+    "Locale_ruRU.lua": {
+      "sha256": "31651c035359c6dc42402821955564a9fab964190054e7d26fe18f671e8e4cb7",
+      "bytes": 144064
+    },
+    "Locale_zhCN.lua": {
+      "sha256": "1cb9dcd832fd5c4d419ea0d8c5295b9a4cfb4f4730074927c1c646501dd022cb",
+      "bytes": 112762
+    },
+    "Locale_zhTW.lua": {
+      "sha256": "850d24d58ebc106fb5494de944043f8ed8ef0c7fe07401ae667586d7566cfba2",
+      "bytes": 113727
+    },
+    "Locale.lua": {
+      "sha256": "f9e35f3eea5080815a482763725057c41a79b2d88aedadf1c00016e0d2775038",
+      "bytes": 12059
+    },
+    "media/art/banner_home_a.blp": {
+      "sha256": "0c79d3008768049044a84a757be4128fbcfbb611288bfb2ca97ac4d92d41320e",
+      "bytes": 175972
+    },
+    "media/art/banner_home_b.blp": {
+      "sha256": "5b2bc62eb47f4611c50e20e391e591dd73f31bb7c10cbb85bbb7b1cd834fab11",
+      "bytes": 44900
+    },
+    "media/art/banner_page_a.blp": {
+      "sha256": "44eb2d85d8e5c7ec320f24bf6a5a08cd29cf2e6408bf7011ad2a90071accff00",
+      "bytes": 175972
+    },
+    "media/art/banner_page_b.blp": {
+      "sha256": "5b2bc62eb47f4611c50e20e391e591dd73f31bb7c10cbb85bbb7b1cd834fab11",
+      "bytes": 44900
+    },
+    "media/art/banner_sets_a.blp": {
+      "sha256": "76cfdc280119f07914a1bbef08d019c9c69a8900971ca434b077e168c00d1fd4",
+      "bytes": 175972
+    },
+    "media/art/banner_sets_b.blp": {
+      "sha256": "a84d451f5dcb37a0765370683687dd364c45b1510ae05b7a888c39571e15302d",
+      "bytes": 44900
+    },
+    "media/art/banner_swirl.blp": {
+      "sha256": "7ecf1fb46f15bbad9d77dcbc813409738057efd570739e673d7d9645a2bf913e",
+      "bytes": 6692
+    },
+    "media/art/banner1.blp": {
+      "sha256": "6f4f220ced7a8da0f75f8141143366800da3fb923a00f5ace849cf5c457984e3",
+      "bytes": 88612
+    },
+    "media/art/banner2.blp": {
+      "sha256": "3e3755805467a77c32e67869c420c7eefb66db45e3383ea4480acfa53fdadf82",
+      "bytes": 88612
+    },
+    "media/art/exp_icons.blp": {
+      "sha256": "5df8527880f164480f77134a18b0c336f518ea33ddd606f999035334d3217716",
+      "bytes": 88612
+    },
+    "media/art/exp_tiles.blp": {
+      "sha256": "0dd5c181a649850a7801fb97c574878af1a22986681cc3d5a18674870ad3526e",
+      "bytes": 175972
+    },
+    "media/art/logo.blp": {
+      "sha256": "06fecd4b68777b351b7a135ae1131164a803ccec09e36155ecaccef0ac3f6131",
+      "bytes": 175972
+    },
+    "media/art/platform_glow.blp": {
+      "sha256": "7361dd6508e6fdfb86d423db1bc3e11184a7afed040f46796883f9e6a3d0304e",
+      "bytes": 88612
+    },
+    "media/art/platform.blp": {
+      "sha256": "b4b2ae08c0efde580225040f96a4b7bea0187da00ff47338774176ecd6e701ca",
+      "bytes": 88612
+    },
+    "media/art/rune_1.blp": {
+      "sha256": "83248c17b84720405bc6480e1e4f74ce3a21eedd8f4537ac4fc4140619d42e73",
+      "bytes": 88580
+    },
+    "media/art/rune_10.blp": {
+      "sha256": "9fa9be0ae863711c0ac12c782e959d44afad61a25d6ce72003e1972d6d5f9088",
+      "bytes": 88580
+    },
+    "media/art/rune_2.blp": {
+      "sha256": "8ab4025c57f4552659f2ac7c9e39c394da3362915436a4b5a9bdd4c6b829a2a8",
+      "bytes": 88580
+    },
+    "media/art/rune_3.blp": {
+      "sha256": "d782f752df314377e6223bd8b982e766819a16cf44526c140a5d595e8b70c22f",
+      "bytes": 88580
+    },
+    "media/art/rune_4.blp": {
+      "sha256": "e6352e997b73139cb9ba9fc75afedba180de77ca5e0f3f7e40babfc1b80e9680",
+      "bytes": 88580
+    },
+    "media/art/rune_5.blp": {
+      "sha256": "b6718121beb262f27a4934996f65999c131f23a4d6d5814bc01c78774d04a45e",
+      "bytes": 88580
+    },
+    "media/art/rune_6.blp": {
+      "sha256": "04c78e656ffee9f39b2778ce16ead4b145ce20fb4d17a3e2772b2b6e31a5cb94",
+      "bytes": 88580
+    },
+    "media/art/rune_7.blp": {
+      "sha256": "502ab760e2165bdfdde7ac386b4742c3cd2d803f7e632346fbcab6931ea7d2bd",
+      "bytes": 88580
+    },
+    "media/art/rune_8.blp": {
+      "sha256": "d58f9509e2c9c614fb2f7f4a4dee2b9c953f8162505cec07cbf82daafd9aa355",
+      "bytes": 88580
+    },
+    "media/art/rune_9.blp": {
+      "sha256": "b5c892a8531225b804c65ea5da46618c777452724bb382f7a89309666b3d5378",
+      "bytes": 88580
+    },
+    "media/art/rune_glow.blp": {
+      "sha256": "2376b9b6c223e35fd31322c9cefbac29728272b1a48d6c8f4a2205fe40fb3c1b",
+      "bytes": 23044
+    },
+    "media/art/sigil_1.blp": {
+      "sha256": "f85c8f376f52c92bd0fb74477380d6079ee081e72102cd3d9e4aac0b93d43615",
+      "bytes": 88580
+    },
+    "media/art/sigil_10.blp": {
+      "sha256": "f85c8f376f52c92bd0fb74477380d6079ee081e72102cd3d9e4aac0b93d43615",
+      "bytes": 88580
+    },
+    "media/art/sigil_2.blp": {
+      "sha256": "b1539162095bdff58708f44ccf5ae04f399a21db0f9383b0e5d4cafb844ee0fb",
+      "bytes": 88580
+    },
+    "media/art/sigil_3.blp": {
+      "sha256": "cb1c82d00312939e31cccdfe3f285cea868bd8d5bc8f400934059b97c910b241",
+      "bytes": 88580
+    },
+    "media/art/sigil_4.blp": {
+      "sha256": "da9510d6438e342729da73bd883a50c357a5b4444af65d26275eaa63e07ed2c1",
+      "bytes": 88580
+    },
+    "media/art/sigil_5.blp": {
+      "sha256": "b1539162095bdff58708f44ccf5ae04f399a21db0f9383b0e5d4cafb844ee0fb",
+      "bytes": 88580
+    },
+    "media/art/sigil_6.blp": {
+      "sha256": "2fd6feaa900328bf8314c14e70648b0b3cd86c2be09f510eed0913e4e0bd54af",
+      "bytes": 88580
+    },
+    "media/art/sigil_7.blp": {
+      "sha256": "c91a7941f1581c99b952799e583d81bd9d72ebd1af5b4a9e80aa2612bfed6e81",
+      "bytes": 88580
+    },
+    "media/art/sigil_8.blp": {
+      "sha256": "cb1c82d00312939e31cccdfe3f285cea868bd8d5bc8f400934059b97c910b241",
+      "bytes": 88580
+    },
+    "media/art/sigil_9.blp": {
+      "sha256": "da9510d6438e342729da73bd883a50c357a5b4444af65d26275eaa63e07ed2c1",
+      "bytes": 88580
+    },
+    "media/art/skin.blp": {
+      "sha256": "b726e85e6173de9c7f4570a34ed5cf843d75fb1c105df4babad86cba45a78687",
+      "bytes": 88580
+    },
+    "media/fonts/FiraSansCondensed-Regular.ttf": {
+      "sha256": "c67609f14fc9d328442bfffcc31988b0f76e5575cf460fcc1f3dd8e4912fe257",
+      "bytes": 459804
+    },
+    "media/fonts/FiraSansCondensed-SemiBold.ttf": {
+      "sha256": "5a9586bc549d557c415a6a3dc88658b1453d1df661edf811954ebd55776c01cd",
+      "bytes": 488728
     },
     "media/fonts/README.txt": {
       "sha256": "c3d4a9d66451c48b8f00b21f459473df2945053dd6f7cfcca9cb55c040b7cde3",
@@ -351,57 +439,81 @@
       "sha256": "42558a14dd1aed848fe2c2c294cc8a4ffcc36903958d6dcb5e6dfa7154d77bf2",
       "bytes": 456
     },
+    "PvP.lua": {
+      "sha256": "88a97b087fe4aeefc1b3350bbf4f159a137169f3944b75393fdd916579e22f25",
+      "bytes": 47310
+    },
+    "RaceLooks.lua": {
+      "sha256": "1dc3af3664fc9437884fdb25f09f5a0d83d222316ea1df24f83ce97cdd627483",
+      "bytes": 6495
+    },
     "README.md": {
-      "sha256": "585dba18afdc693b7a08674e3e049ac4ff747258c9a8c9338b5717fe309eb170",
-      "bytes": 21458
+      "sha256": "9f43a3b173539ab61de52461e9a77322dc89a175c853a99b89987ea5d88000ce",
+      "bytes": 24300
     },
     "Remove DmorphHelper.bat": {
       "sha256": "8c2459b2bbbd5530720517027d58102ea42570cbfab6eabf98ee937f40911ad0",
       "bytes": 225
     },
     "Share.lua": {
-      "sha256": "dcb9f465960ca5286bce27367ef868f9346bfe8a9ac21e20df02377e53e47316",
-      "bytes": 39603
+      "sha256": "1c21f794e8e375b35d9dfb4cb56c7a5546dbc3850b32afa0ba092d24e4473f06",
+      "bytes": 77691
     },
-    "tests/layout.lua": {
-      "sha256": "ed2b95d58d7458bcdc00e7b1071c06fa3c81ec7ed925c3da8fff3a122cb59dc7",
-      "bytes": 4972
+    "Shop.lua": {
+      "sha256": "b36b9665ba2b2e567ababaf1ca71f7cdf4b8bc6284613c094a558861893e26c3",
+      "bytes": 9283
     },
-    "tests/make_game_fixture.py": {
-      "sha256": "7d78559336fc7f3d909d0b7a5d8993c94e862eba34660331f18155f0d5e49bd5",
-      "bytes": 17474
+    "SkinData.lua": {
+      "sha256": "3c8d55c6e35ff6316390d36941fc59ea8a1a35ef06472b713ece269c05306a9d",
+      "bytes": 1588
     },
-    "tests/mock_wow.lua": {
-      "sha256": "eebb767fef2a57168c693c15ddb3ee977c9138ac865118380c3ba2f1fc4ca10e",
-      "bytes": 24491
+    "Specials.lua": {
+      "sha256": "47e04e79e0c4bcc4e7333fcacc364578179563d87641c4f42b826f458e43e0b5",
+      "bytes": 8930
     },
-    "tests/ported_check.lua": {
-      "sha256": "7a2f664c2064416cf48fc37845ca25747c8f9a687ed9e4c93ebc3888f1018dd4",
-      "bytes": 914
+    "TargetMorph.lua": {
+      "sha256": "3586ea7791cc6135cbbd5f1c74b37171e5f8b063b834e9103d6e6b46d034468e",
+      "bytes": 8850
     },
-    "tests/run_tests.lua": {
-      "sha256": "7f82d1c1c54f92c4adda41cfc6e39d37803c13811db5a846b6edc724e501beee",
-      "bytes": 140255
+    "tools/build_banner.ps1": {
+      "sha256": "34c585aa7611dcf9ea8e6b7ed4dfe9fe4733196ba814722b2e86a7673141b727",
+      "bytes": 13949
     },
     "tools/build_data.py": {
       "sha256": "978e34d482d4098392bb20bdbc0676cc28efbed464803d4b39c77730154eb82c",
       "bytes": 13023
+    },
+    "tools/build_extrawear.ps1": {
+      "sha256": "38c8d682a6650b3e3ad7b8dc0a5240fd077849f19fb0ff00afc0a3e473e73d29",
+      "bytes": 15641
     },
     "tools/build_frames.ps1": {
       "sha256": "94226a387d9e295f77f14fe858e6729d7275ed642c656ad2c3c4556514d9f474",
       "bytes": 5846
     },
     "tools/build_items.ps1": {
-      "sha256": "d9fac51ec4380db1bb2fbed825dd0f0abfa1e9476dafd4a026191e8a30cb8b06",
-      "bytes": 15528
+      "sha256": "6985d8bb505443c0ad734cef31eebf76f06a745d4aca96c26b7b21411fc6c733",
+      "bytes": 15939
     },
     "tools/build_models.ps1": {
       "sha256": "510448496197ffbbb3b6af3f51544085cd59f47ed827315b1ac4e77d1dda9eb0",
       "bytes": 31907
     },
     "tools/build_options.ps1": {
-      "sha256": "c78b7e1c5dc2a30eb85da04941f327d2e4cf05c01a672e09a170bd6b1adb4843",
-      "bytes": 22998
+      "sha256": "b57a466164cfee5a1cb5373092a99848e8ac541b9f76496d9f276f9ec264fb92",
+      "bytes": 24411
+    },
+    "tools/build_setnames_zh.ps1": {
+      "sha256": "2c8896c4cabd07ad88081bc6d43e30bd41f2126261c98bf07385f43e2e9ab831",
+      "bytes": 2539
+    },
+    "tools/build_skin.ps1": {
+      "sha256": "8009ab6ba545c1295009b05a7ffc20c0dbff459222111dccc19161cf9c56acc1",
+      "bytes": 26219
+    },
+    "tools/build_ui_art.ps1": {
+      "sha256": "9c3128a0db90ac33629fd9ac260d8ba806d8ceed62423ccdb5091fcc5bc2cd4b",
+      "bytes": 24022
     },
     "tools/data/classic_item_displays.tsv": {
       "sha256": "907aa0f6419413be563b41b1d83e5795769b137ae06e3f10764b9849501ab4aa",
@@ -432,8 +544,188 @@
       "bytes": 9978
     },
     "tools/install_helper.ps1": {
-      "sha256": "d7eea04dcdca1a41e059455ea6ef808fb16e35250b8db03049bfa48261f69bbe",
-      "bytes": 4687
+      "sha256": "a9659b4ca933726b6bb61ba39b5675092b55100d11b3760648b38168483e12d0",
+      "bytes": 5558
+    },
+    "tools/locale/check.lua": {
+      "sha256": "c06373e028357914df6197694b8881dac6eab88e01364db07f6d0f2320a824b1",
+      "bytes": 2273
+    },
+    "tools/locale/dump_texts.lua": {
+      "sha256": "e75d04326d41fe29c731a26a6cb2717b3f1794cb608abcf83dbc8ed69006bcbc",
+      "bytes": 641
+    },
+    "tools/locale/extract.lua": {
+      "sha256": "79bad017e4f18d8a895969a566567f0e9f00f1baae808b7463ea888837d88cd4",
+      "bytes": 8382
+    },
+    "tools/locale/keys_00.txt": {
+      "sha256": "77c2529a50abc2d802ca0c8d781f2879e17b94df6cf525df0cc8984d3bad105e",
+      "bytes": 12186
+    },
+    "tools/locale/keys_01.txt": {
+      "sha256": "4d2967231111dc45e4da8109b0b43e3120f19f7813f547e7e6b0a1863340967a",
+      "bytes": 12128
+    },
+    "tools/locale/keys_02.txt": {
+      "sha256": "7bef38a0c85358e9eff970c95f58102f4ef12aa409735349ee611f429cea8970",
+      "bytes": 12178
+    },
+    "tools/locale/keys_03.txt": {
+      "sha256": "712331e27f1565060cbcd7ac0ed7b7dbb1a174124701ea97d4956952714e2b68",
+      "bytes": 12214
+    },
+    "tools/locale/keys.txt": {
+      "sha256": "a23f0b51e7bcf6f3962c946850fbffa46c96567b05ba84cbc018d9a46f85fc83",
+      "bytes": 49329
+    },
+    "tools/locale/lower.txt": {
+      "sha256": "63042be45c555b28d18bb89848a7126b03d7e7a045d752ac81b16a0c08fbe5c1",
+      "bytes": 2046
+    },
+    "tools/locale/out/deDE_1.lua": {
+      "sha256": "9cbfc3dade4737edd5b9c258b321a040436a523842997c2eb35fd5732260e08c",
+      "bytes": 29150
+    },
+    "tools/locale/out/deDE_2.lua": {
+      "sha256": "249952480e6c375b0f119b69ee8d6c49e8d64371230addb65bff17d4ef321159",
+      "bytes": 29051
+    },
+    "tools/locale/out/deDE_3.lua": {
+      "sha256": "2294e10c028c8e7c4961a31b87c7a33d4eb4ddd9db02fc829e8fbae97ad0db96",
+      "bytes": 29311
+    },
+    "tools/locale/out/deDE_4.lua": {
+      "sha256": "1e9a3d370ec079eebd3a51528fc0156a760f376adacfe60467447237c6fbca01",
+      "bytes": 29825
+    },
+    "tools/locale/out/deDE_5.lua": {
+      "sha256": "7c96ecf62875ab1197742c0d7780f185bfea0aba0fa4063b0966926f5b6134c4",
+      "bytes": 1040
+    },
+    "tools/locale/out/esES_1.lua": {
+      "sha256": "003666054e2dea3256305491636ccf90b3a0c99c3b62f12637e649fdb7fb5e69",
+      "bytes": 29014
+    },
+    "tools/locale/out/esES_2.lua": {
+      "sha256": "53c336e46f82926acee9232e733d3e2bab57a2b277cabdf8db0b2903db30d34b",
+      "bytes": 28814
+    },
+    "tools/locale/out/esES_3.lua": {
+      "sha256": "d8e4ee79562825770a2962245a90ecd3ffa32a8e2282246d08dee9dd5c72aa97",
+      "bytes": 29487
+    },
+    "tools/locale/out/esES_4.lua": {
+      "sha256": "86cdc87950917065ffaf2adfb6d825476914bb1f20325da2a54e09c1223505c7",
+      "bytes": 30151
+    },
+    "tools/locale/out/esES_5.lua": {
+      "sha256": "42ba4c16a9e32ce7cd861f4712a4f7264555be58997c6a7ef94ffe8f03a66c40",
+      "bytes": 1026
+    },
+    "tools/locale/out/frFR_1.lua": {
+      "sha256": "6c6c1c363481b1b9fbabd4babeb77a0769e0d1cbb3ddcb05de6d902802e1708c",
+      "bytes": 28963
+    },
+    "tools/locale/out/frFR_2.lua": {
+      "sha256": "1a6b7e7226f73ae642e58641bcbc04c4433de367c3de4877614e923ea82c1281",
+      "bytes": 29408
+    },
+    "tools/locale/out/frFR_3.lua": {
+      "sha256": "14e6a8f7805592396046cb232d3baa36869d78dbb1006a997aafc899d7ccef4b",
+      "bytes": 29985
+    },
+    "tools/locale/out/frFR_4.lua": {
+      "sha256": "3b79c6455e129088ad5ac9898fd63f26e57fe95eacdbf5ad4e1fe6084e38c4af",
+      "bytes": 30528
+    },
+    "tools/locale/out/frFR_5.lua": {
+      "sha256": "008e402fad04fed588aab832a708ce026c6d38872862dc8399d5e0ea7c17fbac",
+      "bytes": 1036
+    },
+    "tools/locale/out/koKR_1.lua": {
+      "sha256": "a1d1b446fb41bfa0279181e8a9df023724af4457a0a84f2f8daaacd58ec1afe4",
+      "bytes": 29466
+    },
+    "tools/locale/out/koKR_2.lua": {
+      "sha256": "99c47f7d5be6af222032f48e3e802a65e6520d5d95f60aa1c3aeb34c7c0b4d77",
+      "bytes": 29130
+    },
+    "tools/locale/out/koKR_3.lua": {
+      "sha256": "7db103d0541b43f9bc169965aac3352aee50769c313fbe29fce6ba34ddfb9cca",
+      "bytes": 30372
+    },
+    "tools/locale/out/koKR_4.lua": {
+      "sha256": "76af42fc8cda08419d8f0e2d9ecace6715b150d4759878465804c8db7a3429b2",
+      "bytes": 30985
+    },
+    "tools/locale/out/koKR_5.lua": {
+      "sha256": "9431b80ad16afd471ec055c7770de55e6ff0cea4debd19defb5107c0bdc4fe73",
+      "bytes": 1094
+    },
+    "tools/locale/out/ruRU_1.lua": {
+      "sha256": "f6d3e2f1ef71add800d18929cbb22c7dfe4470f5635e1899dc21f66056ef2d79",
+      "bytes": 34604
+    },
+    "tools/locale/out/ruRU_2.lua": {
+      "sha256": "7ae07950f85e17ace69247a1fa3629ef14c41ad2b75e8cfe639bda06994a0303",
+      "bytes": 34007
+    },
+    "tools/locale/out/ruRU_3.lua": {
+      "sha256": "08d3bab349fd765fc28e676cbdb6c483075d98cbfbf0726b3571c47beea876d7",
+      "bytes": 36779
+    },
+    "tools/locale/out/ruRU_4.lua": {
+      "sha256": "02a81a3931fdbf1ff8f164d590f2e3ec9d0bdd46d7d3de179a7355d341c63831",
+      "bytes": 36646
+    },
+    "tools/locale/out/ruRU_5.lua": {
+      "sha256": "18d59767b61adf522140f339ffe57027293e4fe08cbf9979213653ad73cae1ed",
+      "bytes": 1169
+    },
+    "tools/locale/out/zhCN_1.lua": {
+      "sha256": "691c80b2589ba610b7b52998c8650b037dccf328f947ac61b5410dde61fc213f",
+      "bytes": 27107
+    },
+    "tools/locale/out/zhCN_2.lua": {
+      "sha256": "97805778b3671c083b1c419610f37ad38fec233f5449f1810c825681e2b71498",
+      "bytes": 27283
+    },
+    "tools/locale/out/zhCN_3.lua": {
+      "sha256": "fd479f7accc252cc987cf8fcc0c0243cc5ac4c3a10017ddf25081e08903078e5",
+      "bytes": 28116
+    },
+    "tools/locale/out/zhCN_4.lua": {
+      "sha256": "d7c2029791c7a79f9ef06e82b3d63e80601491db9f04e286e7194f5bae01662c",
+      "bytes": 28538
+    },
+    "tools/locale/out/zhCN_5.lua": {
+      "sha256": "987e5826b82debb1cbc774f2b5ce56afa36ade684b0527c9214e9ddbac773eec",
+      "bytes": 1038
+    },
+    "tools/locale/out/zhTW_1.lua": {
+      "sha256": "b2dac2a09dbc23ad71a6e69b0a18ca2622aa0f5b1abcf32627db8e6dcd8e1a6a",
+      "bytes": 27264
+    },
+    "tools/locale/out/zhTW_2.lua": {
+      "sha256": "704e10384a51a4b3bdd555c4d20464b95b3c615488273fe3654b58e97886571e",
+      "bytes": 27540
+    },
+    "tools/locale/out/zhTW_3.lua": {
+      "sha256": "b704caf603ae0b8b75ecc5a54f985aed24871a3507d13a1afff68f82a734b2d5",
+      "bytes": 28477
+    },
+    "tools/locale/out/zhTW_4.lua": {
+      "sha256": "018ff38bc098a77d99fc3d999cf0eeb746295f0093686d24dc7a530fc1e6cd79",
+      "bytes": 28721
+    },
+    "tools/locale/out/zhTW_5.lua": {
+      "sha256": "bb2077792904d8ede0ea1342537475c38868c96bb8ac15f847af4836ba03bb54",
+      "bytes": 1044
+    },
+    "tools/locale/seen.txt": {
+      "sha256": "e7220c61ec8b272edafb4c7dd559b1200b5ef90c2a1afe5d84d22529378a21fb",
+      "bytes": 52773
     },
     "tools/LuaHost/LuaHost.csproj": {
       "sha256": "e396882ae3bcca5e988ba6c445658e7651f92c71271d067dac46e9e9ebfa56ad",
@@ -444,36 +736,44 @@
       "bytes": 3292
     },
     "tools/MpqDbc.cs": {
-      "sha256": "d583834db04101acb72cd5294a025314e7b651ec4fe491b7823730340fb8497d",
-      "bytes": 20093
+      "sha256": "bb880176ebe3238c840e50c80630c872bad57b4a196a51bfba385169ea705774",
+      "bytes": 20689
     },
     "tools/pack/Install Ported.bat": {
       "sha256": "71dd0b1578911f5ed7650184715a70930c9fc3ccd408773e2bc0451d6833dba4",
       "bytes": 262
     },
     "tools/pack/install_ported.ps1": {
-      "sha256": "eb376b114ab2e923377ef80b62e3c79c888c80246c40d7edd5cec92ea05571f0",
-      "bytes": 13467
+      "sha256": "f819b8276c7b1278fe9c1c73e6f59cbe20b80455da29b29da58f8545819f65f0",
+      "bytes": 15765
     },
     "tools/pack/Remove Ported.bat": {
       "sha256": "1af3953967eb4c106e950afff8c18eeca2188152f06d7f1011e845cce2ac2063",
       "bytes": 277
     },
     "tools/pack_ported.ps1": {
-      "sha256": "904c1b8ac8df7d989db32149d395795e66f01878a36edc43b79180cb8b09d81c",
-      "bytes": 5916
+      "sha256": "5aedf190e261421bbeba8fbefbb950676f758415b814281f0cf282d96d40000d",
+      "bytes": 7106
     },
     "tools/run_tests.ps1": {
       "sha256": "a34814ce506f60254a9421398ae69fea606dd08e94732e9f3f9955e51ffa471a",
       "bytes": 848
     },
     "tools/update_from_game.ps1": {
-      "sha256": "82d15dd23ec8e19633de3d26b251e5d6f93085861b7b3ca2c3fce5c52cb7a8f9",
-      "bytes": 1113
+      "sha256": "1f2433e640cbbdf32a26d2b6428a09eef08faf663b4374bc6e1967c58e5ece41",
+      "bytes": 1181
+    },
+    "Tricks.lua": {
+      "sha256": "a9033166caa1e35cfc7da582174572f967a5767197613290f4e30c8591c2cc8c",
+      "bytes": 34235
+    },
+    "TricksUI.lua": {
+      "sha256": "f1973aedda88573ee77400a31eeaede623a8598c0813fd6034b8145f9533d128",
+      "bytes": 22724
     },
     "UI.lua": {
-      "sha256": "0408bc718c8887996b201f81a4f2b985ae01c4d4556022ef2c6c690a05ba19ad",
-      "bytes": 153311
+      "sha256": "39cbd2e164375343acd9aa54ab0d1ab8c127fb0e59562d86aee06a3471a4806c",
+      "bytes": 266707
     }
   },
   "symlinks": {},

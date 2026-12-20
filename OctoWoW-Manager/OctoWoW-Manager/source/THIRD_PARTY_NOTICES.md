@@ -28,17 +28,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## gitoxide
-
-The built-in git client (`src-tauri/src/core/git.rs`) uses [gitoxide](https://github.com/GitoxideLabs/gitoxide)
-(the `gix` crates), licensed under MIT or Apache-2.0.
-
-## GitAddonsManager
-
-Support for GitAddonsManager's addon layout (multi-addon repositories kept as `<Name>.repo`, with
-their addon subfolders moved into AddOns) follows the behaviour of
-[GitAddonsManager](https://gitlab.com/woblight/GitAddonsManager) (GPL-3.0). No code is copied.
-
 ## Modernization feature reference (local build 3.0.4)
 
 The feature list, original download locations and requested hover descriptions were
@@ -53,8 +42,8 @@ mirrors, seacrabsam/patch-herb, Macumbafeh/NoErrorSounds, notsureawake/FishPing 
 spzilyk/Warlock-Muted-Demons. Their respective rights and notices remain with their
 authors; this custom build does not embed or redistribute the packs.
 
-DucielPerf is downloaded from https://octowow.st/git/Hapto/DucielPerf/releases.
-See the upstream license at https://octowow.st/git/Hapto/DucielPerf/src/branch/main/LICENSE.
+DucielPerf is downloaded from https://git.duciel.dev/duciel/DucielPerf/releases.
+See the upstream license at https://git.duciel.dev/duciel/DucielPerf/src/branch/main/LICENSE.
 nampower is downloaded from https://github.com/brues-code/nampower/releases.
 Mute Billy uses an original silent WAV in a standalone MPQ. The sound path was
 identified from the duck change in Rook’s RaidVisuals-OctoWoW, based on MarcelineVQ’s

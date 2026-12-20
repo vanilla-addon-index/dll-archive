@@ -1,3 +1,4 @@
+import { useJobs } from '../lib/jobs';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -95,6 +96,7 @@ const GpuHint = ({ choice }: { choice: GpuType }) => {
 };
 
 const InstallPanel = () => {
+	const busy = useJobs().some(j => j.status === 'running');
 	const { settings, update } = useSettings();
 	const platform = usePlatform();
 	const [draft, setDraft] = useState(settings.wowDir);
@@ -106,7 +108,9 @@ const InstallPanel = () => {
 		enabled: !!settings.wowDir
 	});
 
-	const commit = (dir: string) => update(s => ({ ...s, wowDir: dir.trim() }));
+	const commit = (dir: string) => {
+		if (!busy && dir.trim() !== settings.wowDir) update(s => ({ ...s, wowDir: dir.trim(), updatePlugins: [], resetDxvk: false }));
+	};
 	const browse = async () => {
 		const dir = await open({ directory: true, defaultPath: settings.wowDir || undefined });
 		if (typeof dir === 'string') commit(dir);
@@ -117,7 +121,7 @@ const InstallPanel = () => {
 			icon={FolderOpen}
 			title="Installation Directory"
 			actions={
-				<Button size="sm" variant="ghost" icon={FileInput} onClick={() => importV26(update)} title="Import settings from v2.6's octowow_config.json">
+				<Button disabled={busy} size="sm" variant="ghost" icon={FileInput} onClick={() => importV26(update)} title="Import settings from v2.6's octowow_config.json">
 					Import v2.6 settings
 				</Button>
 			}
@@ -125,13 +129,13 @@ const InstallPanel = () => {
 			<div className="flex gap-2 px-5 py-4">
 				<Input
 					className="flex-1 font-mono"
-					value={draft}
+					disabled={busy} value={draft}
 					onChange={e => setDraft(e.target.value)}
 					onBlur={() => commit(draft)}
 					onKeyDown={e => e.key === 'Enter' && commit(draft)}
 					placeholder="C:\Games\OctoWoW"
 				/>
-				<Button onClick={browse}>Browse…</Button>
+				<Button disabled={busy} onClick={browse}>Browse…</Button>
 			</div>
 			{settings.wowDir && info.data && (
 				<div className="flex items-center gap-2 px-5 py-3 text-xs">
@@ -191,7 +195,11 @@ export const GameSettingsPage = () => {
 			<PageHeader title="Game Settings" description="Client location, graphics and engine limits. Changes are written when you click Apply." />
 			<InstallPanel />
 
-			<Panel icon={Monitor} title="Environment & Quality of Life">
+			<Panel icon={Monitor} title="Environment & Quality of Life" actions={
+				<Button size="sm" title="Replace dxvk.conf with the Manager defaults on the next Apply" onClick={() => stage(s => ({ ...s, resetDxvk: !s.resetDxvk }))}>
+					{settings.resetDxvk ? 'Undo DXVK reset' : 'Restore DXVK Defaults'}
+				</Button>
+			}>
 				<div className="px-5 py-4">
 					<Segmented
 						value={settings.gpuType}

@@ -1,8 +1,7 @@
-pub mod addons;
 pub mod app_update;
 pub mod apply;
 pub mod client;
-pub mod git;
+pub mod defender;
 pub mod launch;
 pub mod migrate;
 pub mod mpq;
@@ -22,3 +21,4 @@ pub mod mod_catalog;
 mod repair_bot;
 
 pub mod plugin_versions;
+pub mod transaction;

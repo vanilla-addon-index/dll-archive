@@ -30,7 +30,9 @@ are unit-tested but not yet checked in the game; a raid recording is still to co
   per-opcode tally include replayed messages exactly as live ones.
 - `NetClient::Send` 0x5379A0 is the world socket's only way out (its one call of
   the socket send 0x5B5630). During a replay every send is dropped except
-  `CMSG_PING`, which keeps the live connection from timing out. **Nothing recorded,
+  `CMSG_PING`, which keeps the live connection from timing out (one every 30 s of
+  the PC's clock since 1.3.1; up to 1.3 of the replay's, so one per +30 s skip, which
+  can get the connection closed: `docs/item-queue.md`). **Nothing recorded,
   and nothing the replayed world makes the client say, reaches the server.**
 
 Netrec owns the detours of 0x537AA0 and 0x5379A0 from the start (setting
@@ -158,6 +160,10 @@ made with 0.9.68 has one).
   game is not saved either (as with *Close game*). The server decides the logout as
   usual: at once in a city or an inn, else after 20 s; refused in combat (the live
   character's, not the replayed one's), then *Leave* can be pressed again.
+- **Connection lost during a watch replay** (1.3.1, `worldLeftInReplay`). The client's
+  logout cleanup (0x491180) runs without *Leave*: the replay ends the same way
+  (`finishLeave`, no SavedVariables written). Up to 1.3 it went on behind the login
+  screen and dropped the server's messages.
 - **All benchmark runs in one session** (`netplay_session=1`). After a run's
   summary, the next run starts in the same game: the counters are reset, the world
   is cleared but for the objects the replay creates again, and the run starts like
@@ -428,6 +434,16 @@ casts, cancels, target changes, auto attack, item and object use, pet actions
 memcpy per message into 1 MB chunks, written by a background thread (1.6 MB
 for 2 minutes in a city; a 40-man raid is several times that).
 
+**The zone of a recording** is the one it started in. The addon notes the zone
+at each change (`NOTE_ZONE`, all kept in the file); the list takes the first one
+(empty notes skipped) that was not replaced within 5 s (`ZONE_SETTLE_US`).
+In the first polls after a loading screen `GetRealZoneText()` still gives the zone
+left: in the recordings of 26 Nov - 16 Dec, five raid files start with "Blackrock
+Mountain" or "Deadwind Pass" and have the raid 0.1 s later. Up to 1.1 the list
+showed the last note, mostly where the player went after the raid. Recordings
+already made are listed right too: `list.cache` changes version, so they are read
+once more. A recording started by hand outside the instance keeps the outside zone.
+
 **The list and the addon's polling (1.0).** What the list shows of a recording
 (length, fights, character, zone) is only known by reading the whole file. Up to
 0.9.68 `DucielReplay_List` read every recording on the game's thread the first time
@@ -475,10 +491,37 @@ go back to live play.
   only grows), so a pause stops cooldowns, buff and debuff timers, cast bars,
   animations and moving units; x2 runs them at x2; after a seek they are where
   they were at that time. While a map loads it runs at real speed. The camera
-  update keeps real time (it moves while paused); other threads get the main
+  update has its own clock (below); the connection's ping (0x537FF0, 0x537D60) keeps
+  the PC's (1.3.1, `docs/item-queue.md`); other threads get the main
   thread's last value; a busy wait on the clock (300 000 calls in a frame) makes
-  it move one ms per call. The addon polls with `DucielReplay_RealTime`, since
+  it move one ms per call. Logic: `replayclock_core.h` (`test_netrec`).
+  **It must not go back from one replay to the next either** (1.2). The client's
+  main loop (0x420C00) puts its next event at (context +0x3C) the time read at the
+  start of the frame + the delay, and at the top sleeps `[+0x3C] - now()` in
+  `WaitForSingleObject` (0x420C8F-0x420CC8), without handling window messages. Up to
+  1.1 each replay put the clock back to the PC's in the click's frame: the next sleep
+  lasted as long as the clock had been ahead after the previous replay (seeks, x2).
+  Reproduced on 18 Dec 2026 in the test client: seek +100 s, *Leave*, enter the world,
+  play again: 99.667 s ahead, frozen from 23:38:09.6 to 23:39:49.2; with the fix,
+  98.724 s ahead, playing 0.9 s after the click. The info log has
+  `replay: the client's clock is N ms ahead of the PC's (kept)` at each start. The addon polls with `DucielReplay_RealTime`, since
   `GetTime` and `OnUpdate`'s elapsed stand still while paused.
+- **The camera's clock** (1.2, `camclock_core.h`). The client's camera moves by
+  elapsed time: a wheel notch (`CameraZoomIn` 0x50FC60, `CameraZoomOut` 0x50FCD0)
+  notes the input event's time (0xCF0BC8, client clock) as its start, and the camera
+  update (0x511BC0 -> 0x50E8D0 -> 0x5112D0) moves the distance by (now - start) x
+  `cameraDistanceMoveSpeed`. Up to 1.1 the update alone got the PC's time, so that the
+  camera moves while the replay is paused, and it still did after the replay, where the
+  client's clock keeps its offset until the game is closed. After pauses (client clock
+  behind) one notch moved the camera by the pauses' length x 8.33 yd/s: to first person
+  or to the maximum distance. After seeks or x2 (ahead) it did nothing until the PC's
+  clock had caught up. The freecam had no part in it. Now the camera's clock goes on
+  from the client's at the end of the last update, at the PC's speed, and the times the
+  update leaves in the camera (movements +0x12C/+0x144/+0x15C, the easings' starts, mouse
+  turn +0x238, cinematic model +0x4C) are moved to the client's clock: outside the update the
+  camera only holds client times, however the replay ends. At x1 and in live play
+  nothing is moved. `tests/test_camclock.cpp` runs the client's own zoom and easing code
+  from WoW.exe through pauses, speeds, seeks and rewinds, with the old behaviour too.
 - **Going ahead** plays fast (`netplay_seek_budget_ms`, 100 ms of handlers per
   frame), and skips what only shows something (combat log, chat, emotes, cast
   visuals, heartbeats; `skipWhenSeeking`) up to the last 5 s before the target.

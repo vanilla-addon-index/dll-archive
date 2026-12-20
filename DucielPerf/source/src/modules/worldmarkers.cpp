@@ -33,6 +33,7 @@
 #include "../core/game.h"
 #include "../core/lua.h"
 #include "m2patch_core.h"
+#include "prologue_core.h"
 #include "modules.h"
 
 namespace worldmarkers {
@@ -689,9 +690,20 @@ bool install() {
     buildTopFiles();
     g_icons_ok = memcmp((const void *)FN_NAME_FRAME_SET_ICON, k_set_icon, sizeof k_set_icon) == 0;
     if (!g_icons_ok) LOG("worldmarkers: 0x7CBE20 has unexpected bytes: raid target icons stay visible through walls");
-    if (memcmp((const void *)FN_SET_RAID_TARGET, k_set_raid_target, sizeof k_set_raid_target) == 0)
+    // 1.2: nampower 5 detours SetRaidTarget too (its NP_EnableLocalSetRaidTarget, the same
+    // icons outside a group): chained, whichever loads first. Solo, the outer one sets the
+    // icon and returns; in a group both pass the call on to the game's.
+    const prologue::State srt = prologue::checkClient(FN_SET_RAID_TARGET, k_set_raid_target, sizeof k_set_raid_target);
+    if (srt != prologue::CHANGED) {
+        if (srt == prologue::OTHER_DLL) {
+            char d[MAX_PATH + 32];
+            LOG("worldmarkers: SetRaidTarget 0x4BBEC0 already detoured by another DLL (jump to %s, nampower's "
+                "NP_EnableLocalSetRaidTarget?): chained",
+                prologue::describe(prologue::jmpTarget((const uint8_t *)FN_SET_RAID_TARGET, FN_SET_RAID_TARGET), d,
+                                   sizeof d));
+        }
         hook(FN_SET_RAID_TARGET, &setRaidTargetDetour, &o_setRaidTarget, "SetRaidTarget (solo)");
-    else
+    } else
         LOG("worldmarkers: SetRaidTarget 0x4BBEC0 has unexpected bytes (another DLL?): no raid target icons outside a group");
     bool ok = hook(FN_ON_WORLD_UPDATE, &worldUpdateDetour, &o_worldUpdate, "OnWorldUpdate");
     ok &= hook(FN_CLEANUP_WORLD_AND_ENTITIES, &worldCleanupDetour, &o_worldCleanup, "CleanupWorldAndEntities");

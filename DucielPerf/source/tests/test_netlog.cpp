@@ -180,6 +180,60 @@ int main() {
     check("cancel, no 0x04D: disconnect", strstr(v, "so: left the world without SMSG_LOGOUT_COMPLETE") != nullptr);
     check("cancel, no 0x04D: cancel shown", strstr(v, "(then CMSG_LOGOUT_CANCEL 0.2 s ago, no SMSG_LOGOUT_CANCEL_ACK)") != nullptr);
 
+    // --- 1.2: the game closed (quit, Alt-F4), from the journal of 13 Dec 2026 21:49:57 (process
+    // 11880): logged in 747.7 s before, no logout, the last messages movement updates, then
+    // CMSG_CANCEL_TRADE (0x11C, 4 B) sent 72.4 ms before the world was left.
+    g_r.clear();
+    send(ms(1000), CMSG_PLAYER_LOGIN, 12);
+    recv(ms(743700), 0x0DA, 35);
+    recv(ms(743700), 0x0EE, 35);
+    recv(ms(748577), 0x0BC, 35);
+    recv(ms(748577), 0x0DA, 35);
+    for (int i = 0; i < 5; i++) recv(ms(748578), 0x172, 10);
+    send(ms(748627), CMSG_CANCEL_TRADE, 4);
+    v = verdict(ms(748700));
+    check("game closed: 0x11C last, no logout", strstr(v, "so: game closed by this client (no logout)\n") != nullptr);
+    check("game closed: last message sent shown",
+          strstr(v, "last message sent: CMSG_CANCEL_TRADE (0x11C) 73.0 ms ago\n") != nullptr);
+    // 12 Dec 2026 19:51:43: the longest gap seen, 236.8 ms.
+    g_r.clear();
+    send(ms(1000), CMSG_PLAYER_LOGIN, 12);
+    recv(ms(5000), 0x1F6, 44);
+    recv(ms(5040), 0x0C9, 35);
+    send(ms(5064), CMSG_CANCEL_TRADE, 4);
+    v = verdict(ms(5301));
+    check("game closed, 0x11C 237 ms before", strstr(v, "so: game closed by this client (no logout)") != nullptr);
+    // Messages received after the 0x11C (12 Dec 2026 00:03:45 had none, but they may come): still closed.
+    recv(ms(5200), 0x0DD, 62);
+    v = verdict(ms(5301));
+    check("game closed, a message received after 0x11C", strstr(v, "so: game closed by this client") != nullptr);
+    // 0x11C long before the end (a trade cancelled in the game, then a disconnect): disconnect.
+    v = verdict(ms(9000));
+    check("0x11C 3.9 s before: disconnect?", strstr(v, "so: left the world without SMSG_LOGOUT_COMPLETE (disconnect?)") != nullptr);
+    // Another message sent after the 0x11C: disconnect.
+    send(ms(5250), 0x0EE, 35);
+    v = verdict(ms(5301));
+    check("last send a heartbeat: disconnect?", strstr(v, "(disconnect?)") != nullptr);
+    check("disconnect: last message sent shown", strstr(v, "last message sent: MSG_MOVE_HEARTBEAT (0x0EE) 51.0 ms ago") != nullptr);
+    // The game closed during the 20 s logout wait (asked, no 0x04D): not "no logout", disconnect? as before.
+    g_r.clear();
+    send(ms(1000), CMSG_PLAYER_LOGIN, 12);
+    send(ms(100000), CMSG_LOGOUT_REQUEST, 4);
+    recv(ms(100032), SMSG_LOGOUT_RESPONSE, 7, wait, 5);
+    send(ms(105000), CMSG_CANCEL_TRADE, 4);
+    v = verdict(ms(105050));
+    check("closed while logging out: disconnect?", strstr(v, "(disconnect?)") != nullptr);
+    // A logout with the wait ends with 0x11C too (13 Dec 2026 22:19:17): still the client's logout.
+    g_r.clear();
+    send(ms(1000), CMSG_PLAYER_LOGIN, 12);
+    send(ms(100000), CMSG_LOGOUT_REQUEST, 4);
+    recv(ms(100032), SMSG_LOGOUT_RESPONSE, 7, wait, 5);
+    recv(ms(120032), SMSG_LOGOUT_COMPLETE, 2);
+    send(ms(120042), CMSG_CANCEL_TRADE, 4);
+    v = verdict(ms(120112));
+    check("logout, then 0x11C: asked by this client", strstr(v, "so: logout asked by this client") != nullptr);
+    check("logout: no last-message line", strstr(v, "last message sent") == nullptr);
+
     // --- A server logout followed by a cancel (no request): still the server's
     g_r.clear();
     send(ms(1000), CMSG_PLAYER_LOGIN, 12);
@@ -242,6 +296,15 @@ int main() {
         check("wrapped ring writes N", formatEntries(t, g_r, 0, g_r.count, c) == N);
     }
     check("opcode names", strcmp(opName(0x04D), "SMSG_LOGOUT_COMPLETE") == 0 && opName(0x7FF) == nullptr);
+    check("opcode names (1.2): 0x11C, MSG_MOVE_*", strcmp(opName(0x11C), "CMSG_CANCEL_TRADE") == 0 &&
+                                                       strcmp(opName(0x0B5), "MSG_MOVE_START_FORWARD") == 0 &&
+                                                       strcmp(opName(0x0DA), "MSG_MOVE_SET_FACING") == 0 &&
+                                                       strcmp(opName(0x0ED), "MSG_MOVE_UNROOT") == 0);
+    {
+        int missing = 0;
+        for (uint16_t o = 0x0B5; o <= 0x0EE; o++) missing += opName(o) == nullptr;
+        check("0xB5-0xEE all named", missing == 0);
+    }
 
     printf(g_failures ? "test_netlog: %d FAILED\n" : "test_netlog: all ok\n", g_failures);
     return g_failures ? 1 : 0;

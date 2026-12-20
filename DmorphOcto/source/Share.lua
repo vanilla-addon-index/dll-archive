@@ -41,7 +41,21 @@
 -- L and H messages, a slot letter (p, q, r = 16, 17, 18) and an enchant ID in
 -- base 36 per glowing hand ("gp1CE", 0 = no glow), none without glows; older
 -- DMorph skips the token. Receivers put a glow on only if their game has it.
+-- How weapons are held and sheathed (2.28.0) ride along the same way: a "w"
+-- token, per hand a slot letter (p, q) then o / t / - (held one-hand,
+-- two-hand, as it is) and b / s / - (sheathed on the back, at the side, as
+-- it is): "wp-bqos". Receivers wear a copy held and sheathed that way
+-- (DmorphHelper v17).
 --   G <glows|->           my weapon glows changed, the rest didn't
+-- Picked missiles (2.36.0): a "b" token, the spell visual your ranged attacks
+-- fire in base 36 ("b2GC"); "B <visual|0>" when only that changed. Receivers
+-- put it on through DmorphHelper_SetUnitShotVisual (v19), if their client
+-- flies that visual as a missile.
+-- Extra wear (2.29.0): an "x" token, the spell IDs worn in base 36 with "-"
+-- between ("xBXT-H"); receivers put the looks they know on through
+-- DmorphHelper_SetAura (v17).
+--   W <ways|->            how my weapons are held/sheathed changed, the rest didn't
+--   X <spells|->          my extra wear changed, the rest didn't
 --   M <mount>             my mount skin changed, the rest didn't
 --   H <fingerprint> <guid|->  my look is still the one with this fingerprint
 --   Q <name>[:<fingerprint>],...  what do these players look like now?
@@ -78,7 +92,7 @@ local audience = {} -- name -> when they last showed they see us
 local inGroup, inGuild = {}, {} -- names
 local replies = {} -- way -> "L" (full look) or "H" (fingerprint)
 local timers = {} -- clock times: join, ready, send, first, mount, reply, replied, query, scan, guild, next
-local sent = { d = "0", m = "0", it = "-", s = "", p = "", g = "" } -- what the others were last told
+local sent = { d = "0", m = "0", it = "-", s = "", p = "", g = "", w = "", x = "" } -- what the others were last told
 local cache -- DmorphOctoAccount.peerCache for this realm
 local guidWorks -- whether VanillaHelpers took a GUID as a unit token (nil: not tried)
 local counts = { channel = 0, hidden = 0 }
@@ -414,9 +428,14 @@ end
 local NONE = { items = {} }
 
 -- Only display IDs the client has (a bad one could break its model).
+local RulesToken -- (4.1.0) set with the shared rules, below
+local inView = {} -- (4.1.0) player name -> when the helper last listed them in view
+
 local function Display(text)
 	local id = Decode(text)
-	if id and id > 0 and M.GetDisplayName(id) then
+	if id and id > 0 and (M.GetDisplayName(id) or (M.DisplayRaceOf and M.DisplayRaceOf(id))) then
+		-- (4.1.0) a ported race's body (Draenei 68158...) isn't in the model list: it counts when this PC has
+		-- that race (user: "our looks are not sharing"; theirs showed as their own body before).
 		return id
 	end
 end
@@ -449,6 +468,14 @@ local function Overlay(look, ported)
 	return true
 end
 
+-- The plain part only carries the game's own items: DMorph's virtual and ported IDs (880001+) belong in the
+-- ported part, which checks them against the pack. Other IDs stay allowed, as DMorph lets you wear any item
+-- in any slot yourself, and OctoWoW items this PC hasn't looked up yet are still real.
+local VIRTUAL_FROM = 880000
+local function ItemFits(item, slot)
+	return item < VIRTUAL_FROM and not (M.IsPortedItem and M.IsPortedItem(item))
+end
+
 -- A look from its three parts (and a ported part), or nil if they don't read as one.
 local function MakeLook(d, m, it, ported)
 	if not (Decode(d) and Decode(m) and it and (it == "-" or strfind(it, "^[a-s][0-9A-Z]+[a-s0-9A-Z]*$"))) then
@@ -459,8 +486,10 @@ local function MakeLook(d, m, it, ported)
 		for letter, id in string.gfind(it, "([a-s])([0-9A-Z]+)") do
 			local item = Decode(id)
 			-- 0: a slot their set hides (shows nothing); DMorph before 2.16 skips it.
-			if item and item >= 0 and item < 1000000 then
-				look.items[string.byte(letter) - 96] = item
+			-- No virtual or ported IDs here: those drew the player white or invisible (review, 26 Nov).
+			local slot = string.byte(letter) - 96
+			if item == 0 or (item and item > 0 and ItemFits(item, slot)) then
+				look.items[slot] = item
 			end
 		end
 	end
@@ -506,6 +535,71 @@ local function Call(fn, token, a, b)
 	return pcall(fn, token, a)
 end
 
+-- (4.3.1) In a duel (or any time a player turns attackable) VanillaHelpers refuses ("Unit is not friendly")
+-- and their look fell off (user: "his look has gone while duel"). DmorphHelper holds looks on enemies too,
+-- so while they're attackable their model and gear go through it; when they're friendly again its hold is let go.
+local function ByHelper(token)
+	if type(DmorphHelper_SetUnitDisplay) ~= "function" or type(DmorphHelper_SetUnitItem) ~= "function" then
+		return false
+	end
+	local ok, hostile = pcall(UnitCanAttack, "player", token)
+	if ok and hostile then
+		return true
+	end
+	-- (4.5.3) The other faction in a cross-faction group (user + Rag, 16 Dec: "we dont see each others looks"):
+	-- not attackable, but not friendly either, so VanillaHelpers refuses them too.
+	local okA, friend = pcall(UnitCanAssist, "player", token)
+	return okA and not friend and true or false
+end
+
+local function HasHelper()
+	return type(DmorphHelper_SetUnitDisplay) == "function" and type(DmorphHelper_SetUnitItem) == "function"
+end
+
+-- (4.5.3, user: "ALL ARMOUR SHOULD SHARE NO MATTER WHAT EVERY SINGLE TIME") Once VanillaHelpers has refused a
+-- player for any reason, that player's model and gear stay on DmorphHelper (done.vhRefused).
+local function UseHelper(token, done)
+	return ByHelper(token) or (done and done.vhRefused and HasHelper()) or false
+end
+
+local function SetBody(token, display, done)
+	if UseHelper(token, done) then
+		done.viaHelper = true
+		return Call(DmorphHelper_SetUnitDisplay, token, display or 0)
+	end
+	if done.viaHelper then
+		Call(DmorphHelper_SetUnitDisplay, token, 0)
+		for slot in pairs(done.helperItems or {}) do
+			Call(DmorphHelper_SetUnitItem, token, slot, 0)
+		end
+		done.viaHelper, done.helperItems = nil, nil
+	end
+	if Call(SetUnitDisplayID, token, display) then
+		return true
+	end
+	if not HasHelper() then
+		return false
+	end
+	done.vhRefused, done.viaHelper = true, true
+	return Call(DmorphHelper_SetUnitDisplay, token, display or 0)
+end
+
+local function SetGear(token, slot, item, done)
+	if not done.viaHelper then
+		if Call(SetUnitVisibleItemID, token, slot, item) then
+			return true
+		end
+		if not HasHelper() then
+			return false
+		end
+		-- refused: this player's gear goes through the helper from now on (the body follows on the next pass)
+		done.vhRefused, done.viaHelper = true, true
+	end
+	done.helperItems = done.helperItems or {}
+	done.helperItems[slot] = item and true or nil
+	return Call(DmorphHelper_SetUnitItem, token, slot, item or 0)
+end
+
 -- A player's weapon glows, through DmorphHelper (the enchant field of each
 -- weapon slot, like your own glows). Checked on every scan, not only when their
 -- look changes: the server resends the field when they change weapons, which
@@ -518,6 +612,22 @@ local function KeepGlows(token, want, done)
 	done.glows, done.glowReal = done.glows or {}, done.glowReal or {}
 	for slot = 16, 18 do
 		local glow = wantGlows[slot]
+		if glow and glow ~= 0 and M.GlowForWeapon then
+			-- Retail's newer glows: the version for the weapon they show (their morph, else what we see them hold).
+			local item = want.items and tonumber(want.items[slot])
+			if not item or item <= 0 then
+				local _, _, id = strfind(GetInventoryItemLink(token, slot) or "", "item:(%d+)")
+				item = tonumber(id)
+			end
+			-- The link comes and goes with range: keep the last weapon seen, so the glow doesn't flip (a rebuild each time).
+			done.glowItem = done.glowItem or {}
+			if item then
+				done.glowItem[slot] = item
+			else
+				item = done.glowItem[slot]
+			end
+			glow = M.GlowForWeapon(glow, item)
+		end
 		if glow or done.glows[slot] then
 			local ok, p, t = pcall(DmorphHelper_GetItemEnchants, token, slot)
 			if ok and type(p) == "number" then
@@ -543,28 +653,405 @@ local function KeepGlows(token, want, done)
 	end
 end
 
+-- A player's extra wear, through DmorphHelper's aura fields (like your own:
+-- empty fields from the top down, skipping ones the server uses). Checked on
+-- every scan: the server rewrites their fields when their buffs change.
+local EXTRA_TOP = 31
+local SKIN_RACES = { Human = 1, Orc = 2, Dwarf = 3, NightElf = 4, Scourge = 5, Tauren = 6, Gnome = 7, Troll = 8, Goblin = 9, BloodElf = 10 }
+local function KeepExtra(token, want, done)
+	if type(DmorphHelper_SetAura) ~= "function" or type(DmorphHelper_GetAura) ~= "function" then
+		return
+	end
+	local list = {}
+	for i = 1, table.getn(want.extra or {}) do
+		table.insert(list, M.ExtraForBody and M.ExtraForBody(want.extra[i]) or want.extra[i])
+	end
+	-- Skin pieces of their ported items, for the body their unit shows.
+	local _, raceFile = UnitRace(token)
+	local race, gender = SKIN_RACES[raceFile or ""], UnitSex(token) == 3 and 1 or 0
+	local morphRace, morphGender
+	if M.DisplayRaceOf then
+		morphRace, morphGender = M.DisplayRaceOf(want.display)
+	end
+	if morphRace then
+		race, gender = morphRace, morphGender -- (4.1.0) the race model they wear, ported races too
+	end
+	if race and M.SkinSpells and want.items then
+		local skins = M.SkinSpells(want.items, race, gender)
+		for i = 1, table.getn(skins) do
+			table.insert(list, skins[i])
+		end
+	end
+	local wanted = {}
+	for i = 1, table.getn(list) do
+		wanted[list[i]] = true
+	end
+	done.extraSlots = done.extraSlots or {}
+	for index, spell in pairs(done.extraSlots) do
+		local ok, now = pcall(DmorphHelper_GetAura, token, index)
+		if ok and now == spell and not wanted[spell] then
+			pcall(DmorphHelper_SetAura, token, index, 0)
+			done.extraSlots[index] = nil
+		elseif ok and now ~= spell then
+			done.extraSlots[index] = nil
+		elseif wanted[spell] then
+			wanted[spell] = "on"
+		end
+	end
+	local index = EXTRA_TOP
+	for i = 1, table.getn(list) do
+		local spell = list[i]
+		if wanted[spell] == true then
+			while index >= 0 do
+				local ok, now = pcall(DmorphHelper_GetAura, token, index)
+				if ok and now == 0 and not done.extraSlots[index] then
+					break
+				end
+				index = index - 1
+			end
+			if index < 0 then
+				return
+			end
+			if pcall(DmorphHelper_SetAura, token, index, spell) then
+				done.extraSlots[index] = spell
+			end
+			index = index - 1
+		end
+	end
+end
+
+-- (4.1.0) A ported race on another player (Draenei, Worgen...): VanillaHelpers only knows its ten races, so the
+-- helper writes their native display, race and gender bytes and rebuilds them, as for your own ported race.
+-- Their real bytes are kept (read the first time) and go back when they leave the race. -> whether it changed.
+local function KeepBody(token, want, done, force)
+	if type(DmorphHelper_SetNativeDisplay) ~= "function" or type(DmorphHelper_SetRace) ~= "function" then
+		return
+	end
+	local race, gender, ported = nil, nil, nil
+	if M.DisplayRaceOf and want.display then
+		race, gender, ported = M.DisplayRaceOf(want.display)
+	end
+	if not ported then
+		race = nil
+	end
+	if race and not force and done.pRace == race then
+		-- The server rewrites the race byte now and then: put it back.
+		local ok, byte = pcall(DmorphHelper_GetRace, token)
+		if not ok or byte == race then
+			return
+		end
+	end
+	if not race and not done.pRace then
+		return
+	end
+	if race then
+		if not done.realBytes then
+			local okN, native = pcall(DmorphHelper_GetNativeDisplay, token)
+			local okR, byte = pcall(DmorphHelper_GetRace, token)
+			done.realBytes = { okN and native or nil, okR and byte or nil, UnitSex(token) == 3 and 1 or 0 }
+		end
+		pcall(DmorphHelper_SetNativeDisplay, token, want.display)
+		pcall(DmorphHelper_SetRace, token, race)
+		if type(DmorphHelper_SetGender) == "function" then
+			pcall(DmorphHelper_SetGender, token, gender)
+		end
+	elseif done.realBytes then
+		local r = done.realBytes
+		if r[1] and r[1] > 0 then
+			pcall(DmorphHelper_SetNativeDisplay, token, r[1])
+		end
+		if r[2] and r[2] > 0 then
+			pcall(DmorphHelper_SetRace, token, r[2])
+		end
+		if type(DmorphHelper_SetGender) == "function" then
+			pcall(DmorphHelper_SetGender, token, r[3])
+		end
+		done.realBytes = nil
+	end
+	done.pRace = race
+	if type(DmorphHelper_Rebuild) == "function" then
+		pcall(DmorphHelper_Rebuild, token, "their ported race")
+	end
+end
+
+-- (4.1.0) Their skin, face and hair ("k" token), only on the race and gender those values were picked for
+-- (values of another race could paint nothing). Their own values come back when the token goes.
+local function KeepFace(token, want, done)
+	if type(DmorphHelper_SetLook) ~= "function" or type(DmorphHelper_GetLook) ~= "function" then
+		return
+	end
+	local f = want.face
+	if f then
+		local race, gender -- (not "x and f()": that keeps only f's first value)
+		if M.DisplayRaceOf then
+			race, gender = M.DisplayRaceOf(want.display)
+		end
+		if not race then
+			local _, raceFile = UnitRace(token)
+			if not want.display then
+				race, gender = SKIN_RACES[raceFile or ""], UnitSex(token) == 3 and 1 or 0
+			end -- (a model that isn't a race has no face to paint)
+		end
+		if race ~= f.race or gender ~= f.gender then
+			f = nil
+		end
+	end
+	local ok, a, b, c, d, e = pcall(DmorphHelper_GetLook, token)
+	if not (ok and type(a) == "number") then
+		return
+	end
+	if f then
+		if not done.faceOn then
+			done.faceReal = { a, b, c, d, e }
+		end
+		if a ~= f[1] or b ~= f[2] or c ~= f[3] or d ~= f[4] or e ~= f[5] then
+			pcall(DmorphHelper_SetLook, token, f[1], f[2], f[3], f[4], f[5])
+		end
+		done.faceOn = true
+	elseif done.faceOn then
+		local r = done.faceReal
+		if r and (a ~= r[1] or b ~= r[2] or c ~= r[3] or d ~= r[4] or e ~= r[5]) then
+			pcall(DmorphHelper_SetLook, token, r[1], r[2], r[3], r[4], r[5])
+		end
+		done.faceOn, done.faceReal = nil, nil
+	end
+end
+
+-- Shared party tricks (4.1.0) ------------------------------------------------------------------
+-- User: "ALL RUN ALL SHARE IF CHOSEN": a DMorph user who starts a trick sends "T <key>" (when "Share my party
+-- tricks" is ticked), and every DMorph user who sees them plays it on them with their own random picks: spins
+-- go round and round, shows (disco, wobble) run their beats. A spin's last pick stays until their real look
+-- (the one they landed on) arrives. Time-lapse and the weather party change this PC's own sky for their length.
+local fxRun = {} -- name -> { key, step, steps, delay, grow, wait, sky }
+local FX_KEEP = 4 -- a landed spin stays this long at most, waiting for their look
+
+local function TricksShared()
+	return Sharing() and not M.GetAccount().shareTricksOff
+end
+
+function M.GetShareTricks()
+	return not M.GetAccount().shareTricksOff
+end
+
+function M.SetShareTricks(on)
+	M.GetAccount().shareTricksOff = (not on) or nil
+	if on then
+		return true, "Other DMorph users now see your party tricks."
+	end
+	return true, "Your party tricks stay on your screen."
+end
+
+function M.ShareTrick(key, length)
+	if TricksShared() then
+		timers.trick = key
+		timers.trickLength = length -- (4.3.0) a timed spin: receivers run it as long, random speed
+	end
+end
+
+-- Shared target morphs (4.4.0, TargetMorph.lua): "C <guid> <display> <items>", display 0 = their own look back.
+-- "Share + see target morphs" in the Sharing menu (DmorphOctoAccount.shareTargetsOff) turns both ways off.
+local function TargetsShared()
+	return Sharing() and not M.GetAccount().shareTargetsOff
+end
+
+function M.GetShareTargets()
+	return not M.GetAccount().shareTargetsOff
+end
+
+function M.SetShareTargets(on)
+	M.GetAccount().shareTargetsOff = (not on) or nil
+	if on then
+		return true, "Target morphs are shared: other DMorph users see yours, you see theirs."
+	end
+	return true, "Target morphs stay on your screen, and you don't see other people's."
+end
+
+local function TargetText(guid, display, items)
+	local parts = {}
+	for slot = 1, 19 do
+		if items and items[slot] then
+			table.insert(parts, string.char(96 + slot) .. Encode(items[slot]))
+		end
+	end
+	return "C " .. guid .. " " .. Encode(display or 0) .. " " .. (table.getn(parts) > 0 and table.concat(parts) or "-")
+end
+
+function M.ShareTargetMorph(guid, display, items)
+	if TargetsShared() then
+		timers.targets = timers.targets or {}
+		timers.targets[guid] = TargetText(guid, display, items)
+	end
+end
+
+local function ReadTarget(rest)
+	if not (Seeing() and not M.GetAccount().shareTargetsOff and M.Target) then
+		return
+	end
+	local _, _, guid, displayText, itemText = strfind(rest or "", "^(0x%x+) (%w+) ?(%S*)$")
+	if not guid or guid == M.Target.MyGuid() then
+		return
+	end
+	local display = 0
+	if Decode(displayText) ~= 0 then
+		display = Display(displayText)
+		if not display then
+			return -- a model this PC doesn't have
+		end
+	end
+	local items
+	for letter, id in string.gfind(itemText or "", "([a-s])([0-9A-Z]+)") do
+		local item = Decode(id)
+		if item and item >= 0 and item < VIRTUAL_FROM then
+			items = items or {}
+			items[string.byte(letter) - 96] = item
+		end
+	end
+	M.Target.ApplyRemote(guid, display, items)
+end
+
+local function StartFx(name, key, length)
+	local T = M.Tricks
+	local peer = peers[name]
+	if not (T and T.Beats and peer and Seeing()) then
+		return
+	end
+	local steps, delay, grow, trick = T.Beats(key)
+	if not steps then
+		return
+	end
+	local run = { key = key, step = 0, steps = steps, delay = delay, grow = grow, wait = 0 }
+	if length and grow > 1 and T.RandomBeat then
+		run.length, run.time, run.delay = length, 0, T.RandomBeat()
+	end
+	if (key == "timelapse" or key == "weather") and not (T.IsRunning and T.IsRunning()) and M.HasHelper and M.HasHelper() then
+		run.sky = { trick = trick, step = 0 }
+		pcall(trick.start, run.sky)
+	elseif not T.REMOTE[key] then
+		return
+	end
+	local old = fxRun[name]
+	if old and old.sky and old.sky.trick.finish then
+		pcall(old.sky.trick.finish, old.sky)
+	end
+	fxRun[name] = run
+end
+
+local function EndFx(name, run)
+	fxRun[name] = nil
+	if run.sky and run.sky.trick.finish then
+		pcall(run.sky.trick.finish, run.sky)
+	end
+	local peer = peers[name]
+	if peer and peer.fx then
+		peer.fx = nil
+		peer.version = peer.version + 1
+	end
+end
+
+local fxClock
+local function RunFx()
+	local elapsed = clock - (fxClock or clock)
+	fxClock = clock
+	for name, run in pairs(fxRun) do
+		local peer = peers[name]
+		if not peer then
+			EndFx(name, run)
+		elseif run.landed then
+			if clock > run.landed then
+				EndFx(name, run)
+			end
+		else
+			run.wait = run.wait - elapsed
+			if run.length then
+				run.time = run.time + elapsed
+			end
+			if run.wait <= 0 then
+				run.step = run.step + 1
+				if run.sky then
+					run.sky.step = run.step
+					pcall(run.sky.trick.step, run.sky)
+				else
+					local ok, fx = pcall(M.Tricks.REMOTE[run.key], run.step)
+					if ok and type(fx) == "table" then
+						peer.fx = fx
+						peer.version = peer.version + 1
+					end
+				end
+				if run.length then
+					run.delay = M.Tricks.RandomBeat()
+				else
+					run.delay = run.delay * run.grow
+				end
+				run.wait = run.delay
+				if (run.length and run.time >= run.length) or (not run.length and run.step >= run.steps) then
+					local spin = run.grow > 1
+					if spin and not run.sky then
+						run.landed = clock + FX_KEEP -- the pick stays until their look comes
+					else
+						EndFx(name, run)
+					end
+				end
+			end
+		end
+	end
+end
+
+-- A peer's look with their running trick on top.
+local function WithFx(peer)
+	local fx = peer.fx
+	if not fx then
+		return peer
+	end
+	local want = {}
+	for k, v in pairs(peer) do
+		want[k] = v
+	end
+	if fx.display then
+		want.display = fx.display
+		want.face = nil
+	end
+	if fx.items then
+		want.items = fx.items
+	end
+	if fx.mount then
+		want.mount = fx.mount
+	end
+	if fx.glows then
+		want.glows = fx.glows
+	end
+	if fx.scale then
+		want.scale = fx.scale
+	end
+	return want
+end
+
 -- Puts a player's look on them. `force` sets every part again, for a player
 -- the game has just built afresh (their morph is gone on our screen).
 local function ApplyTo(name, token)
 	local peer = peers[name]
 	local want = NONE
 	if peer and Seeing() then
-		want = peer
+		want = WithFx(peer)
 	end
 	local done = applied[name]
 	if not done and want == NONE then
 		return
 	end
 	local ok, shown = pcall(UnitDisplayInfo, token)
-	local force = not done or done.away or (ok and want.display and shown ~= want.display)
-	if not force and done.version == want.version then
+	-- A duel starting or ending: everything again, the other way.
+	local flip = done and (done.viaHelper and true or false) ~= UseHelper(token, done)
+	local force = not done or done.away or flip or (ok and want.display and shown ~= want.display and not done.viaHelper)
+	if not force and done.version == want.version and not done.weaponWait then
 		done.scan = scanID
+		KeepBody(token, want, done, false)
+		KeepFace(token, want, done)
 		KeepGlows(token, want, done)
+		KeepExtra(token, want, done)
 		return
 	end
 	done = done or { items = {} }
 	if force or want.display ~= done.display then
-		local worked = Call(SetUnitDisplayID, token, want.display)
+		local worked = SetBody(token, want.display, done)
 		if IsGUID(token) then
 			guidWorks = worked
 		end
@@ -573,10 +1060,25 @@ local function ApplyTo(name, token)
 		end
 		done.display = want.display
 	end
+	KeepBody(token, want, done, force)
+	KeepFace(token, want, done)
+	done.weaponWait = nil
 	for slot = 1, 19 do
 		local item = want.items[slot]
+		-- A weapon held or sheathed their way: a copy (their weapon while it waits).
+		local way = want.weapons and want.weapons[slot]
+		if item and way and M.PeerWeaponID then
+			local wait
+			item, wait = M.PeerWeaponID(slot, item, way[1], way[2])
+			if wait then
+				done.weaponWait = true
+			end
+		end
+		if item and M.MapAlias then
+			item = M.MapAlias(item)
+		end
 		if item ~= done.items[slot] or (force and item) then
-			if Call(SetUnitVisibleItemID, token, slot, item) then
+			if SetGear(token, slot, item, done) then
 				done.items[slot] = item
 			end
 		end
@@ -603,9 +1105,17 @@ local function ApplyTo(name, token)
 		end
 	end
 	KeepGlows(token, want, done)
+	KeepExtra(token, want, done)
+	-- Their picked missile (DmorphHelper v19 keeps one per player GUID).
+	if (want.shot ~= done.shot or (force and want.shot)) and type(DmorphHelper_SetUnitShotVisual) == "function" then
+		if Call(DmorphHelper_SetUnitShotVisual, token, want.shot or 0) then
+			done.shot = want.shot
+		end
+	end
 	done.version, done.scan, done.away = want.version, scanID, nil
-	if want == NONE and not done.display and not done.mount and not next(done.items) and not done.scale
-		and not (done.glows and next(done.glows)) then
+	if want == NONE and not done.display and not done.mount and not next(done.items) and not done.scale and not done.shot
+		and not (done.glows and next(done.glows)) and not (done.extraSlots and next(done.extraSlots))
+		and not done.pRace and not done.faceOn then
 		applied[name] = nil
 	else
 		applied[name] = done
@@ -645,6 +1155,10 @@ local function SetPeer(name, look, guid, confirmed)
 	look.guid = guid or (peer and peer.guid)
 	look.scale = peer and peer.scale -- a full look message sets it again after
 	look.glows = peer and peer.glows -- (the same for weapon glows)
+	look.weapons = peer and peer.weapons
+	look.extra = peer and peer.extra
+	look.shot = peer and peer.shot
+	look.face = peer and peer.face
 	look.version = (peer and peer.version or 0) + 1
 	look.heard = confirmed and clock or -1000
 	look.confirmed = confirmed
@@ -656,6 +1170,9 @@ local function SetPeer(name, look, guid, confirmed)
 end
 
 local function DropPeer(name)
+	if M.PvP and M.PvP.SetShared then
+		M.PvP.SetShared(name, nil) -- (4.1.0) their shared rules go with them
+	end
 	if peers[name] then
 		peers[name] = nil
 		peerCount = peerCount - 1
@@ -678,7 +1195,7 @@ local function Remembered(name)
 end
 
 -- A unit token: put a known player's look on, or ask about a new face.
-local function Visit(token)
+local function Visit(token, inView)
 	local ok, isPlayer = pcall(UnitIsPlayer, token)
 	if not (ok and isPlayer) then
 		return
@@ -693,11 +1210,13 @@ local function Visit(token)
 		return
 	end
 	local peer = peers[name]
-	if not peer and Seeing() and UnitCanAssist("player", token) then
+	if not peer and Seeing() and UnitIsPlayer(token) then
 		peer = Remembered(name)
 	end
 	-- Looks go on whatever the distance; messages only go to players in range.
-	local near = Near(token)
+	-- (4.1.0) a player the helper lists is in view: near enough to hear from and tell (user: "morphs dont need
+	-- hover ... out of group ... shares as much as poss").
+	local near = inView or Near(token)
 	if peer or applied[name] then
 		local back = not applied[name] or applied[name].away
 		ApplyTo(name, token)
@@ -708,8 +1227,8 @@ local function Visit(token)
 				Ask(name, peer.print) -- in case they changed while away
 			end
 		end
-	elseif near and (token == "target" or token == "mouseover" or GroupToken(token))
-		and Seeing() and UnitCanAssist("player", token) and not KnownWithout(name)
+	elseif near and (inView or token == "target" or token == "mouseover" or GroupToken(token))
+		and Seeing() and UnitIsPlayer(token) and not KnownWithout(name)
 		and (not asked[name] or clock - asked[name] > ASK_AGAIN) then
 		Ask(name)
 	end
@@ -740,6 +1259,20 @@ local function Scan()
 			local found, unitName = pcall(UnitName, peer.guid)
 			if found and unitName == name then
 				Visit(peer.guid)
+			end
+		end
+	end
+	-- (4.1.0) every other player in view, from DmorphHelper v38 (no target or mouseover needed): once a second.
+	if type(DmorphHelper_GetPlayers) == "function" and clock >= (timers.list or 0) then
+		timers.list = clock + 1
+		local ok, list = pcall(DmorphHelper_GetPlayers)
+		if ok and type(list) == "string" then
+			for guid in string.gfind(list, "0x%x+") do
+				local found, unitName = pcall(UnitName, guid)
+				if found and unitName then
+					inView[unitName] = clock
+					Visit(guid, true)
+				end
 			end
 		end
 	end
@@ -784,7 +1317,8 @@ end
 local function SizeOf(token)
 	local _, _, pct = strfind(token or "", "^s(%d+)$")
 	pct = tonumber(pct)
-	if pct and pct >= 10 and pct <= 1000 and pct ~= 100 then
+	-- At most twice as big (a 10x player's click box covered a raid, review 26 Nov), at least half.
+	if pct and pct >= 50 and pct <= 200 and pct ~= 100 then
 		return pct / 100
 	end
 end
@@ -821,6 +1355,93 @@ local function SetPeerGlows(name, glowsIn)
 	end
 end
 
+-- How a player's weapons are held and sheathed, from a "w..." token: slot ->
+-- { style, sheath }, and a key to compare by; nil for none.
+local WAY_STYLE, WAY_SHEATH = { o = "one", t = "two" }, { b = "back", s = "side" }
+local function WeaponsOf(token)
+	local _, _, list = strfind(token or "", "^w([pqots%-b]+)$")
+	if not list then
+		return nil
+	end
+	local out, keyParts = {}, {}
+	for letter, style, sheath in string.gfind(list, "([pq])([ot%-])([bs%-])") do
+		if style ~= "-" or sheath ~= "-" then
+			out[string.byte(letter) - 96] = { WAY_STYLE[style], WAY_SHEATH[sheath] }
+			table.insert(keyParts, letter .. style .. sheath)
+		end
+	end
+	if table.getn(keyParts) == 0 then
+		return nil
+	end
+	out.key = table.concat(keyParts)
+	return out
+end
+
+local function SetPeerWeapons(name, weaponsIn)
+	local peer = peers[name]
+	if peer and (peer.weapons and peer.weapons.key) ~= (weaponsIn and weaponsIn.key) then
+		peer.weapons = weaponsIn
+		peer.version = peer.version + 1
+		Scan()
+	end
+end
+
+-- A player's extra wear from an "x..." token: the spell IDs this PC knows
+-- as looks (at most EXTRA_MAX), and a key to compare by; nil for none.
+local function ExtraOf(token)
+	local _, _, list = strfind(token or "", "^x([0-9A-Z%-]+)$")
+	if not list then
+		return nil
+	end
+	local out, catalog = { key = "" }, M.GetExtraWearCatalog and M.GetExtraWearCatalog()
+	for id in string.gfind(list, "[0-9A-Z]+") do
+		local spell = Decode(id)
+		if spell and catalog and catalog.byID[spell] and table.getn(out) < (M.EXTRA_MAX or 6) then
+			table.insert(out, spell)
+			out.key = out.key .. id .. "-"
+		end
+	end
+	if not out[1] then
+		return nil
+	end
+	return out
+end
+
+local function SetPeerExtra(name, extraIn)
+	local peer = peers[name]
+	if peer and (peer.extra and peer.extra.key) ~= (extraIn and extraIn.key) then
+		peer.extra = extraIn
+		peer.version = peer.version + 1
+		Scan()
+	end
+end
+
+-- (4.1.0) A player's skin, face and hair from a "k<race>.<gender>.<skin>-<face>-<style>-<colour>-<facial>"
+-- token (base 36): the values and the body they fit; nil for none.
+local function FaceOf(token)
+	local _, _, r, g, a, b, c, d, e = strfind(token or "",
+		"^k([0-9A-Z]+)%.([01])%.([0-9A-Z]+)%-([0-9A-Z]+)%-([0-9A-Z]+)%-([0-9A-Z]+)%-([0-9A-Z]+)$")
+	if not r then
+		return nil
+	end
+	local out = { Decode(a), Decode(b), Decode(c), Decode(d), Decode(e), race = Decode(r), gender = tonumber(g), key = token }
+	for i = 1, 5 do
+		if not out[i] or out[i] > 255 then
+			return nil
+		end
+	end
+	return out
+end
+
+local function SetPeerFace(name, faceIn)
+	local peer = peers[name]
+	if peer and (peer.face and peer.face.key) ~= (faceIn and faceIn.key) then
+		peer.face = faceIn
+		peer.version = peer.version + 1
+		Scan()
+	end
+end
+
 local function SetPeerSize(name, scale)
 	local peer = peers[name]
 	if peer and peer.scale ~= scale then
@@ -830,23 +1451,61 @@ local function SetPeerSize(name, scale)
 	end
 end
 
+-- A player's picked missile from a "b..." token (2.36.0): the spell visual in
+-- base 36, only one this PC's client flies as a missile; nil for none.
+local function ShotOf(token)
+	local _, _, id = strfind(token or "", "^b([0-9A-Z]+)$")
+	local visual = Decode(id)
+	if not visual or visual == 0 or not M.GetShotCatalog then
+		return nil
+	end
+	local catalog = M.GetShotCatalog()
+	if not catalog.byID then
+		catalog.byID = {}
+		for i = 1, catalog.count do
+			catalog.byID[catalog.ids[i]] = true
+		end
+	end
+	return catalog.byID[visual] and visual or nil
+end
+
+local function SetPeerShot(name, shot)
+	local peer = peers[name]
+	if peer and peer.shot ~= shot then
+		peer.shot = shot
+		peer.version = peer.version + 1
+		Scan()
+	end
+end
+
 local function ReadLook(sender, rest)
 	local _, _, d, m, it, guid, more = strfind(rest, "^(%S+) (%S+) (%S+) ?(%S*) ?(.*)$")
-	local size, ported, glowToken
+	local size, ported, glowToken, wayToken, extraToken, shotToken, faceToken, rulesToken
 	for token in string.gfind(more or "", "%S+") do
-		if strfind(token, "^s%d+$") then
+		if strfind(token, "^r") then
+			rulesToken = token
+		elseif strfind(token, "^k") then
+			faceToken = token
+		elseif strfind(token, "^b") then
+			shotToken = token
+		elseif strfind(token, "^s%d+$") then
 			size = token
 		elseif strfind(token, "^P") then
 			ported = token
 		elseif strfind(token, "^g") then
 			glowToken = token
+		elseif strfind(token, "^w") then
+			wayToken = token
+		elseif strfind(token, "^x") then
+			extraToken = token
 		end
 	end
-	local glowsIn = GlowsOf(glowToken)
+	local glowsIn, weaponsIn, extraIn = GlowsOf(glowToken), WeaponsOf(wayToken), ExtraOf(extraToken)
 	local look = MakeLook(d, m, it, ported)
 	if not look then
 		return
 	end
+	RulesToken(sender, rulesToken)
 	local scale = SizeOf(size)
 	if not strfind(guid or "", "^0x%x+$") then
 		guid = nil
@@ -863,11 +1522,19 @@ local function ReadLook(sender, rest)
 		end
 		SetPeerSize(sender, scale)
 		SetPeerGlows(sender, glowsIn)
+		SetPeerWeapons(sender, weaponsIn)
+		SetPeerExtra(sender, extraIn)
+		SetPeerShot(sender, ShotOf(shotToken))
+		SetPeerFace(sender, FaceOf(faceToken))
 		return
 	end
 	if SetPeer(sender, look, guid, true) then
+		look.face = FaceOf(faceToken)
 		look.scale = scale
 		look.glows = glowsIn
+		look.weapons = weaponsIn
+		look.extra = extraIn
+		look.shot = ShotOf(shotToken)
 		Scan()
 	end
 end
@@ -886,7 +1553,7 @@ local function ReadMount(sender, m)
 end
 
 -- "Nothing changed": confirms what we remember, else we ask for it all.
-local function ReadPrint(sender, print, guid, size, glowToken)
+local function ReadPrint(sender, print, guid, size, glowToken, wayToken, extraToken, shotToken, faceToken)
 	Unask(sender)
 	Answered(sender)
 	asked[sender] = clock
@@ -895,6 +1562,10 @@ local function ReadPrint(sender, print, guid, size, glowToken)
 		peer.heard = clock
 		SetPeerSize(sender, SizeOf(size))
 		SetPeerGlows(sender, GlowsOf(glowToken))
+		SetPeerWeapons(sender, WeaponsOf(wayToken))
+		SetPeerExtra(sender, ExtraOf(extraToken))
+		SetPeerShot(sender, ShotOf(shotToken))
+		SetPeerFace(sender, FaceOf(faceToken))
 		if strfind(guid or "", "^0x%x+$") then
 			peer.guid = guid
 		end
@@ -908,12 +1579,35 @@ local function ReadPrint(sender, print, guid, size, glowToken)
 	end
 end
 
+-- A channel question is only answered for someone in our group or guild, or standing near us: anyone can join
+-- the channel, and one question naming 20 players made each of them post every 3 s (review, 26 Nov).
+local QUESTION_NAMES = 5
+local function SenderNear(sender)
+	-- (4.1.0) or in view (DmorphHelper v38 lists them): no target or mouseover needed
+	if inGroup[sender] or inGuild[sender] or (inView[sender] and clock - inView[sender] < 5) then
+		return true
+	end
+	for _, token in ipairs({ "target", "mouseover" }) do
+		if UnitExists(token) and UnitName(token) == sender and Near(token) then
+			return true
+		end
+	end
+	return false
+end
+
 local function ReadQuestion(sender, rest, way)
 	local me = UnitName("player")
+	-- Questions about others still count (someone asked first); only our own answer needs the asker near.
+	local mayAnswer = true
+	if way == "CHANNEL" then
+		local count = 0
+		for _ in string.gfind(rest, "[^,]+") do count = count + 1 end
+		mayAnswer = count <= QUESTION_NAMES and SenderNear(sender)
+	end
 	for entry in string.gfind(rest, "[^,]+") do
 		local _, _, name, print = strfind(entry, "^([^:]+):?(.*)$")
 		if name == me then
-			if Sharing() then
+			if Sharing() and mayAnswer then
 				audience[sender] = clock
 				if print ~= "" and print == Fingerprint(OwnFull()) then
 					replies[way] = replies[way] or "H"
@@ -937,33 +1631,310 @@ local function ReadQuestion(sender, rest, way)
 	end
 end
 
+-- Shared PvP and Fun rules (4.1.0) ---------------------------------------------------------------
+-- User: "ALL RUN ALL SHARE IF CHOSEN ... SHARE PVP IN THE DROP DOWN": with "Share my PvP + Fun rules" ticked, a
+-- fingerprint of your live rules rides along in look messages ("r<print>"). A DMorph user who sees one they don't
+-- have asks ("U <name>"), and gets them one rule a message: "R <print> <i>/<n> <rule>". Their PvP engine then runs
+-- them next to its own (PvP.lua PV.EngineRules), under its own PvP and Fun switches. A look message without the
+-- token takes them away. A rule: space-separated parts, a letter and a value each:
+--   F fun (1) | W when | O who | C class | S spell (spaces as _) | I spell IDs (base 36, "-") | T seconds |
+--   D model | M mount | X items (slot letter + base 36) | P player names (",") | E race.gender.five look values
+local RULES_MAX = 12 -- rules sent per player
+local rulesIn = {} -- name -> { print, n, got = { [i] = rule } }
+local rulesAsked = {} -- name -> when we last asked
+local rulesOut = { text = nil, print = "", list = {} } -- ours, worked out once a second
+
+local function RulesShared()
+	return Sharing() and not M.GetAccount().shareRulesOff
+end
+
+function M.GetShareRules()
+	return not M.GetAccount().shareRulesOff
+end
+
+function M.SetShareRules(on)
+	M.GetAccount().shareRulesOff = (not on) or nil
+	if on then
+		return true, "Other DMorph users now run your PvP and Fun rules."
+	end
+	return true, "Your PvP and Fun rules stay on your screen."
+end
+
+local function Clean(text)
+	return (string.gsub(tostring(text or ""), "[^%w']", "_"))
+end
+
+local function RuleText(rule)
+	local PV = M.PvP
+	local look = PV.RuleLook(rule)
+	local parts = {}
+	if rule.fun then
+		table.insert(parts, "F1")
+	end
+	table.insert(parts, "W" .. Clean(rule.when or "always"))
+	table.insert(parts, "O" .. Clean(rule.who or "any"))
+	if rule.class then
+		table.insert(parts, "C" .. Clean(rule.class))
+	end
+	if rule.spell and rule.spell ~= "" then
+		table.insert(parts, "S" .. strsub(Clean(rule.spell), 1, 40))
+	end
+	if rule.ids and rule.ids[1] then
+		local ids = {}
+		for i = 1, math.min(table.getn(rule.ids), 6) do
+			table.insert(ids, Encode(rule.ids[i]))
+		end
+		table.insert(parts, "I" .. table.concat(ids, "-"))
+	end
+	if rule.seconds then
+		table.insert(parts, "T" .. Encode(rule.seconds))
+	end
+	if look[0] then
+		table.insert(parts, "D" .. Encode(look[0]))
+	end
+	if rule.mount then
+		table.insert(parts, "M" .. Encode(rule.mount))
+	end
+	local items = {}
+	for slot = 1, 19 do
+		if look[slot] then
+			table.insert(items, string.char(96 + slot) .. Encode(look[slot]))
+		end
+	end
+	if items[1] then
+		table.insert(parts, "X" .. table.concat(items))
+	end
+	if rule.players and rule.players[1] then
+		local names = {}
+		for i = 1, math.min(table.getn(rule.players), 8) do
+			table.insert(names, Clean(rule.players[i]))
+		end
+		table.insert(parts, "P" .. table.concat(names, ","))
+	end
+	if look.race and look.l1 then
+		table.insert(parts, "E" .. Encode(look.race) .. "." .. (look.gender or 0) .. "." .. Encode(look.l1) .. "-"
+			.. Encode(look.l2) .. "-" .. Encode(look.l3) .. "-" .. Encode(look.l4) .. "-" .. Encode(look.l5))
+	end
+	return table.concat(parts, " ")
+end
+
+-- Our live rules as texts, and their fingerprint ("" with none or sharing off).
+local function OwnRules()
+	local PV = M.PvP
+	if not (RulesShared() and PV and PV.GetRules) then
+		rulesOut.list, rulesOut.print = {}, ""
+		return ""
+	end
+	local list = {}
+	local rules = PV.GetRules()
+	for i = 1, table.getn(rules) do
+		local rule = rules[i]
+		if PV.Live(rule) and table.getn(list) < RULES_MAX then
+			local ok, text = pcall(RuleText, rule)
+			if ok and text then
+				table.insert(list, text)
+			end
+		end
+	end
+	rulesOut.list = list
+	rulesOut.print = list[1] and Fingerprint(table.concat(list, "|")) or ""
+	return rulesOut.print
+end
+
+local function OwnRulesToken()
+	local print = rulesOut.print
+	return print ~= "" and ("r" .. print) or ""
+end
+
+local WHEN_OK = { cd = true, aura = true, always = true, cast = true }
+local WHO_OK = { enemy = true, friend = true, any = true, group = true }
+local function ReadRule(text, sender)
+	local rule = { on = true, shared = sender, items = {}, name = sender .. "'s rule" }
+	for key, value in string.gfind(text, "(%u)(%S*)") do
+		if key == "F" then
+			rule.fun = true
+		elseif key == "W" and WHEN_OK[value] then
+			rule.when = value
+		elseif key == "O" and WHO_OK[value] then
+			rule.who = value
+		elseif key == "C" then
+			rule.class = strupper(value)
+		elseif key == "S" then
+			rule.spell = (string.gsub(value, "_", " "))
+		elseif key == "I" then
+			rule.ids = {}
+			for id in string.gfind(value, "[0-9A-Z]+") do
+				table.insert(rule.ids, Decode(id))
+			end
+		elseif key == "T" then
+			rule.seconds = Decode(value)
+		elseif key == "D" then
+			rule.display = Display(value)
+		elseif key == "M" then
+			rule.mount = Display(value)
+		elseif key == "X" then
+			for letter, id in string.gfind(value, "([a-s])([0-9A-Z]+)") do
+				local item = Decode(id)
+				if item and item > 0 and item < VIRTUAL_FROM then
+					rule.items[string.byte(letter) - 96] = item
+				end
+			end
+		elseif key == "P" then
+			rule.players = {}
+			for name in string.gfind(value, "[^,]+") do
+				table.insert(rule.players, name)
+			end
+		elseif key == "E" then
+			local face = FaceOf("k" .. value)
+			if face then
+				rule.me = { race = face.race, gender = face.gender, look = { face[1], face[2], face[3], face[4], face[5] } }
+			end
+		end
+	end
+	if not rule.when or not rule.who then
+		return nil
+	end
+	return rule
+end
+
+-- A look message's rules token: ask for rules we don't have; none = theirs come off.
+RulesToken = function(sender, token)
+	local _, _, print = strfind(token or "", "^r([0-9A-Z]+)$")
+	local PV = M.PvP
+	if not PV then
+		return
+	end
+	if not print or not Seeing() then
+		rulesIn[sender] = nil
+		PV.SetShared(sender, nil)
+		return
+	end
+	local have = rulesIn[sender]
+	if have and have.print == print and have.done then
+		return
+	end
+	if clock - (rulesAsked[sender] or -1000) > 30 then
+		rulesAsked[sender] = clock
+		timers.askRules = timers.askRules or {}
+		timers.askRules[sender] = true
+	end
+end
+
+local function ReadRules(sender, rest)
+	local _, _, print, i, n, text = strfind(rest or "", "^(%S+) (%d+)/(%d+) (.*)$")
+	i, n = tonumber(i), tonumber(n)
+	if not (print and i and n and n >= 1 and n <= RULES_MAX and i <= n and Seeing()) then
+		return
+	end
+	local have = rulesIn[sender]
+	if not have or have.print ~= print then
+		have = { print = print, n = n, got = {}, count = 0 }
+		rulesIn[sender] = have
+	end
+	if not have.got[i] then
+		have.got[i] = ReadRule(text, sender) or false
+		have.count = have.count + 1
+	end
+	if have.count >= have.n and not have.done then
+		have.done = true
+		local list = {}
+		for k = 1, have.n do
+			if have.got[k] then
+				table.insert(list, have.got[k])
+			end
+		end
+		M.PvP.SetShared(sender, list[1] and list or nil)
+	end
+end
+
+-- "U <name>": someone wants our rules: they go out one a message, on the way the question came.
+local function RulesWanted(rest, way)
+	if rest == UnitName("player") and rulesOut.print ~= "" then
+		timers.rulesQueue = timers.rulesQueue or {}
+		local n = table.getn(rulesOut.list)
+		for i = 1, n do
+			table.insert(timers.rulesQueue, { way = way, text = "R " .. rulesOut.print .. " " .. i .. "/" .. n .. " " .. rulesOut.list[i] })
+		end
+	end
+end
+
 local function Receive(sender, text, way)
 	if not sender or sender == "" or sender == UnitName("player") then
 		return
 	end
 	local _, _, kind, rest = strfind(text or "", "^(%u) (.*)$")
 	if kind == "L" then
+		local run = fxRun[sender]
+		if run and run.landed then
+			EndFx(sender, run) -- the look they landed on
+		end
 		ReadLook(sender, rest)
+	elseif kind == "R" then
+		ReadRules(sender, rest)
+	elseif kind == "U" then
+		RulesWanted(rest, way)
+	elseif kind == "T" then
+		local _, _, key, length = strfind(rest or "", "^(%l+) ?(%d*)$")
+		if key then
+			length = tonumber(length)
+			if length and (length < 1 or length > 300) then
+				length = nil
+			end
+			StartFx(sender, key, length)
+		end
+	elseif kind == "C" then
+		ReadTarget(rest)
 	elseif kind == "M" then
 		ReadMount(sender, rest)
 	elseif kind == "H" then
 		local _, _, print, guid, more = strfind(rest, "^(%S+) ?(%S*) ?(.*)$")
 		if print then
-			local size, glowToken
+			local size, glowToken, wayToken, extraToken, shotToken, faceToken, rulesToken
 			for token in string.gfind(more or "", "%S+") do
-				if strfind(token, "^s%d+$") then
+				if strfind(token, "^r") then
+					rulesToken = token
+				elseif strfind(token, "^k") then
+					faceToken = token
+				elseif strfind(token, "^s%d+$") then
 					size = token
 				elseif strfind(token, "^g") then
 					glowToken = token
+				elseif strfind(token, "^w") then
+					wayToken = token
+				elseif strfind(token, "^x") then
+					extraToken = token
+				elseif strfind(token, "^b") then
+					shotToken = token
 				end
 			end
-			ReadPrint(sender, print, guid, size, glowToken)
+			ReadPrint(sender, print, guid, size, glowToken, wayToken, extraToken, shotToken, faceToken)
+			if peers[sender] then
+				RulesToken(sender, rulesToken)
+			end
+		end
+	elseif kind == "B" then
+		-- Only the picked missile changed ("0": their weapon's own again).
+		local peer = peers[sender]
+		if peer and peer.confirmed then
+			SetPeerShot(sender, ShotOf("b" .. rest))
 		end
 	elseif kind == "G" then
 		-- Only the weapon glows changed ("-": none any more).
 		local peer = peers[sender]
 		if peer and peer.confirmed then
 			SetPeerGlows(sender, GlowsOf(rest))
+		end
+	elseif kind == "X" then
+		-- Only the extra wear changed ("-": none any more).
+		local peer = peers[sender]
+		if peer and peer.confirmed then
+			SetPeerExtra(sender, ExtraOf("x" .. rest))
+		end
+	elseif kind == "W" then
+		-- Only how the weapons are held/sheathed changed ("-": as they are).
+		local peer = peers[sender]
+		if peer and peer.confirmed then
+			SetPeerWeapons(sender, WeaponsOf(rest))
 		end
 	elseif kind == "S" then
 		-- Only the size changed.
@@ -980,7 +1951,7 @@ end
 
 -- Your size as a message token: "s150", or "" at normal size.
 local function OwnSize()
-	local scale = Sharing() and M.GetScale and M.GetScale()
+	local scale = Sharing() and M.GetSharedScale and M.GetSharedScale()
 	local pct = scale and math.floor(scale * 100 + 0.5) or 100
 	if pct == 100 then
 		return ""
@@ -1005,8 +1976,75 @@ local function OwnGlows()
 	return "g" .. table.concat(parts)
 end
 
+-- How your weapons are held and sheathed as a message token: "wp-bqos",
+-- or "" when they're as they are.
+local WAY_CHAR = { one = "o", two = "t", back = "b", side = "s" }
+local function OwnWeapons()
+	if not (Sharing() and M.GetSharedWeapons) then
+		return ""
+	end
+	local ways, parts = M.GetSharedWeapons(), {}
+	for slot = 16, 17 do
+		local way = ways[slot]
+		if way then
+			table.insert(parts, string.char(96 + slot) .. (WAY_CHAR[way[1] or ""] or "-") .. (WAY_CHAR[way[2] or ""] or "-"))
+		end
+	end
+	if table.getn(parts) == 0 then
+		return ""
+	end
+	return "w" .. table.concat(parts)
+end
+
+-- Your extra wear as a message token: "xBXT-H", or "" with none.
+local function OwnExtra()
+	if not (Sharing() and M.GetExtraWear) then
+		return ""
+	end
+	local worn, parts = M.GetExtraWear(), {}
+	for i = 1, table.getn(worn) do
+		table.insert(parts, Encode(worn[i]))
+	end
+	if not parts[1] then
+		return ""
+	end
+	return "x" .. table.concat(parts, "-")
+end
+
+-- Your picked missile as a message token: "b5Z" (spell visual in base 36), or "".
+local function OwnShot()
+	local shot = Sharing() and M.GetShot and M.GetShot()
+	if not shot or shot == 0 then
+		return ""
+	end
+	return "b" .. Encode(shot)
+end
+
+-- (4.1.0) Your skin, face and hair as a token (user: "SHARE EVERYTHING"): "k<race>.<gender>.<five values>",
+-- the body race they are for. Only with DmorphHelper (it reads them).
+local function OwnFace()
+	if not (Sharing() and type(DmorphHelper_GetLook) == "function" and M.GetBodyRace) then
+		return ""
+	end
+	local ok, a, b, c, d, e = pcall(DmorphHelper_GetLook, "player")
+	local race, gender = M.GetBodyRace()
+	if not (ok and type(a) == "number" and race and (gender == 0 or gender == 1)) then
+		return ""
+	end
+	return "k" .. Encode(race) .. "." .. gender .. "." .. Encode(a) .. "-" .. Encode(b) .. "-" .. Encode(c) .. "-" .. Encode(d) .. "-" .. Encode(e)
+end
+
 local function OnChange()
 	local d, m, it = OwnParts()
+	if OwnExtra() ~= sent.x then
+		timers.extra = timers.extra or clock + SETTLE
+	end
+	if OwnShot() ~= (sent.b or "") then
+		timers.shot = timers.shot or clock + SETTLE
+	end
+	if OwnWeapons() ~= sent.w then
+		timers.ways = timers.ways or clock + SETTLE
+	end
 	if OwnGlows() ~= sent.g then
 		timers.glow = timers.glow or clock + SETTLE
 	end
@@ -1024,7 +2062,8 @@ local function OnChange()
 		timers.send = math.min(timers.send or clock, clock)
 		return
 	end
-	if d ~= sent.d or it ~= sent.it then
+	-- (4.1.0) a new skin, face or hair sends the whole look too
+	if d ~= sent.d or it ~= sent.it or OwnFace() ~= (sent.k or "") or OwnRules() ~= (sent.r or "") then
 		timers.first = timers.first or clock
 		timers.send = math.min(clock + SETTLE, timers.first + MAX_WAIT)
 	elseif timers.send then
@@ -1042,6 +2081,26 @@ local function WithSize(text)
 	local glow = OwnGlows()
 	if glow ~= "" then
 		text = text .. " " .. glow
+	end
+	local ways = OwnWeapons()
+	if ways ~= "" then
+		text = text .. " " .. ways
+	end
+	local extra = OwnExtra()
+	if extra ~= "" then
+		text = text .. " " .. extra
+	end
+	local shot = OwnShot()
+	if shot ~= "" then
+		text = text .. " " .. shot
+	end
+	local face = OwnFace()
+	if face ~= "" then
+		text = text .. " " .. face
+	end
+	local rules = OwnRulesToken()
+	if rules ~= "" then
+		text = text .. " " .. rules
 	end
 	return text
 end
@@ -1061,11 +2120,28 @@ local function SendLook(ways)
 	sent.s = OwnSize()
 	sent.p = OwnPorted()
 	sent.g = OwnGlows()
-	timers.send, timers.first, timers.mount, timers.size, timers.glow = nil, nil, nil, nil, nil
+	sent.w = OwnWeapons()
+	sent.x = OwnExtra()
+	sent.b = OwnShot()
+	sent.k = OwnFace()
+	sent.r = OwnRules()
+	timers.send, timers.first, timers.mount, timers.size, timers.glow, timers.ways = nil, nil, nil, nil, nil, nil
+	timers.extra, timers.shot = nil, nil
 	local text = LookText()
 	for way in pairs(ways) do
 		Send(text, way)
 		replies[way] = nil
+	end
+	-- (4.4.0) DMorph users who just arrived get our target morphs too (at most 8, so our look isn't held up)
+	if TargetsShared() and M.Target then
+		local n = 0
+		for guid, a in pairs(M.Target.active) do
+			if n < 8 then
+				n = n + 1
+				timers.targets = timers.targets or {}
+				timers.targets[guid] = TargetText(guid, a.display, a.items)
+			end
+		end
 	end
 	if ways.CHANNEL then
 		replies = {} -- everyone with DMorph is on it
@@ -1086,6 +2162,26 @@ local function SendNext()
 				Send("M " .. m, way)
 			end
 		end
+	elseif timers.rulesQueue and timers.rulesQueue[1] then
+		local m = table.remove(timers.rulesQueue, 1)
+		Send(m.text, m.way)
+	elseif timers.askRules and next(timers.askRules) then
+		local name = next(timers.askRules)
+		timers.askRules[name] = nil
+		Send("U " .. name, Way(name))
+	elseif timers.trick then
+		local key = timers.trick
+		local length = timers.trickLength
+		timers.trick, timers.trickLength = nil, nil
+		for way in pairs(ChangeWays()) do
+			Send("T " .. key .. (length and (" " .. length) or ""), way)
+		end
+	elseif timers.targets and next(timers.targets) then
+		local guid, text = next(timers.targets)
+		timers.targets[guid] = nil
+		for way in pairs(ChangeWays()) do
+			Send(text, way)
+		end
 	elseif timers.send and clock >= timers.send then
 		SendLook(ChangeWays())
 	elseif timers.size and clock >= timers.size then
@@ -1104,6 +2200,33 @@ local function SendNext()
 			sent.g = glow
 			for way in pairs(ChangeWays()) do
 				Send("G " .. (glow == "" and "-" or glow), way)
+			end
+		end
+	elseif timers.extra and clock >= timers.extra then
+		timers.extra = nil
+		local extra = OwnExtra()
+		if extra ~= sent.x then
+			sent.x = extra
+			for way in pairs(ChangeWays()) do
+				Send("X " .. (extra == "" and "-" or strsub(extra, 2)), way)
+			end
+		end
+	elseif timers.shot and clock >= timers.shot then
+		timers.shot = nil
+		local shot = OwnShot()
+		if shot ~= (sent.b or "") then
+			sent.b = shot
+			for way in pairs(ChangeWays()) do
+				Send("B " .. (shot == "" and "0" or strsub(shot, 2)), way)
+			end
+		end
+	elseif timers.ways and clock >= timers.ways then
+		timers.ways = nil
+		local ways = OwnWeapons()
+		if ways ~= sent.w then
+			sent.w = ways
+			for way in pairs(ChangeWays()) do
+				Send("W " .. (ways == "" and "-" or ways), way)
 			end
 		end
 	elseif timers.reply and clock >= timers.reply then
@@ -1148,6 +2271,11 @@ local function Tick()
 		JoinChannel()
 		timers.ready = clock + READY_DELAY -- joining takes a moment
 	end
+	if next(fxRun) then
+		RunFx()
+	else
+		fxClock = nil
+	end
 	if clock >= (timers.scan or 0) then
 		timers.scan = clock + SCAN_GAP
 		Scan()
@@ -1167,8 +2295,18 @@ local function Tick()
 		timers.introduced = true
 		sent.d, sent.m, sent.it = OwnParts()
 		sent.s = OwnSize()
+		sent.k = OwnFace()
+		sent.r = OwnRules()
 		timers.send, timers.first, timers.mount, timers.size = nil, nil, nil, nil
 		timers.group = clock
+	end
+	-- (4.1.0) a new skin, face or hair (or rule) tells no listener: looked at once a second, and only then
+	-- a change (OnChange each second would keep pushing a waiting look back)
+	if clock >= (timers.selfCheck or 0) then
+		timers.selfCheck = clock + 1
+		if not timers.send and (OwnFace() ~= (sent.k or "") or OwnRules() ~= (sent.r or "")) then
+			OnChange()
+		end
 	end
 	if timers.group and clock >= timers.group and not (timers.next and clock < timers.next) then
 		-- Only the group hears it: anyone else asks when they see us.
@@ -1274,7 +2412,7 @@ function M.SetSeeing(on)
 end
 
 local function Report(ok, message)
-	DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99DMorph|r: " .. message)
+	DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99DMorph|r: " .. DmorphOcto_T(message))
 end
 
 M.commands.share = function(args)

@@ -42,7 +42,7 @@ pub fn muted_table(root: &Path) -> Result<Vec<u8>, String> {
             }
         }
     }
-    archives.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    archives.sort_unstable_by_key(|(priority, _)| std::cmp::Reverse(*priority));
     for (priority, path) in archives {
         let inspect = || -> wow_mpq::Result<Option<Vec<u8>>> {
             let mut archive = Archive::open(&path)?;
@@ -80,7 +80,9 @@ fn mute_repair_bot(data: &mut [u8]) -> Result<(), String> {
         .filter(|end| end.checked_add(number(16) as usize) == Some(data.len()))
         .ok_or("Invalid CreatureSoundData.dbc length")?;
     let mut matches = data[HEADER_BYTES..rows_end]
-        .chunks_exact_mut(RECORD_BYTES)
+        .as_chunks_mut::<RECORD_BYTES>()
+        .0
+        .iter_mut()
         .filter(|row| row[..4] == REPAIR_BOT_ID.to_le_bytes());
     let row = matches
         .next()

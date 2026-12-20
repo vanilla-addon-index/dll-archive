@@ -11,6 +11,7 @@
 #include "core/files.h"
 #include "core/scripts.h"
 #include "core/infolog.h"
+#include "core/addoncase.h"
 #include "core/nestedaddons.h"
 #include "core/settings.h"
 #include "core/shadowcall.h"
@@ -20,6 +21,7 @@
 #include "modules/ossched.h"
 #include "modules/netrec.h"
 #include "modules/netlog.h"
+#include "modules/perf.h"
 #include "modules/crashlog.h"
 
 bool g_module_active[MOD_COUNT];
@@ -52,6 +54,7 @@ static void startup() {
     shadowtargets::install(); // shadow call targets (docs/shadowcall.md): settings shadow_<name>, off by default
     fxcache::install();       // ground effect query cache (docs/m2-draw.md), setting fxcache, off by default
     g_module_active[MOD_FIXES] = fixes::install();
+    itemqueue::install(); // 1.3.1: crash when the world is left with item changes in the game's queue
     glyphcache::install(); // setting glyphcache; must run before the game creates its graphics device
     g_module_active[MOD_ALLOCTRACK] = alloctrack::install();
     // 0.9.64 world record / replay; before framestats, which then leaves 0x537AA0 to it.
@@ -64,6 +67,8 @@ static void startup() {
     crashlog::install(&fstats::g_main_tid, &netlog::formatForCrash);
 
     nested::install(); // nested addon packs (setting nestedaddons, on by default); before the info log's settings line
+
+    addoncase::install(); // addon folders with the wrong case (setting addoncase, on by default)
 
     settings_init();
     infolog::startup(); // Logs\ducielperf_info.log: header and settings
@@ -86,6 +91,8 @@ static void shutdown(bool process_exiting) {
     if (!process_exiting) {
         if (g_module_active[MOD_WORLDMARKERS]) worldmarkers::remove();
         if (g_module_active[MOD_MODELS]) models::remove();
+        perf::ptrCheckRemove();
+        itemqueue::remove();
         hooks_disable_all();
         hooks_uninit();
         module_mutexes_release();

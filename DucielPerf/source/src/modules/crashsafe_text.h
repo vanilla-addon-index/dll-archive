@@ -5,6 +5,7 @@
 //   Text  a fixed buffer the caller owns; what does not fit is dropped (`full` set)
 #pragma once
 
+#include <stdarg.h>
 #include <stdint.h>
 
 namespace crashsafe {
@@ -65,7 +66,85 @@ struct Text {
         while (at < col);
     }
     void nl() { c('\n'); }
+    // 1.2 (freeze reports written while the main thread may hold any lock): the part of printf
+    // those use: %s %c %d %u %X %%, %lu / %ld, %f with 0 to 3 decimals, a width with an optional
+    // 0, and a precision on %s. Anything else is written as it stands.
+    void vf(const char *fmt, va_list ap) {
+        for (; *fmt; fmt++) {
+            if (*fmt != '%') {
+                c(*fmt);
+                continue;
+            }
+            const char *from = fmt++;
+            char pad = ' ';
+            int width = 0, prec = -1;
+            if (*fmt == '0') pad = '0', fmt++;
+            while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
+            if (*fmt == '.')
+                for (fmt++, prec = 0; *fmt >= '0' && *fmt <= '9';) prec = prec * 10 + (*fmt++ - '0');
+            if (*fmt == 'l') fmt++; // long is 32 bits here
+            switch (*fmt) {
+            case '%': c('%'); break;
+            case 'c': c((char)va_arg(ap, int)); break;
+            case 's': {
+                const char *str = va_arg(ap, const char *);
+                if (!str) str = "(null)";
+                uint32_t len = 0;
+                while (str[len] && (prec < 0 || len < (uint32_t)prec)) len++;
+                for (int i = (int)len; i < width; i++) c(' ');
+                sn(str, len);
+                break;
+            }
+            case 'u': dec(va_arg(ap, uint32_t), width, pad); break;
+            case 'd': {
+                int32_t v = va_arg(ap, int32_t);
+                if (v < 0) c('-');
+                dec(v < 0 ? (uint64_t)-(int64_t)v : (uint64_t)v, v < 0 ? width - 1 : width, pad);
+                break;
+            }
+            case 'X': {
+                uint32_t v = va_arg(ap, uint32_t);
+                int digits = 1;
+                while (digits < 8 && v >> (digits * 4)) digits++;
+                for (int i = digits; i < width; i++) c(pad);
+                hex(v, 1);
+                break;
+            }
+            case 'f': {
+                double v = va_arg(ap, double);
+                if (prec < 0 || prec > 3) prec = 3;
+                int scale = prec == 0 ? 1 : prec == 1 ? 10 : prec == 2 ? 100 : 1000;
+                bool neg = v < 0;
+                if (neg) v = -v;
+                uint64_t n10 = v < 9e14 ? (uint64_t)(v * scale + 0.5) : 0;
+                int digits = 1 + (prec ? prec + 1 : 0) + (neg ? 1 : 0);
+                for (uint64_t w = n10 / (uint64_t)scale; w >= 10; w /= 10) digits++;
+                for (int i = digits; i < width; i++) c(' ');
+                if (neg) c('-');
+                dec(n10 / (uint64_t)scale);
+                if (prec) c('.'), dec(n10 % (uint64_t)scale, prec, '0');
+                break;
+            }
+            case 0: sn(from, (uint32_t)(fmt - from)); return;
+            default: sn(from, (uint32_t)(fmt - from) + 1); break;
+            }
+        }
+    }
+    void f(const char *fmt, ...) {
+        va_list ap;
+        va_start(ap, fmt);
+        vf(fmt, ap);
+        va_end(ap);
+    }
 };
+// snprintf with Text::vf (always ends the text).
+inline void format(char *out, uint32_t size, const char *fmt, ...) {
+    Text t(out, size);
+    va_list ap;
+    va_start(ap, fmt);
+    t.vf(fmt, ap);
+    va_end(ap);
+}
 
 // Calendar date of a Unix time (UTC), without gmtime (days-from-civil inverse).
 struct Date {

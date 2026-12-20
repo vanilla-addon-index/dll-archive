@@ -1,128 +1,81 @@
--- Autologin: account selection list backed by Windows Credential
--- Manager via ClassicAPI. Passwords live encrypted in the OS
--- credential vault and are never exposed to Lua — `LoginWithSavedAccount`
--- dispatches the login from C so plaintext never crosses the
--- C↔Lua boundary on the way out.
+-- Saved-account login.
 --
--- `GetSavedAccountName` / `SetSavedAccountName` now holds just the
--- last-used account name (no password, no character map). On
--- `Autologin_Load` we use it to pre-select the same account in the
--- list. The first save after this update overwrites whatever the
--- legacy plaintext-password format left in WTF.
+-- With ClassicAPI, the login screen lists the accounts that have cached
+-- credentials on this realmlist (C_Login.GetCachedCredentials). Selecting one
+-- fills the account name and hides the password field, and Login then uses
+-- C_Login.CachedLogin. A typed password goes to C_Login.Login as the edit box
+-- itself, so the password never becomes a Lua string.
+--
+-- ClassicAPI caches an account after a typed login succeeds, and only when
+-- that login remembered the account name (SetSavedAccountName, which the
+-- AccountLoginSaveAccountName check box controls). It caches the hash that
+-- the login server accepts, not the password. C_Login.GetLastLoginTime gives
+-- each account's "Last logged in" line.
+--
+-- Without ClassicAPI the list is hidden and Login uses DefaultServerLogin.
 
-Autologin_Table = {};
-Autologin_SelectedIdx = nil;
-Autologin_CurrentPage = 0;
-Autologin_PageSize = 4;
-Autologin_LimitReached = false;
+AUTOLOGIN_PAGE_SIZE = 4;
 
--- When the typed account name matches a saved vault entry we hide the
--- password field (and slide the Login button up) since LoginWithSavedAccount
--- will use the vault credential anyway. PASSWORD_FIELD_FORCED lets the
--- "Change password" button re-reveal the field without changing the name
--- — once true, only an account re-selection or a fresh OnShow resets it.
-Autologin_PasswordFieldForced = false;
+local accounts = {};
+local selectedIndex = nil;
+local currentPage = 0;
+-- Set by "Change password": the password field stays open for a cached
+-- account until another account is selected or the screen shows again.
+local passwordForced = false;
 
--- The saved-account bindings come from the ClassicAPI DLL. Without it the
--- account list is hidden and login falls back to the stock
--- DefaultServerLogin with a typed password.
-local function HasClassicAPI()
-	return type(LoginWithSavedAccount) == "function";
+local function HasCachedLogin()
+	return C_Login ~= nil;
 end
 
-local function HasSavedPassword(name)
-	if ( not HasClassicAPI() or not name or name == "" ) then return false; end
-	local accounts = GetSavedAccounts();
+local function FindAccount(name)
+	if ( not name or name == "" ) then
+		return nil;
+	end
+	name = string.upper(name);
 	for i = 1, table.getn(accounts) do
-		-- GetSavedAccounts now returns { {name=..., lastUsed=...}, ... }.
-		if ( accounts[i].name == name ) then return true; end
+		if ( accounts[i] == name ) then
+			return i;
+		end
 	end
-	return false;
+	return nil;
 end
 
--- Best-effort extraction of an account name from whatever's currently
--- in GetSavedAccountName(). Under the new scheme we write just the
--- bare name, but legacy installs have "NAME PASSWORD CHAR;..." — we
--- accept either by taking the first non-space token before any space
--- or semicolon. Returns nil if nothing usable.
-local function ParseLastAccount(raw)
-	if ( not raw or raw == "" ) then return nil; end
-	local _s, _e, n = string.find(raw, "^([^;%s]+)");
-	return n;
+local function LastPage()
+	return math.max(0, math.floor((table.getn(accounts) - 1) / AUTOLOGIN_PAGE_SIZE));
 end
 
-function Autologin_Load()
-	Autologin_Table = {};
-	Autologin_SelectedIdx = nil;
-	Autologin_CurrentPage = 0;
-	if ( not HasClassicAPI() ) then return; end
-
-	local lastUsedName = GetSavedAccountName()
-	-- GetSavedAccounts() now returns { {name=..., lastUsed=epochSeconds}, ... }
-	-- where lastUsed is the Windows-tracked LastWritten timestamp on
-	-- the vault entry (auto-refreshed by LoginWithSavedAccount).
-	local accounts = GetSavedAccounts();
-	for i = 1, table.getn(accounts) do
-		local entry = accounts[i];
-		table.insert(Autologin_Table, {
-			name = entry.name,
-			lastUsed = entry.lastUsed or 0,
-		});
-		if entry.name == lastUsedName then Autologin_SelectedIdx = i end
-	end
-
-	if ( Autologin_SelectedIdx ) then
-		Autologin_CurrentPage =
-			math.floor((Autologin_SelectedIdx - 1) / Autologin_PageSize);
+local function UpdateList()
+	local first = currentPage * AUTOLOGIN_PAGE_SIZE;
+	for i = 1, AUTOLOGIN_PAGE_SIZE do
+		local button = getglobal("AutologinAccountButton"..i);
+		local name = accounts[first + i];
+		button:UnlockHighlight();
+		if ( name ) then
+			local lastLogin = C_Login.GetLastLoginTime(name);
+			getglobal("AutologinAccountButton"..i.."Name"):SetText(name);
+			if ( lastLogin ) then
+				getglobal("AutologinAccountButton"..i.."LastLogin"):SetText(
+					"Last logged in: "..date("%m/%d/%Y", lastLogin));
+			else
+				getglobal("AutologinAccountButton"..i.."LastLogin"):SetText("");
+			end
+			button:Show();
+			if ( selectedIndex == first + i ) then
+				button:LockHighlight();
+			end
+		else
+			button:Hide();
+		end
 	end
 end
 
--- `name` is the new last-used account, or "" to forget. Always-overwrite
--- semantics mean any leftover plaintext from the legacy format is
--- replaced on the first successful login after this update ships.
-function Autologin_Save(name)
-	SetSavedAccountName(name or "");
-end
-
-function Autologin_SelectAccount(idx)
-	local i = Autologin_CurrentPage * Autologin_PageSize + idx;
-	local r = Autologin_Table[i];
-	if ( not r ) then return; end
-	Autologin_PasswordFieldForced = false;
-	AccountLoginAccountEdit:SetText(r.name);
-	-- Clear the password field — we no longer have plaintext to
-	-- repopulate it with. Empty + a known account name signals
-	-- "use the saved credential" in Autologin_OnLogin below.
-	AccountLoginPasswordEdit:SetText("");
-	-- Don't rely on SetText → OnTextChanged → Autologin_OnNameUpdate
-	-- firing — call directly so the visible highlight reliably moves
-	-- to the clicked row. OnNameUpdate is idempotent if the chain
-	-- does fire afterward.
-	Autologin_OnNameUpdate(r.name);
-end
-
-function Autologin_OnNameUpdate(name)
-	Autologin_SelectedIdx = nil;
-	for i = 1, table.getn(Autologin_Table) do
-		if ( Autologin_Table[i].name == name ) then Autologin_SelectedIdx = i; end
-	end
-	if ( Autologin_SelectedIdx ) then
-		Autologin_CurrentPage = math.floor((Autologin_SelectedIdx - 1) / Autologin_PageSize);
-	end
-	Autologin_UpdateUI();
-	Autologin_UpdatePasswordVisibility();
-end
-
--- Show the password edit only when we need it: either the typed name
--- isn't a saved vault entry, or the user clicked "Change password" to
--- force the field open. When hidden, the Login button slides up into
--- the password edit's slot so the form doesn't have a gap.
-function Autologin_UpdatePasswordVisibility()
-	local name = AccountLoginAccountEdit:GetText() or "";
-	if ( Autologin_PasswordFieldForced or not HasSavedPassword(name) ) then
+-- The password field shows unless the account name is a cached account. When
+-- it hides, the Login button moves up into its place.
+local function UpdatePasswordField()
+	if ( passwordForced or not FindAccount(AccountLoginAccountEdit:GetText()) ) then
 		AccountLoginPasswordEdit:Show();
 		AccountLoginLoginButton:ClearAllPoints();
-		AccountLoginLoginButton:SetPoint("TOP", 8, -519);
+		AccountLoginLoginButton:SetPoint("TOP", 11, -519);
 		AutologinChangePasswordButton:Hide();
 	else
 		AccountLoginPasswordEdit:SetText("");
@@ -133,135 +86,122 @@ function Autologin_UpdatePasswordVisibility()
 	end
 end
 
-function Autologin_ChangePassword()
-	Autologin_PasswordFieldForced = true;
-	Autologin_UpdatePasswordVisibility();
-	AccountLogin_FocusPassword();
-end
-
--- Formats `epochSeconds` as a "Last used: <date>" line for the row's
--- second text slot. Falls back to "Never" for entries with no
--- timestamp (theoretically only possible for credentials saved by
--- an older build of this DLL that didn't preserve LastWritten).
-local function FormatLastUsed(epochSeconds)
-	if ( not epochSeconds or epochSeconds == 0 ) then
-		return "Last used: never";
+local function LoadAccounts()
+	accounts = C_Login.GetCachedCredentials();
+	selectedIndex = FindAccount(AccountLoginAccountEdit:GetText());
+	if ( selectedIndex ) then
+		currentPage = math.floor((selectedIndex - 1) / AUTOLOGIN_PAGE_SIZE);
+	else
+		currentPage = math.min(currentPage, LastPage());
 	end
-	return "Last used: " .. date("%m/%d/%Y", epochSeconds);
+	UpdateList();
+	UpdatePasswordField();
 end
 
-function Autologin_UpdateUI()
-	local skip = Autologin_CurrentPage * Autologin_PageSize;
-	for i = 1, Autologin_PageSize do
-		getglobal("AutologinAccountButton" .. i):UnlockHighlight();
-		if ( skip + i > table.getn(Autologin_Table) ) then
-			getglobal("AutologinAccountButton" .. i):Hide();
-		else
-			local r = Autologin_Table[skip + i];
-			getglobal("AutologinAccountButton" .. i):Show();
-			getglobal("AutologinAccountButton" .. i .. "ButtonTextName"):SetText(r.name);
-			getglobal("AutologinAccountButton" .. i .. "ButtonTextPassword"):SetText(
-				FormatLastUsed(r.lastUsed));
-			-- Character autoselect was removed alongside the
-			-- plaintext store; the row's character line is always
-			-- blank now.
-			getglobal("AutologinAccountButton" .. i .. "ButtonTextCharacter"):SetText("");
-
-			if ( Autologin_SelectedIdx == skip + i ) then
-				getglobal("AutologinAccountButton" .. i):LockHighlight();
-			end
-		end
-	end
-
-	-- AutologinSizeWarning was tied to the 128-byte SavedAccount cap
-	-- for the legacy "name pw char;name pw char;..." format. With
-	-- only the last-used account name persisted, the cap is
-	-- effectively unreachable; keep the widget hidden.
-	getglobal("AutologinSizeWarning"):Hide();
-end
-
-function Autologin_OnLogin()
-	local name = AccountLoginAccountEdit:GetText();
-	local password = AccountLoginPasswordEdit:GetText();
-
-	if ( name == nil or name == "" ) then return; end
-
-	if ( not HasClassicAPI() ) then
-		Autologin_Save(name);
-		DefaultServerLogin(name, password);
+-- OnTextChanged of the account name.
+function Autologin_OnNameUpdate(name)
+	if ( not HasCachedLogin() ) then
 		return;
 	end
-
-	if ( password ~= nil and password ~= "" ) then
-		-- New credentials or overwrite of an existing entry.
-		-- SaveAccount + LoginWithSavedAccount means the plaintext
-		-- password lives in this Lua scope only briefly, and is
-		-- never persisted to SavedVariables.
-		SaveAccount(name, password);
-		Autologin_Save(name);
-		Autologin_Load();
-		Autologin_UpdateUI();
-		LoginWithSavedAccount(name);
-	elseif ( HasSavedPassword(name) ) then
-		-- Selected a saved account and didn't retype: use the
-		-- vault entry directly.
-		Autologin_Save(name);
-		Autologin_Load();
-		Autologin_UpdateUI();
-		LoginWithSavedAccount(name);
+	selectedIndex = FindAccount(name);
+	if ( selectedIndex ) then
+		currentPage = math.floor((selectedIndex - 1) / AUTOLOGIN_PAGE_SIZE);
 	end
-	-- Empty password + unknown account = no-op; the engine would
-	-- have shown an error dialog, but skipping the call keeps the
-	-- user on the login screen without an interrupting popup.
+	UpdateList();
+	UpdatePasswordField();
+end
+
+local function SelectAccount(id)
+	local name = accounts[currentPage * AUTOLOGIN_PAGE_SIZE + id];
+	if ( not name ) then
+		return;
+	end
+	passwordForced = false;
+	AccountLoginPasswordEdit:SetText("");
+	AccountLoginAccountEdit:SetText(name);
+	-- SetText runs OnTextChanged only when the text changes.
+	Autologin_OnNameUpdate(name);
 end
 
 function AutologinAccountButton_OnClick()
-	Autologin_SelectAccount(this:GetID());
+	SelectAccount(this:GetID());
 end
 
 function AutologinAccountButton_OnDoubleClick()
-	Autologin_SelectAccount(this:GetID());
+	SelectAccount(this:GetID());
 	AccountLogin_Login();
 end
 
+function Autologin_ChangePassword()
+	passwordForced = true;
+	UpdatePasswordField();
+	AccountLogin_FocusPassword();
+end
+
 function Autologin_RemoveAccount()
-	if ( not Autologin_SelectedIdx ) then return; end
-
-	local removed = Autologin_Table[Autologin_SelectedIdx];
-	if ( removed ) then
-		DeleteAccount(removed.name);
-		-- If the removed account was also the last-used, forget it
-		-- so next launch doesn't try to pre-select a missing entry.
-		if ( ParseLastAccount(GetSavedAccountName()) == removed.name ) then
-			Autologin_Save("");
-		end
+	local name = selectedIndex and accounts[selectedIndex];
+	if ( not name ) then
+		return;
 	end
-
-	-- Rebuild from the authoritative list (the vault).
-	Autologin_Load();
-	Autologin_PasswordFieldForced = false;
-	AccountLoginAccountEdit:SetText("");
+	C_Login.DeleteCachedCredentials(name);
+	if ( string.upper(GetSavedAccountName()) == name ) then
+		SetSavedAccountName("");
+	end
+	passwordForced = false;
 	AccountLoginPasswordEdit:SetText("");
-
-	if ( Autologin_CurrentPage > 0 and Autologin_CurrentPage * Autologin_PageSize > table.getn(Autologin_Table) - 1 ) then
-		Autologin_CurrentPage = Autologin_CurrentPage - 1;
-	end
-
-	Autologin_UpdateUI();
+	AccountLoginAccountEdit:SetText("");
+	LoadAccounts();
+	AccountLogin_FocusAccountName();
 end
 
 function Autologin_NextPage()
-	if ( (Autologin_CurrentPage + 1) * Autologin_PageSize > table.getn(Autologin_Table) - 1 ) then return; end
-	Autologin_CurrentPage = Autologin_CurrentPage + 1;
-	Autologin_UpdateUI();
+	if ( currentPage < LastPage() ) then
+		currentPage = currentPage + 1;
+		UpdateList();
+	end
 end
 
 function Autologin_PrevPage()
-	if ( Autologin_CurrentPage == 0 ) then return; end
-	Autologin_CurrentPage = Autologin_CurrentPage - 1;
-	Autologin_UpdateUI();
+	if ( currentPage > 0 ) then
+		currentPage = currentPage - 1;
+		UpdateList();
+	end
 end
 
+local function Autologin_OnShow()
+	passwordForced = false;
+	AccountLoginPasswordEdit:SetText("");
+	AccountLoginAccountEdit:SetText(GetSavedAccountName());
+	if ( HasCachedLogin() ) then
+		AutologinAccountsFrame:Show();
+		LoadAccounts();
+	else
+		AutologinAccountsFrame:Hide();
+	end
+	if ( AccountLoginAccountEdit:GetText() == "" ) then
+		AccountLogin_FocusAccountName();
+	elseif ( AccountLoginPasswordEdit:IsVisible() ) then
+		AccountLogin_FocusPassword();
+	end
+end
+
+local function Autologin_Login()
+	local name = AccountLoginAccountEdit:GetText();
+	if ( not HasCachedLogin() ) then
+		DefaultServerLogin(name, AccountLoginPasswordEdit:GetText());
+		AccountLoginPasswordEdit:SetText("");
+	elseif ( AccountLoginPasswordEdit:IsVisible() ) then
+		C_Login.Login(name, AccountLoginPasswordEdit);
+	else
+		C_Login.CachedLogin(name);
+	end
+
+	if ( AccountLoginSaveAccountName:GetChecked() ) then
+		SetSavedAccountName(name);
+	else
+		SetSavedAccountName("");
+	end
+end
 
 FADE_IN_TIME = 2;
 DEFAULT_TOOLTIP_COLOR = {0.8, 0.8, 0.8, 0.09, 0.09, 0.09};
@@ -289,9 +229,9 @@ end
 
 function AccountLogin_OnShow()
 	CurrentGlueMusic = "Sound\\Music\\GlueScreenMusic\\wow_main_theme.mp3";
-	
+
 	AcceptTOS();
-    AcceptEULA();
+	AcceptEULA();
 	local serverName = GetServerName();
 	if(serverName) then
 		AccountLoginRealmName:SetText(serverName);
@@ -299,37 +239,7 @@ function AccountLogin_OnShow()
 		AccountLoginRealmName:Hide()
 	end
 
-	if ( not HasClassicAPI() ) then
-		AutologinAccountsFrame:Hide();
-		AccountLoginAccountEdit:SetText(ParseLastAccount(GetSavedAccountName()) or "");
-		AccountLoginPasswordEdit:SetText("");
-		Autologin_UpdatePasswordVisibility();
-		if ( AccountLoginAccountEdit:GetText() == "" ) then
-			AccountLogin_FocusAccountName();
-		else
-			AccountLogin_FocusPassword();
-		end
-		return;
-	end
-
-	Autologin_Load();
-	Autologin_PasswordFieldForced = false;
-	if ( table.getn(Autologin_Table) ~= 0 ) then
-		local r = Autologin_Table[Autologin_SelectedIdx or 1];
-		if ( r ) then
-			AccountLoginAccountEdit:SetText(r.name);
-			AccountLoginPasswordEdit:SetText("");
-			Autologin_OnNameUpdate(r.name);
-		end
-	end
-	Autologin_UpdateUI();
-	Autologin_UpdatePasswordVisibility();
-
-	if ( table.getn(Autologin_Table) == 0 ) then
-		AccountLogin_FocusAccountName();
-	elseif ( AccountLoginPasswordEdit:IsVisible() ) then
-		AccountLogin_FocusPassword();
-	end
+	Autologin_OnShow();
 end
 
 function AccountLogin_FocusPassword()
@@ -380,7 +290,7 @@ end
 
 function AccountLogin_Login()
 	PlaySound("gsLogin");
-	Autologin_OnLogin();
+	Autologin_Login();
 end
 
 function AccountLogin_Turtle_Armory_Website()

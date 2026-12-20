@@ -10,40 +10,62 @@
 //     (inclusive). Items the client asked the server about and has no answer for yet are left
 //     out. nil when the client's code is not the one this was written for (callers then keep
 //     their own loop).
+//   DP_GetCachedItemIds(minId, maxId, maxCount) -> ids, n, nextId   (1.2, paging)
+//     the same, at most maxCount ids (the smallest of the range); nextId: where to resume
+//     (DP_GetCachedItemIds(nextId, maxId, maxCount)), nil when the range has no other id. A
+//     maxCount below 1 means no limit (nextId nil). minId and maxId as above (nil: 1, every id).
+//
+// 1.2, the cost of one call: a range narrower than the cache's table reads only the records that
+// can be in it (itemcache_core.h walk), the records are read ahead (prefetch), the result table is
+// made at its final size and filled with lua_rawseti (no growth, no rehash, no garbage arrays).
 #include "itemcache.h"
 
 #include <windows.h>
 
-#include <algorithm>
 #include <vector>
 
 #include "../core/core.h"
 #include "../core/lua.h"
-#include "itemcache_core.h"
+#include "itemcache_lua.h"
 
 namespace itemcache {
 namespace {
 
 int g_known = -1; // layoutKnown(), checked once
+int g_table = -1; // tableKnown(), checked once
+
+bool readMem(uint32_t va, uint8_t *out, size_t n) {
+    memcpy(out, (const void *)(uintptr_t)va, n);
+    return true;
+}
 
 bool known() {
     if (g_known < 0) {
-        g_known = layoutKnown([](uint32_t va, uint8_t *out, size_t n) {
-            memcpy(out, (const void *)(uintptr_t)va, n);
-            return true;
-        });
+        g_known = layoutKnown(readMem);
         if (!g_known) log_write("itemcache: unknown client code at the item cache lookup, DP_GetCachedItemIds returns nil");
     }
     return g_known != 0;
 }
 
-uint32_t argId(lua_State L, int i, uint32_t def) {
-    if (!lua::isnumber(L, i)) return def;
-    double v = lua::tonumber(L, i);
-    if (v <= 0) return 0;
-    if (v >= 4294967295.0) return 0xFFFFFFFFu;
-    return (uint32_t)v;
+bool tableOk() {
+    if (g_table < 0) {
+        g_table = tableKnown(readMem);
+        if (!g_table) log_write("itemcache: unknown client code at lua_newtable/luaH_new/lua_rawseti, the id table grows as before");
+    }
+    return g_table != 0;
 }
+
+struct ClientApi {
+    static bool isnumber(lua_State L, int i) { return lua::isnumber(L, i); }
+    static double tonumber(lua_State L, int i) { return lua::tonumber(L, i); }
+    static void settop(lua_State L, int i) { lua::settop(L, i); }
+    static void pushnil(lua_State L) { lua::pushnil(L); }
+    static void pushnumber(lua_State L, double d) { lua::pushnumber(L, d); }
+    static void newtable(lua_State L) { lua::newtable(L); }
+    static void settable(lua_State L, int i) { lua::settable(L, i); }
+    static void createtable(lua_State L, int n) { lua::createtable(L, n); }
+    static void rawseti(lua_State L, int i, int n) { lua::rawseti(L, i, n); }
+};
 
 int __fastcall luaGetCachedItemIds(lua_State L) {
     if (!known()) {
@@ -51,22 +73,10 @@ int __fastcall luaGetCachedItemIds(lua_State L) {
         lua::pushnil(L);
         return 1;
     }
-    uint32_t minId = argId(L, 1, 1), maxId = argId(L, 2, 0xFFFFFFFFu);
     static std::vector<uint32_t> ids; // kept between calls: no allocation once grown
-    ids.clear();
-    walk(
-        CACHE, [](uint32_t a) { return rd<uint32_t>(a); }, [](uint32_t a) { return rd<uint8_t>(a); },
-        [](uint32_t id) { ids.push_back(id); }, minId, maxId);
-    std::sort(ids.begin(), ids.end());
-    lua::settop(L, 0);
-    lua::newtable(L);
-    for (size_t i = 0; i < ids.size(); i++) {
-        lua::pushnumber(L, (double)(i + 1));
-        lua::pushnumber(L, (double)ids[i]);
-        lua::settable(L, 1);
-    }
-    lua::pushnumber(L, (double)ids.size());
-    return 2;
+    return getCachedItemIds<ClientApi>(
+        L, CACHE, [](uint32_t a) { return rd<uint32_t>(a); }, [](uint32_t a) { return rd<uint8_t>(a); }, ids,
+        tableOk());
 }
 
 } // namespace

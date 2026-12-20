@@ -2,19 +2,19 @@
     <Binding name="Place Blue Square" header="WORLDMARKERS">
         WorldMarkers.UI_WorldMarker(1)
     </Binding>
-    <Binding name="Place Green Triangle" header="WORLDMARKERS">
+    <Binding name="Place Green Triangle">
         WorldMarkers.UI_WorldMarker(2)
     </Binding>
-    <Binding name="Place Purple Diamond" header="WORLDMARKERS">
+    <Binding name="Place Purple Diamond">
         WorldMarkers.UI_WorldMarker(3)
     </Binding>
-    <Binding name="Place Red Cross" header="WORLDMARKERS">
+    <Binding name="Place Red Cross">
         WorldMarkers.UI_WorldMarker(4)
     </Binding>
-    <Binding name="Place Yellow Star" header="WORLDMARKERS">
+    <Binding name="Place Yellow Star">
         WorldMarkers.UI_WorldMarker(5)
     </Binding>
-    <Binding name="Clear All Markers" header="WORLDMARKERS">
+    <Binding name="Clear All Markers">
         WorldMarkers.UI_ClearWorldMarker()
     </Binding>
 </Bindings>

@@ -130,6 +130,12 @@ const CuratedMods = () => {
         setBusy(id);
         try {
             if (enabled === undefined) {
+                const existing = inventory.data?.find(m => m.id === id);
+                if (existing?.installed && !existing.managed && !await confirm({
+                    title: 'Existing patch detected',
+                    message: 'This filename is already in use. Manager will back up the file and replace it with the catalog version. Cancel to keep using your copy.',
+                    confirmLabel: 'Back up and replace'
+                })) return;
                 const job = await api.catalogModInstall(id);
                 setInstall({ job, id, wowDir: settings.wowDir });
                 toast.success('Patch installation started. Progress appears below.');
@@ -156,7 +162,7 @@ const CuratedMods = () => {
                     : unavailable ? 'Check unavailable'
                     : update?.detail === 'Up to date' ? 'Up to date' : 'Check for updates';
                 return <div key={m.id} className="flex items-center gap-3 px-4 py-3" title={m.title + ': ' + m.description}>
-                    {status?.managed && <Switch label={'Enable ' + m.title} checked={status.enabled} disabled={busy !== null || install?.id === m.id} onChange={v => act(m.id, v)} />}
+                    {status?.managed && <Switch label={'Enable ' + m.title} checked={status.enabled} disabled={running || busy !== null || install?.id === m.id} onChange={v => act(m.id, v)} />}
                     <div className="min-w-0 flex-1">
                         <div className="text-[13px] font-medium">{m.title} {updateAvailable && <span className="text-amber-400" aria-label="Update available" title={update?.detail}>↑</span>}</div>
                         <p className="mt-1 text-xs text-muted">{m.description}</p>
@@ -187,7 +193,7 @@ export const GameModsPage = () => {
 		});
 
 	const addMods = async () => {
-		const picked = await open({ multiple: true, title: 'Select Game Mods', filters: [{ name: 'MPQ patches', extensions: ['mpq', 'MPQ'] }] });
+		const picked = await open({ multiple: true, title: 'Select Custom Patches', filters: [{ name: 'MPQ patches', extensions: ['mpq', 'MPQ'] }] });
 		if (picked) queueMpqs(Array.isArray(picked) ? picked : [picked]);
 	};
 

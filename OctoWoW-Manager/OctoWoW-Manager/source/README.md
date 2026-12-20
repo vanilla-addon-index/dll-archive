@@ -8,6 +8,15 @@ See the [releases page](https://octowow.st/git/OEVG/OctoWoW-Manager/releases) fo
 
 Select your OctoWoW folder in **Game Settings**, click **Apply Changes**, then click **Play**. For a v2.6 setup, use **Game Settings → Import v2.6 settings** and select your old `octowow_config.json`.
 
+## What’s new in 3.0.6
+
+- **Pending Changes** lets you review settings and queued DLL updates before applying them. **Restore Previous Apply** can undo the last file changes if the files still match.
+- **Client Mods** checks release information without downloading DLLs. Queue individual updates or use **Update All**, then click **Apply Changes**. On Windows, a dismissible notice names missing DLLs that Microsoft Defender removed or quarantined from the game folder.
+- **Game Settings** preserves custom `dxvk.conf` files. Choose **Restore DXVK Defaults** to replace yours on the next Apply.
+- **Game Updates** includes copyable diagnostics and checks this fork’s Gitea releases for Manager updates.
+- **UnitXP SP3** uses the settings addon included in the brues-code DLL.
+- **DucielPerf** installs and checks for updates through its [new release page](https://git.duciel.dev/duciel/DucielPerf/releases).
+
 ## What’s new in 3.0.5
 
 - **Client Mods** downloads nampower from brues-code’s latest release. Nampower 5 includes NampowerSettings.

@@ -2,6 +2,7 @@
 # Builds and runs the host-side tests (no game needed).
 #
 #   tests/run_tests.sh [--serial] [fuzz_iterations] [patterns.txt subjects.txt]
+#   tests/run_tests.sh --native   (only what needs no Windows: the release action's Linux runner)
 #   JOBS=n tests/run_tests.sh     (jobs at once; default half the cores)
 #
 # Three phases, each run in parallel (one job per object file, test program or
@@ -17,6 +18,8 @@ cd "$(dirname "$0")/.."
 
 SERIAL=0
 if [ "${1:-}" = "--serial" ]; then SERIAL=1; shift; fi
+NATIVE=0
+if [ "${1:-}" = "--native" ]; then NATIVE=1; shift; fi
 
 ZIG=tools/zig/zig.exe
 [ -x "$ZIG" ] || ZIG=$(command -v zig || true)
@@ -36,9 +39,19 @@ T0=$(date +%s%N)
 MAX_JOBS=${JOBS:-$(( $(nproc 2>/dev/null || echo 4) / 2 ))}
 [ "$MAX_JOBS" -ge 2 ] || MAX_JOBS=2
 JOB_NAMES=() JOB_PIDS=()
+SKIPPED=0
+# --native: no job that builds for Windows, and no run of a program that was therefore not built.
+needs_windows() {
+    case "$*" in *x86-windows-gnu*|*build_luavm.sh*) return 0 ;; esac
+    case "$1" in "$OUT"/*.exe) [ ! -e "$1" ] ;; *) return 1 ;; esac
+}
 job() {
     local name=$1
     shift
+    if [ "$NATIVE" = 1 ] && needs_windows "$@"; then
+        case "$name" in run_*) SKIPPED=$((SKIPPED + 1)) ;; esac
+        return 0
+    fi
     if [ "$SERIAL" != 1 ]; then
         while [ "$(jobs -rp | wc -l)" -ge "$MAX_JOBS" ]; do sleep 0.05; done
     fi
@@ -128,6 +141,9 @@ job build_test_watchdog "${X86[@]}" -fno-exceptions -fno-rtti -Wno-unused-functi
 # test_shadowcall: shadow calls (diff check of replacements) and the 0x6720F0 normalize demo, with MinHook.
 job build_test_shadowcall "${X86[@]}" -Ithird_party/minhook/include tests/test_shadowcall.cpp "${mh_objs[@]}" \
     -o "$OUT/test_shadowcall.exe"
+# test_prologue (1.2): prologue checks, MinHook over another DLL's detour.
+job build_test_prologue "${X86[@]}" -Ithird_party/minhook/include tests/test_prologue.cpp "${mh_objs[@]}" \
+    -o "$OUT/test_prologue.exe"
 job build_test_strbuf "${X86[@]}" -Itests/lua50/include -Ithird_party/minhook/include tests/test_strbuf.cpp \
     "${lua32[@]}" "${mh_objs[@]}" -o "$OUT/test_strbuf.exe"
 x86 test_svwrite        # buffered SavedVariables writes (byte-identical output, fewer OS writes)
@@ -143,9 +159,21 @@ x86 test_texthang      # text freeze fixes (0.9.42): cursor step run from WoW.ex
 # mapped at 0x400000 in a child process, so linked at another base with a small main stack.
 job build_test_particlefill "${X86[@]}" -Wl,--image-base=0x20000000 -Wl,--stack,0x100000 \
     tests/test_particlefill.cpp -o "$OUT/test_particlefill.exe"
+# test_camclock (1.2): the camera's clock in and after a replay, around the zoom code run from WoW.exe
+# (mapped at 0x400000 in a child process, as test_particlefill).
+job build_test_camclock "${X86[@]}" -Wl,--image-base=0x20000000 -Wl,--stack,0x100000 \
+    tests/test_camclock.cpp -o "$OUT/test_camclock.exe"
+# test_itemqueue (1.3.1): the deferred item queue of OctoWoW's WoW.exe and its guard: the queue's own code run
+# at its addresses, in a child process too.
+job build_test_itemqueue "${X86[@]}" -Wl,--image-base=0x20000000 -Wl,--stack,0x100000 \
+    tests/test_itemqueue.cpp -o "$OUT/test_itemqueue.exe"
 x86 test_texbuf        # texture decode buffer guard (0.9.67): client's mip layout run from WoW.exe, guarded decode
 x86 test_diskcheck     # disk check tally by folder (0.9.44): folder keys, top folders, full table
 x86 test_walkskip      # folder walk skip rules (0.9.47): dot folders, top-level _ and named folders
+# test_ptrcheck (1.2): nampower's pointer checks (np_ptrcheck): the module on an image holding nampower's
+# own IsReadableMemory, then on a copy of the installed nampower.dll (mapped, not run); cost per check.
+job build_test_ptrcheck "${X86[@]}" -fno-exceptions -fno-rtti tests/test_ptrcheck.cpp src/modules/perf_ptrcheck.cpp \
+    -o "$OUT/test_ptrcheck.exe"
 x86 test_packetstats   # server messages by opcode (0.9.48): opcode peek, per-frame list, session totals
 x86 test_netlog        # network message journal (1.0.1): ring, logout verdict, folded lines, crash-safe text
 # test_crashlog (1.0.1): crash report units, then the real build/ducielperf.dll in a child with WoW.exe
@@ -180,8 +208,17 @@ x86 test_modelpool     # world model pool (0.9.58): per-addon cap, refusal reaso
 x86 test_loadbar       # loading screen redraw throttle rule (0.9.52)
 x86 test_worldboss     # world boss lockouts (1.0): server messages, weekly reset, expiry, file
 x86 test_itemcache     # DP_GetCachedItemIds (1.0.1): item cache walk, client bytes, the real itemcache.wdb
+# test_itemcache_lua: DP_GetCachedItemIds's call forms (1.2 paging) in the real 32-bit Lua 5.0.3, and the
+# measure of a full-range call before and after 1.2.
+job build_test_itemcache_lua "${X86[@]}" -Itests/lua50/include -Itests/lua50/src tests/test_itemcache_lua.cpp \
+    "${lua32[@]}" -o "$OUT/test_itemcache_lua.exe"
+# test_scanplayers: DP_ScanPlayers (1.3) in the real 32-bit Lua 5.0.3: filter, range, no allocation.
+job build_test_scanplayers "${X86[@]}" -Itests/lua50/include -Itests/lua50/src tests/test_scanplayers.cpp \
+    "${lua32[@]}" -o "$OUT/test_scanplayers.exe"
 x86 test_luagc        # Lua GC fixes (0.9.40): sweeplist with the 5.0.3 weak-table mask
 x86 test_allocidx      # Lua allocator chunk index (0.9.41): every lookup = the client's scan
+# test_scan_lua: DP_ScanCreatures's entries and DP_GetRaidTargets (1.3) in the real 32-bit Lua 5.0.3.
+job build_test_scan_lua "${X86[@]}" -Itests/lua50/include tests/test_scan_lua.cpp "${lua32[@]}" -o "$OUT/test_scan_lua.exe"
 # test_strlit: plain-text gsub/gfind (0.9.34) against the real Lua 5.0.3 string library.
 job build_test_strlit "${X86[@]}" -Itests/lua50/include tests/test_strlit.cpp "${lua32[@]}" -o "$OUT/test_strlit.exe"
 # test_luacache: compiled Lua cache (0.9.53): dumper against stock lua_dump, reload compare, keys.
@@ -191,8 +228,10 @@ x86 test_mapchunks      # wmPass3 savings (0.9.23): WMO move replay, far chunk t
 x86 test_m2animlod      # M2 animation LOD (0.9.65): view-space correction of a skipped tree, view test, schedule
 x86 test_m2pool         # m2anim_threads pool: every root once per frame, nothing after join, late wake-ups, x87 CW
 x86 test_chunkcull      # map chunk cull (0.9.65): footprint never drops a frustum point, grid, exact ages, WMO stamp
+x86 test_addoncase      # addon folders with the wrong case (1.2): which name the client gets
 x86 test_nestedaddons   # nested addon packs (0.9.28): which packs are found, path rewrite
 x86 test_slowperiod     # slow-period detection (0.9.29): start, still, end, freezes and background ignored
+x86 test_circletip      # target circle with a tip (1.2): the game's profile, the shape, the file
 x86 test_facing         # facing shown by a unit (0.9.29): still NPCs face their target
 x86 test_unitarg        # unit argument of DP_ functions (1.0): token / GUID / unknown, scan centre fallback
 x86 test_rostercoalesce # roster event coalescing rule (0.9.22)
@@ -219,6 +258,12 @@ job build_test_replaysandbox "${X86[@]}" -Ithird_party/minhook/include tests/tes
     src/modules/replaysandbox.cpp src/core/core.cpp "${mh_objs[@]}" -o "$OUT/test_replaysandbox.exe"
 # test_ringmodel: generated ring M2/BLP files (models module) are self-consistent.
 job build_test_ringmodel "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_ringmodel.cpp -o "$OUT/test_ringmodel.exe"
+# test_areacb (1.3): what the area callbacks tell each subscriber.
+job build_test_areacb "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_areacb.cpp -o "$OUT/test_areacb.exe"
+# test_worldicon (1.2): spell icons, their model file, spec, height and duration.
+job build_test_worldicon "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_worldicon.cpp -o "$OUT/test_worldicon.exe"
+# test_shapeicon (1.2): a spell icon melted in a ground shape.
+job build_test_shapeicon "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_shapeicon.cpp -o "$OUT/test_shapeicon.exe"
 # test_losradii (1.1): ground shapes cut by the line of sight (radii, cache, star mesh, zCut, paths).
 job build_test_losradii "$ZIG" c++ -O2 -std=c++17 -Wall tests/test_losradii.cpp -o "$OUT/test_losradii.exe"
 # test_shapemerge (1.1): merged ground shapes (union of circles, cones, line of sight cuts, groups).
@@ -255,8 +300,11 @@ job run_methodcache "$OUT/test_methodcache.exe"
 job run_luagc "$OUT/test_luagc.exe"
 job run_texthang "$OUT/test_texthang.exe"
 job run_texbuf "$OUT/test_texbuf.exe"
+job run_camclock "$OUT/test_camclock.exe"
+job run_itemqueue "$OUT/test_itemqueue.exe"
 job run_diskcheck "$OUT/test_diskcheck.exe"
 job run_walkskip "$OUT/test_walkskip.exe"
+job run_ptrcheck "$OUT/test_ptrcheck.exe"
 job run_packetstats "$OUT/test_packetstats.exe"
 job run_netlog "$OUT/test_netlog.exe"
 job run_crashlog "$OUT/test_crashlog.exe"
@@ -278,14 +326,20 @@ job run_modelpool "$OUT/test_modelpool.exe"
 job run_loadbar "$OUT/test_loadbar.exe"
 job run_worldboss "$OUT/test_worldboss.exe"
 job run_itemcache "$OUT/test_itemcache.exe"
+job run_itemcache_lua "$OUT/test_itemcache_lua.exe"
+job run_scanplayers "$OUT/test_scanplayers.exe"
+job run_scan_lua "$OUT/test_scan_lua.exe"
 job run_allocidx "$OUT/test_allocidx.exe"
 job run_strlit "$OUT/test_strlit.exe"
 job run_luacache "$OUT/test_luacache.exe"
 job run_shadowcall "$OUT/test_shadowcall.exe"
 job run_callsite "$OUT/test_callsite.exe"
+job run_prologue "$OUT/test_prologue.exe"
 job run_infolog "$OUT/test_infolog.exe"
 job run_nestedaddons "$OUT/test_nestedaddons.exe"
+job run_addoncase "$OUT/test_addoncase.exe"
 job run_slowperiod "$OUT/test_slowperiod.exe"
+job run_circletip "$OUT/test_circletip.exe"
 job run_facing "$OUT/test_facing.exe"
 job run_unitarg "$OUT/test_unitarg.exe"
 job run_mapchunks "$OUT/test_mapchunks.exe"
@@ -298,6 +352,9 @@ job run_eventstats "$OUT/test_eventstats.exe"
 job run_config "$OUT/test_config.exe"
 job run_replaysandbox "$OUT/test_replaysandbox.exe"
 job run_ringmodel "$OUT/test_ringmodel.exe"
+job run_areacb "$OUT/test_areacb.exe"
+job run_worldicon "$OUT/test_worldicon.exe"
+job run_shapeicon "$OUT/test_shapeicon.exe"
 job run_losradii "$OUT/test_losradii.exe"
 job run_shapemerge "$OUT/test_shapemerge.exe"
 job run_m2patch "$OUT/test_m2patch.exe"
@@ -320,6 +377,9 @@ job run_addon_test_replay "$OUT/luarun.exe" tests/addon/wow_mock.lua tests/addon
 # uifixes: the game's two wrapped functions are defined before the addon loads.
 job run_addon_test_uifixes "$OUT/luarun.exe" tests/addon/wow_mock.lua tests/addon/uifixes_stock.lua \
     assets/addons/DucielPerf/DucielPerf.lua tests/addon/test_uifixes.lua
+# esc_requests (1.2): the client's popups and Escape key stand in.
+job run_addon_test_escrequests "$OUT/luarun.exe" tests/addon/wow_mock.lua tests/addon/staticpopup_stock.lua \
+    assets/addons/DucielPerf/DucielPerf.lua tests/addon/test_escrequests.lua
 # worldboss (1.0): the Raid Info window (OctoWoW's RaidFrame.lua) and the DLL's lock functions stand in.
 job run_addon_test_worldboss "$OUT/luarun.exe" tests/addon/wow_mock.lua tests/addon/raidinfo_stock.lua     assets/addons/DucielPerf/DucielPerf.lua tests/addon/test_worldboss.lua
 # reset_queue / pvp_menu (1.0): the player menu, the reset confirmation and the server stand in.
@@ -347,5 +407,9 @@ echo "build $(( (T1 - T0) / 1000000 )) ms, runs $(( (T2 - T1) / 1000000 )) ms$([
 if [ "$status" != 0 ]; then
     echo "FAILED: ${FAILED[*]}"
     exit 1
+fi
+if [ "$NATIVE" = 1 ]; then
+    echo "${#RUNS[@]} native test runs passed, $SKIPPED Windows test runs skipped"
+    exit 0
 fi
 echo "all test programs passed"

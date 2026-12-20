@@ -1,34 +1,110 @@
 diff --git a/core/cache.lua b/core/cache.lua
-index 29cc514..2a9fb88 100644
+index 29cc514..8b9c4df 100644
 --- a/core/cache.lua
 +++ b/core/cache.lua
-@@ -169,7 +169,20 @@ function merchant_sell_scan()
+@@ -169,36 +169,82 @@ function merchant_sell_scan()
  	end
  end
  
-+-- DucielPerf DLL (1.0.1): DP_GetCachedItemIds gives the ids the client's item cache holds, in
-+-- ascending order: the only ones GetItemInfo can answer. Without it, every id is probed.
-+local cached_ids, cached_pos
-+local function next_item_id(item_id)
-+	if not cached_ids then return item_id + 1 end
-+	cached_pos = cached_pos + 1
-+	return cached_ids[cached_pos] or MAX_ITEM_ID + 1
++-- DucielPerf DLL (1.0.1): DP_GetCachedItemIds(minId, maxId) gives the ids the client's item cache
++-- holds in minId..maxId, ascending: the only ones GetItemInfo can answer. Without it (no DLL, an
++-- older one, or nil: unknown client code), every id is probed. A call walks the whole cache and
++-- builds a Lua table of the ids it returns, so it is asked for one slice of WDB_SCAN_CHUNK ids at
++-- a time, at most once per scan step (one call for 1..99999 built a 26,000-entry table at login).
++local WDB_SCAN_CHUNK = 5000
++local probing -- true: probe every id
++local chunk_ids, chunk_pos, chunk_last -- current slice: its ids, the next index, its last id
++
++local function scan_item(item_id)
++	local itemstring = 'item:' .. item_id
++	local name, _, quality, level, class, subclass, max_stack, slot, texture = GetItemInfo(itemstring)
++	if name then
++		local lower_name = strlower(name)
++		if not aux.account_data.item_ids[lower_name] then
++			aux.account_data.item_ids[lower_name] = item_id
++			aux.account_data.items[item_id] = persistence.write(items_schema, T.temp-T.map(
++				'name', name,
++				'quality', quality,
++				'level', level,
++				'class', class,
++				'subclass', subclass,
++				'slot', slot,
++				'max_stack', max_stack,
++				'texture', texture
++			))
++			local tooltip = tooltip('link', itemstring)
++			if auctionable(tooltip, quality) then
++				tinsert(aux.account_data.auctionable_items, lower_name)
++			end
++			return true
++		end
++	end
 +end
 +
++-- item_id: the lowest id not done yet (nil: start a new scan).
  function scan_wdb(item_id)
-+	if not item_id and DP_GetCachedItemIds then
-+		cached_ids, cached_pos = DP_GetCachedItemIds(MIN_ITEM_ID, MAX_ITEM_ID), 0
-+		item_id = cached_ids and next_item_id()
++	if not item_id then
++		probing = not DP_GetCachedItemIds
++		chunk_ids, chunk_last = nil, nil
 +	end
  	item_id = item_id or MIN_ITEM_ID
  
- 	local processed, scanned = 0, 0
-@@ -198,7 +211,7 @@ function scan_wdb(item_id)
+-	local processed, scanned = 0, 0
++	local processed, scanned, fetched = 0, 0, false
+ 	while processed <= 100 and scanned < WDB_SCAN_ID_BUDGET and item_id <= MAX_ITEM_ID and not (scanned > 0 and aux.budget_exceeded()) do
+-		local itemstring = 'item:' .. item_id
+-		local name, _, quality, level, class, subclass, max_stack, slot, texture = GetItemInfo(itemstring)
+-		if name then
+-			local lower_name = strlower(name)
+-			if not aux.account_data.item_ids[lower_name] then
+-				aux.account_data.item_ids[lower_name] = item_id
+-				aux.account_data.items[item_id] = persistence.write(items_schema, T.temp-T.map(
+-					'name', name,
+-					'quality', quality,
+-					'level', level,
+-					'class', class,
+-					'subclass', subclass,
+-					'slot', slot,
+-					'max_stack', max_stack,
+-					'texture', texture
+-				))
+-				local tooltip = tooltip('link', itemstring)
+-				if auctionable(tooltip, quality) then
+-					tinsert(aux.account_data.auctionable_items, lower_name)
+-				end
++		local probe_id
++		if probing or not DP_GetCachedItemIds then
++			probe_id = item_id
++		elseif not chunk_last or item_id > chunk_last then
++			if fetched then break end -- one DLL call per step
++			fetched = true
++			chunk_last = min(item_id + WDB_SCAN_CHUNK - 1, MAX_ITEM_ID)
++			-- only the first result is kept (later DLLs may return more)
++			chunk_ids, chunk_pos = DP_GetCachedItemIds(item_id, chunk_last), 1
++			if not chunk_ids then
++				probing, chunk_last = true, nil -- probe from here on
++			end
++			scanned = scanned + 1 -- the call counts as work: the budget check runs after it
++		else
++			while chunk_ids[chunk_pos] and chunk_ids[chunk_pos] < item_id do
++				chunk_pos = chunk_pos + 1
++			end
++			probe_id = chunk_ids[chunk_pos]
++			if probe_id then
++				chunk_pos = chunk_pos + 1
++			else
++				item_id = chunk_last + 1 -- slice done, the next one on the next pass
++			end
++		end
++		if probe_id then
++			if scan_item(probe_id) then
+ 				processed = processed + 1
  			end
++			scanned = scanned + 1
++			item_id = probe_id + 1
  		end
- 		scanned = scanned + 1
+-		scanned = scanned + 1
 -		item_id = item_id + 1
-+		item_id = next_item_id(item_id)
  	end
  
  	if item_id <= MAX_ITEM_ID then

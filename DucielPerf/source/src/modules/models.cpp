@@ -28,7 +28,9 @@
 //                                          GUID, 1.0); ok false: unit not found, centred on
 //                                          you. The centre creature is listed, players never
 //   DP_ScanCreatures(out [, range [, names]]) -> n: creatures into out[1..n] = { guid, name, dead,
-//                                          combat, hp, hpMax, x, y, z }, tables reused (0.9.64)
+//                                          combat, hp, hpMax, x, y, z }, tables reused (0.9.64);
+//                                          1.3: + entry, target, facing; names: also entries
+//   DP_GetRaidTargets(out) -> n: who wears each raid target icon, out[1..8] = guid | false (1.3)
 //   DP_UnitWorldPosition(unit) -> x, y, z, facing, boundingRadius, collisionHeight (1.1: the
 //                                          height the server's line of sight starts from)
 //   DP_LineOfSight(x1, y1, z1, x2, y2, z2 [, flags]) -> visible, fraction, hx, hy, hz (1.1):
@@ -56,6 +58,7 @@
 //   DP_GetAreaEffects([range]) -> spell areas (dynamic objects): spellId, caster, x, y, z,
 //                                          radius...
 //   DP_ScanAreaEffects(out [, range [, filter]]) -> n: the same into the addon's own tables (0.9.39)
+//   DP_SetAreaCallback(func [, filter]): told as they come and go (1.3): areacb.cpp
 //   DP_GetGameObjects([range [, filter]]) -> { { guid, entry, name, x, y, z, facing, state,
 //                                          flags, dynFlags, type, displayId, animProgress, artKit,
 //                                          faction, level }, ... } game objects within range (0.9.59);
@@ -85,6 +88,21 @@
 //   outline, a hole, a cone's or rect's sides); merged, from the group's outline (a halo along
 //   the union's outline, shapemerge::fadeFill; counted in mergeFades). fadeVersion 1
 //
+//   1.2: icon = spell id | texture: the spell's icon melted in a ground shape (readShapeIcon:
+//   iconAlpha, iconSize, iconFade, iconBlend, iconTint, iconFace, iconRotation): laid on the ground
+//   and cut with it, a second batch of the same model (ringmodel::addIcon). Ground shapes only
+//   (DP_ShapeModelPath's flat file has none). shapeIcons, shapeIconsMissing, shapeIconVersion 1
+//
+//   DP_SpawnIcon(spec, x, y [, z]) -> id | nil, reason (1.2): a spell icon that always faces
+//                                          you, above a point (default z: the ground there)
+//   DP_AttachIcon(spec, unit) -> id | nil, reason (1.2): the same above a unit (token or
+//                                          "0x..." GUID; over its name) or a game object (GUID),
+//                                          which it follows; removed when the game forgets it
+//   DP_UpdateIcon(id, spec) -> 1 | nil, reason (1.2): the fields given change, the others stay
+//                                          spec: a spell id, a texture path, or a table (readIcon);
+//                                          removed and moved like any model (DP_RemoveModel,
+//                                          DP_SetModelPosition); worldicon_core.h; iconVersion 1
+//
 // Ring paths are Spells\DPRing_<radius>_<RRGGBBAA>.m2 and
 // Spells\DPRingD_<front>_<back>_<RRGGBBAA>.m2 (radius 0.5-100 yards); they are built
 // in memory the first time the game loads them (ringmodel.h).
@@ -94,6 +112,10 @@
 // unit[+0xCF0] * OBJECT_FIELD_SCALE_X, where +0xCF0 comes from the model's size. The
 // detour puts the unit's combat reach (1) or bounding radius (2) there for that one
 // call and restores it; 0 leaves the game's circle alone.
+//
+// Facing in that circle (1.2, setting circle_facing, on; docs/facing-marks.md): the same
+// circle, drawn with a texture that has a tip (circletip_core.h) and turned to the facing the
+// unit shows, instead of to the camera. Off: the game draws its own, nothing is made or read.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,6 +129,7 @@
 #include "../core/lua.h"
 #include "modules.h"
 #include "facing_core.h"
+#include "circletip_core.h"
 #include "fitsched_core.h"
 #include "groundcache_core.h"
 #include "losradii_core.h"
@@ -116,6 +139,9 @@
 #include "modelpool_core.h"
 #include "unitarg_core.h"
 #include "ringmodel.h"
+#include "scan_lua.h"
+#include "worldicon_core.h"
+#include "iconblp_core.h"
 #include "framestats.h"
 #include "../core/timing.h"
 
@@ -129,6 +155,8 @@ constexpr uintptr_t FN_CLEANUP_ENTITY = 0x00670d50;         // __fastcall(entity
 constexpr uintptr_t FN_ON_WORLD_UPDATE = 0x00482EA0;
 constexpr uintptr_t FN_SET_UNIT_POSITION = 0x00698e20;      // __fastcall(entity, pos*, [facing])
 constexpr uintptr_t FN_RENDER_SELECTION_CIRCLE = 0x00608E00; // CGUnit_C, __thiscall(unit)
+constexpr uintptr_t FN_UNIT_SHOWN_FACING = 0x00600CB0;       // __thiscall(unit) -> float: unit + 0xC98, the one shown, in the world
+constexpr uintptr_t RAID_TARGETS = 0x00B71368;                // 8 GUIDs (uint64), raid target icon 1..8; 0: not worn
 constexpr uintptr_t UNIT_SELECTION_RADIUS = 0xCF0;           // float, times the object scale
 constexpr uint32_t TYPE_UNIT = 3;
 constexpr uintptr_t MOVEMENT_FACING = 0x1C;                  // float radians, after MOVEMENT_POS_Z
@@ -197,6 +225,7 @@ uint32_t g_draped_serial;     // files made this session
 uint64_t g_draped_freed;
 constexpr uint32_t DRAPED_GRACE_MS = 10000;
 constexpr const char *DRAPED_PREFIX = "Spells\\DPRingG_";
+constexpr const char *GREY_PREFIX = "Spells\\DPRingX_"; // 1.2: greyIcon
 
 bool startsWithNoCase(const char *s, const char *prefix) {
     for (; *prefix; s++, prefix++) {
@@ -344,10 +373,17 @@ losradii::RayResult losRay(const float *s, const float *e, uint32_t flags, float
     return r == 1 ? losradii::HIT : losradii::CLEAR;
 }
 
+// 1.2: what tells a ground shape's fits apart: its file name, and its icon's key ("" without).
+void shapeKey(char *out, size_t n, const ringmodel::ShapeSpec &s) {
+    shapePath(out, n, s);
+    const size_t k = strlen(out);
+    shapepath::iconKey(out + k, n - k, s);
+}
+
 // 0.9.64: flat meshes of the ground shapes (before draping), by spec and sample step:
 // a refit or a ring of the same size and colour reuses one. Main thread only.
 struct FlatMesh {
-    char key[96];
+    char key[120];
     float step;
     ringmodel::Mesh mesh;
     uint32_t used;
@@ -358,8 +394,8 @@ uint32_t g_flat_clock;
 uint64_t g_flat_hits, g_flat_built;
 // The reference is valid until the next call.
 const ringmodel::Mesh &flatMesh(const ringmodel::ShapeSpec &s, float step) {
-    char key[96];
-    shapePath(key, sizeof key, s);
+    char key[120];
+    shapeKey(key, sizeof key, s);
     for (FlatMesh &f : g_flat)
         if (f.step == step && strcmp(f.key, key) == 0) {
             f.used = ++g_flat_clock;
@@ -426,6 +462,14 @@ struct Model {
     uint16_t drape_ms;   // at least this long between two fits
     float drape_move;    // yards moved before a new fit
     float los_eye, los_to; // 1.1: the line of sight heights of the fit in use (spec.los)
+    // 1.2: a spell icon (DP_SpawnIcon, DP_AttachIcon). pos is where it is drawn; `at` the
+    // point it was given (POINT); on a target, `attach` is its GUID, looked up every frame.
+    bool icon;
+    worldicon::Anchor anchor;
+    uint32_t expire_at; // GetTickCount, 0: never
+    worldicon::Spec ispec;
+    Vec3 at;
+    worldicon::Follow follow;
 };
 
 // Bounds on the per-frame work (0.9.29). Creating an entity loads its model
@@ -473,6 +517,7 @@ struct UpdateStats {
     // to cut again, time spent cutting (ms).
     uint64_t merge_cuts = 0, merge_recuts = 0, merge_same = 0;
     uint64_t merge_whole = 0; // cuts not safe to draw (ringmodel::fileSafe): the shape drawn whole
+    uint64_t shape_icons_missing = 0; // 1.2: ground shape specs whose icon the game does not have
     uint64_t merge_fades = 0; // 1.1: cuts whose fill fades from the group's outline (spec.fadeIn)
     double merge_ms = 0;
     uint32_t slow = 0;
@@ -578,9 +623,14 @@ void freeFile(EmbeddedFile *f) {
     free(f);
 }
 
+// Files made for a slot and freed with it: ground shapes, and (1.2) icons.
+bool keptPath(const char *path) {
+    return startsWithNoCase(path, DRAPED_PREFIX) || startsWithNoCase(path, worldicon::PREFIX);
+}
+
 // A model slot starts (+1) or stops (-1) using `path`: counts ground shape files.
 void drapedRef(const char *path, int delta, uint32_t grace = DRAPED_GRACE_MS) {
-    if (!startsWithNoCase(path, DRAPED_PREFIX)) return;
+    if (!keptPath(path)) return;
     EnterCriticalSection(&g_files_lock);
     for (Draped &d : g_draped)
         if (equalsNoCase(path, d.path.c_str())) {
@@ -832,8 +882,8 @@ bool recut(Model &m, Vec3 p, uint32_t now) {
         g_group.cutMade(slotOf(m));
         return true;
     }
-    char kstr[176], path[sizeof m.path];
-    shapePath(kstr, sizeof kstr, m.spec);
+    char kstr[200], path[sizeof m.path];
+    shapeKey(kstr, sizeof kstr, m.spec);
     size_t kl = strlen(kstr);
     snprintf(kstr + kl, sizeof kstr - kl, "@%.1f,%.1f,%.1f,%.2f#%.1f,%.1f|M%016llX", (double)m.drape_at.x,
              (double)m.drape_at.y, (double)m.drape_at.z, (double)m.drape_facing, (double)m.los_eye, (double)m.los_to,
@@ -859,6 +909,141 @@ bool recut(Model &m, Vec3 p, uint32_t now) {
     g_ustats.merge_recuts++;
     g_group.cutMade(slotOf(m));
     return true;
+}
+
+// --- Spell icons (1.2, worldicon_core.h) ------------------------------------------------
+
+constexpr int ICON_VERSION = 1;       // DP_GetModelStats().iconVersion
+constexpr int SHAPE_ICON_VERSION = 1; // DP_GetModelStats().shapeIconVersion: spec.icon of the ground shapes
+constexpr uintptr_t DESC_UNIT_HEALTH = 0x16 * 4;
+constexpr uintptr_t VT_GET_POSITION = 0x14;  // CGObject_C: __thiscall(obj, out*) -> out, ret 4 (a boat's passengers too)
+constexpr uintptr_t OBJ_MODEL = 0xD8;        // CM2Model *, 0 for an object drawn as a building (WMO)
+constexpr uintptr_t OBJ_DRAWN_SCALE = 0x90;  // float: the object's scale as drawn
+constexpr uintptr_t OBJ_MODEL_TOP = 0xD4;    // float: highest z of the model's box (copied at +0xC0 by 0x5F7910)
+constexpr uintptr_t OBJ_MODEL_HEIGHT = 0xBC; // float: its height
+constexpr uintptr_t M2_LOADED = 0x10, M2_SCENE = 0x2C, M2_SHARED = 0x30, M2_STAMP = 0x40;
+constexpr uintptr_t M2_SHARED_FILE = 0x130, M2_SCENE_FRAME = 0x10;
+constexpr uintptr_t M2_ATTACHMENTS = 0x104; // in the file: count, offset (pointer once loaded), then the lookup's
+constexpr uint32_t ATTACH_NAME = 18, ATTACH_NAME_MOUNTED = 29;
+constexpr uintptr_t DESC_UNIT_MOUNT_DISPLAY = 0x1FC; // from the unit's own fields (obj + 0x110), > 0: mounted
+// The point the client hangs a unit's name on: __thiscall(unit, out*) -> out, ret 4.
+// attachment 18 (29 mounted) of its model in this frame's pose, else position + 1.25 x height.
+constexpr uintptr_t FN_UNIT_NAME_POSITION = 0x608640;
+const uint8_t k_name_position[] = {0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C, 0x56, 0x8B, 0xF1, 0x8B, 0x86, 0x10, 0x01, 0x00, 0x00};
+constexpr uintptr_t PTR_WORLD_FRAME = 0x00B4B2BC, WF_CAMERA = 0x65B8, CAMERA_POS = 0x08; // as worldmarkers.cpp
+
+bool finitePoint(const Vec3 &p) {
+    return isfinite(p.x) && isfinite(p.y) && isfinite(p.z) && fabsf(p.x) < 40000 && fabsf(p.y) < 40000 && fabsf(p.z) < 40000;
+}
+
+bool objectPosition(uint32_t obj, Vec3 *out) {
+    const uint32_t vt = rd<uint32_t>(obj), f = wow::isValidPtr(vt) ? rd<uint32_t>(vt + VT_GET_POSITION) : 0;
+    if (!wow::isValidPtr(f)) return false;
+    Vec3 p = {0, 0, 0};
+    fn<void *(__fastcall *)(uint32_t, int, Vec3 *)>(f)(obj, 0, &p);
+    *out = p;
+    return finitePoint(p) && (p.x != 0 || p.y != 0 || p.z != 0);
+}
+
+// The unit or game object an icon can stand on, and which of the two.
+bool iconTarget(uint64_t guid, worldicon::Anchor *a) {
+    const uint32_t obj = wow::getObjectByGUID(guid);
+    if (!obj) return false;
+    const uint32_t type = rd<uint32_t>(obj + addr::OBJECT_TYPE_OFFSET);
+    if (type != TYPE_UNIT && type != 4 /* player */ && type != TYPE_GAMEOBJECT) return false;
+    *a = type == TYPE_GAMEOBJECT ? worldicon::OBJECT : worldicon::UNIT;
+    Vec3 p;
+    return objectPosition(obj, &p);
+}
+
+// The unit's name point relative to p, its position: the client's, only when its model was
+// posed for the last frame (asked otherwise, 0x608640 would pose it now, for the old
+// camera); else from the model at rest. *live: the client's.
+bool nameOffset(uint32_t obj, const Vec3 &p, float *o, bool *live) {
+    static int ok = -1;
+    if (ok < 0) {
+        ok = memcmp((const void *)FN_UNIT_NAME_POSITION, k_name_position, sizeof k_name_position) == 0;
+        if (!ok) LOG("models: 0x608640 has unexpected bytes: icons over units use the models at rest");
+    }
+    *live = false;
+    const uint32_t model = rd<uint32_t>(obj + OBJ_MODEL);
+    const bool loaded = wow::isValidPtr(model) && rd<uint32_t>(model + M2_LOADED) != 0;
+    const uint32_t scene = loaded ? rd<uint32_t>(model + M2_SCENE) : 0;
+    if (ok && wow::isValidPtr(scene) && rd<uint32_t>(model + M2_STAMP) == rd<uint32_t>(scene + M2_SCENE_FRAME)) {
+        Vec3 n = {0, 0, 0};
+        fn<void *(__fastcall *)(uint32_t, int, Vec3 *)>(FN_UNIT_NAME_POSITION)(obj, 0, &n);
+        o[0] = n.x - p.x, o[1] = n.y - p.y, o[2] = n.z - p.z;
+        if (worldicon::sane(o)) return *live = true;
+    }
+    if (!loaded) return false;
+    const float scale = rd<float>(obj + OBJ_DRAWN_SCALE);
+    o[0] = o[1] = 0;
+    o[2] = scale * rd<float>(obj + OBJ_MODEL_HEIGHT) * 1.25f; // a model without the attachment: as the client
+    const uint32_t shared = rd<uint32_t>(model + M2_SHARED), file = wow::isValidPtr(shared) ? rd<uint32_t>(shared + M2_SHARED_FILE) : 0;
+    const uint32_t fields = rd<uint32_t>(obj + addr::UNIT_DESCRIPTOR_OFFSET);
+    if (wow::isValidPtr(file)) {
+        const uint32_t id = wow::isValidPtr(fields) && rd<int32_t>(fields + DESC_UNIT_MOUNT_DISPLAY) > 0 ? ATTACH_NAME_MOUNTED : ATTACH_NAME;
+        const uint32_t n = rd<uint32_t>(file + M2_ATTACHMENTS), at = rd<uint32_t>(file + M2_ATTACHMENTS + 4);
+        const uint32_t nl = rd<uint32_t>(file + M2_ATTACHMENTS + 8), look = rd<uint32_t>(file + M2_ATTACHMENTS + 12);
+        const uint32_t i = id < nl && wow::isValidPtr(look) ? rd<uint16_t>(look + 2 * id) : 0xFFFF;
+        if (i < n && wow::isValidPtr(at)) o[2] = scale * rd<float>(at + 48 * i + 8 + 8); // 48 bytes: id, bone, position
+    }
+    return worldicon::sane(o);
+}
+
+float cameraDistance(const Vec3 &p) {
+    const uint32_t wf = rd<uint32_t>(PTR_WORLD_FRAME), cam = wow::isValidPtr(wf) ? rd<uint32_t>(wf + WF_CAMERA) : 0;
+    if (!wow::isValidPtr(cam)) return 0;
+    const float dx = rd<float>(cam + CAMERA_POS) - p.x, dy = rd<float>(cam + CAMERA_POS + 4) - p.y,
+                dz = rd<float>(cam + CAMERA_POS + 8) - p.z;
+    const float d = sqrtf(dx * dx + dy * dy + dz * dz);
+    return isfinite(d) ? d : 0;
+}
+// 1.2: an iconFace icon of a ground shape at p, drawn turned by `facing`: its top away from the
+// camera, once (a spawn, an update).
+void faceIcon(ringmodel::ShapeSpec &s, const Vec3 &p, float facing) {
+    if (!ringmodel::hasIcon(s) || !s.iconFace) return;
+    const uint32_t wf = rd<uint32_t>(PTR_WORLD_FRAME), cam = wow::isValidPtr(wf) ? rd<uint32_t>(wf + WF_CAMERA) : 0;
+    const bool ok = wow::isValidPtr(cam);
+    s.iconTurn = shapepath::faceTurn(s, ok ? p.x - rd<float>(cam + CAMERA_POS) : 0, ok ? p.y - rd<float>(cam + CAMERA_POS + 4) : 0, facing);
+}
+float iconBottom(const Model &m, const Vec3 &p) {
+    return worldicon::bottom(m.ispec, m.anchor, m.anchor == worldicon::UNIT ? cameraDistance(p) : 0);
+}
+
+// m.pos, where the icon is drawn, from its anchor now; moved when it changed. False: the
+// target is gone (or dead, with untilDeath). Nothing of the target is kept but its GUID.
+bool placeIcon(Model &m, uint32_t now) {
+    Vec3 p = m.at;
+    if (m.attach) {
+        const uint32_t obj = wow::getObjectByGUID(m.attach);
+        if (!obj || !objectPosition(obj, &p)) return false;
+        if (m.anchor == worldicon::UNIT) {
+            const uint32_t d = wow::getDescriptor(obj);
+            if (m.ispec.untilDeath && wow::isValidPtr(d) && rd<uint32_t>(d + DESC_UNIT_HEALTH) == 0) return false;
+            float o[3];
+            bool live;
+            if (nameOffset(obj, p, o, &live)) m.follow.set(o, now, live);
+            if (m.follow.state) p.x += m.follow.x, p.y += m.follow.y, p.z += m.follow.z;
+            else p.z += losradii::DEFAULT_HEIGHT; // its model is still being read
+        } else {
+            const float o[3] = {0, 0, rd<float>(obj + OBJ_DRAWN_SCALE) * rd<float>(obj + OBJ_MODEL_TOP)};
+            p.z += worldicon::sane(o) && o[2] > 0 ? o[2] : losradii::DEFAULT_HEIGHT;
+        }
+    }
+    p.z += iconBottom(m, p);
+    if (p.x == m.pos.x && p.y == m.pos.y && p.z == m.pos.z) return true;
+    m.pos = p;
+    float pos[3] = {p.x, p.y, p.z};
+    if (m.entity && m.map == wow::getMapId()) setPosition(m.entity, pos, 0);
+    return true;
+}
+
+void setIconTarget(Model &m, uint64_t guid, worldicon::Anchor a) {
+    m.attach = guid;
+    m.anchor = a;
+    m.follow = worldicon::Follow{};
+    m.map = wow::getMapId();
 }
 
 // A ground shape waiting for a fit this frame (tick).
@@ -905,10 +1090,17 @@ void tickModels() {
     g_fit_wanted.clear();
     for (Model &m : usedSlots()) {
         if (!m.id) continue;
+        if (m.icon) { // 1.2
+            if (worldicon::expired(m.expire_at, now) || !placeIcon(m, now)) {
+                freeModel(m); // its time is over, or its target is gone (or dead: untilDeath)
+                continue;
+            }
+            if (m.attach) m.map = map;
+        }
         if (m.drape && !m.attach && m.map == map && // DP_SpawnGroundShape (1.1: and its line of sight heights)
             (!m.fitted || m.force_fit || ((int32_t)(now - m.drape_next) >= 0 && losHeightsChanged(m))))
             g_fit_wanted.push_back({&m, Vec3{m.pos.x, m.pos.y, m.pos.z - m.z_offset}, m.drape_facing});
-        if (m.attach) {
+        if (m.attach && !m.icon) {
             Vec3 p;
             float facing = m.facing;
             if (!unitPosition(m.attach, &p, &facing)) {
@@ -1125,6 +1317,8 @@ float fieldf(lua_State L, int t, const char *key, float def) {
     return v;
 }
 
+void readShapeIcon(lua_State L, int t, ringmodel::ShapeSpec *s);
+
 // { shape = "circle" | "cone" | "rect", radius, inner, angle, length, back, width,
 //   r, g, b, fill, edge, rotation } at stack index t.
 bool readSpec(lua_State L, int t, ringmodel::ShapeSpec *s) {
@@ -1190,18 +1384,132 @@ bool readSpec(lua_State L, int t, ringmodel::ShapeSpec *s) {
     lua::gettable(L, t);
     if (lua::isstring(L, -1)) s->merge = shapemerge::groupOf(lua::tostring(L, -1)); // numbers too
     lua::pop(L, 1);
-    return normalizeSpec(*s);
+    if (!normalizeSpec(*s)) return false;
+    readShapeIcon(L, t, s); // 1.2
+    return true;
+}
+
+const char *spellIconTexture(uint32_t spell);
+bool setIconTexture(worldicon::Spec &s, const char *given);
+bool fieldFlag(lua_State L, int t, const char *key, bool def);
+
+// 1.2: the grey copy of a game texture (iconTint), kept for the session as
+// Spells\DPRingX_<n>.blp. file null: it has none (not a texture iconblp_core.h reads).
+struct GreyIcon {
+    std::string from, path;
+    EmbeddedFile *file;
+};
+constexpr size_t MAX_GREY_ICONS = 128; // 11 KB each for a 64 x 64 icon
+std::vector<GreyIcon> g_grey;          // changed by the main thread, under g_files_lock
+// A game file's bytes; empty without one, or from 1 MB.
+std::vector<uint8_t> readGameFile(const char *from) {
+    std::vector<uint8_t> d;
+    uint32_t h = 0, got = 0;
+    if (fn<uint32_t(__stdcall *)(const char *, uint32_t *)>(0x6477A0)(from, &h) && h) {
+        const uint32_t size = fn<uint32_t(__stdcall *)(uint32_t, uint32_t *)>(0x6487F0)(h, nullptr);
+        d.resize(size < 1u << 20 ? size : 0);
+        if (!d.empty())
+            fn<uint32_t(__stdcall *)(uint32_t, uint8_t *, uint32_t, uint32_t *, uint32_t, uint32_t)>(0x648460)(h, d.data(), size, &got, 0, 0);
+        if (got != d.size()) d.clear();
+        fn<uint32_t(__stdcall *)(uint32_t)>(0x648730)(h);
+    }
+    return d;
+}
+// Its path, or null: no copy.
+const char *greyIcon(const char *from) {
+    for (const GreyIcon &g : g_grey)
+        if (equalsNoCase(g.from.c_str(), from)) return g.file ? g.path.c_str() : nullptr;
+    if (g_grey.size() >= MAX_GREY_ICONS) return nullptr;
+    const std::vector<uint8_t> d = readGameFile(from);
+    const std::vector<uint8_t> grey = iconblp::greyCopy(d.data(), d.size());
+    char path[40];
+    snprintf(path, sizeof path, "%s%u.blp", GREY_PREFIX, (unsigned)g_grey.size() + 1);
+    EmbeddedFile *f = grey.empty() ? nullptr : keep(path, grey);
+    if (!f) log_write("models: no grey copy of %s (%u bytes): iconTint multiplies its own colours", from, (unsigned)d.size());
+    EnterCriticalSection(&g_files_lock);
+    g_grey.push_back(GreyIcon{from, path, f});
+    LeaveCriticalSection(&g_files_lock);
+    return f ? g_grey.back().path.c_str() : nullptr;
+}
+
+// 1.2: the texture a ground shape's `icon` names, found once per name: an addon may update
+// its shapes every frame, and each look is a search in the game's archives. "": no such file.
+// Main thread only.
+struct ShapeIconName {
+    std::string given, path;
+};
+std::vector<ShapeIconName> g_shape_icons;
+constexpr size_t MAX_SHAPE_ICONS = 256; // then forgotten, all of them
+const char *shapeIconTexture(const char *given) {
+    for (const ShapeIconName &i : g_shape_icons)
+        if (i.given == given) return i.path.c_str();
+    worldicon::Spec w = worldicon::defaults();
+    const bool ok = setIconTexture(w, given) && strlen(w.texture) < sizeof ringmodel::ShapeSpec::icon;
+    static int logged;
+    if (!ok && logged < 20) {
+        logged++;
+        log_write("models: ground shape icon \"%.128s\": no such texture, the shape is drawn without it", given);
+    }
+    if (g_shape_icons.size() >= MAX_SHAPE_ICONS) g_shape_icons.clear();
+    g_shape_icons.push_back(ShapeIconName{given, ok ? w.texture : ""});
+    return g_shape_icons.back().path.c_str();
+}
+
+// 1.2: the icon melted in a ground shape, from the table at t; s is normalized already.
+//   icon          a spell id, or a game path as DP_SpawnIcon's texture; absent, false: none
+//   iconAlpha     0-1 (0.6)
+//   iconSize      of the largest circle the shape holds (1; 0.1-3)
+//   iconFade      yards over which its round edge fades (30% of its radius, of its circle's at most)
+//   iconBlend     "add": added to the ground's light; else blended over it
+//   iconTint      true: in the shape's colour, light only
+//   iconFace      its top away from the camera at this call (true); false: along the shape's facing
+//   iconRotation  degrees, on top of iconFace or of the shape's facing (0)
+// One the game does not have (a spell without an icon, a wrong path): the shape without it,
+// counted in shapeIconsMissing.
+void readShapeIcon(lua_State L, int t, ringmodel::ShapeSpec *s) {
+    lua::pushstring(L, "icon");
+    lua::gettable(L, t);
+    const int ty = lua::type(L, -1);
+    const char *path = "";
+    if (lua::isnumber(L, -1)) { // a string of digits too
+        const char *of = spellIconTexture((uint32_t)shapepath::within((float)lua::tonumber(L, -1), 0, 1e8f));
+        if (of) path = shapeIconTexture(of);
+    } else if (ty == lua::TSTRING) {
+        path = shapeIconTexture(lua::tostring(L, -1));
+    }
+    const bool asked = ty != lua::TNIL && (ty != lua::TBOOLEAN || lua::toboolean(L, -1));
+    if (!path[0] && asked) g_ustats.shape_icons_missing++;
+    snprintf(s->icon, sizeof s->icon, "%s", path);
+    lua::pop(L, 1);
+    if (!s->icon[0]) return;
+    s->iconAlpha = fieldf(L, t, "iconAlpha", 0.6f);
+    s->iconSize = fieldf(L, t, "iconSize", 1);
+    s->iconFade = fieldf(L, t, "iconFade", -1);
+    s->iconFace = fieldFlag(L, t, "iconFace", true);
+    s->iconTurn = s->iconRotation = fieldf(L, t, "iconRotation", 0);
+    s->iconR = s->iconG = s->iconB = 1;
+    lua::pushstring(L, "iconBlend");
+    lua::gettable(L, t);
+    s->iconAdd = lua::isstring(L, -1) && equalsNoCase(lua::tostring(L, -1), "add");
+    lua::pop(L, 1);
+    if (fieldFlag(L, t, "iconTint", false)) {
+        s->iconAdd = true; // blended, its dark parts would blacken the ground
+        s->iconR = s->r, s->iconG = s->g, s->iconB = s->bl;
+        if (const char *grey = greyIcon(s->icon)) snprintf(s->icon, sizeof s->icon, "%s", grey);
+    }
+    shapepath::normalizeIcon(*s);
 }
 
 const char *SHAPE_USAGE = "{ shape = \"circle\" | \"cone\" | \"rect\", radius, inner, angle, length, back, width, "
                           "r, g, b, fill, edge, rotation, onTop, stripes, stripeGap, stripeAngle, stripeFill, "
-                          "dash, dashGap, fillEnd, fadeIn, los, losRays, losFrom, losTo, losFlags, zCut, lift, merge }";
+                          "dash, dashGap, fillEnd, fadeIn, los, losRays, losFrom, losTo, losFlags, zCut, lift, merge, "
+                          "icon, iconAlpha, iconSize, iconFade, iconBlend, iconTint, iconFace, iconRotation }";
 
 // DP_ShapeModelPath(spec) -> path of a flat filled shape, for DP_SpawnModel / DP_AttachModel
 int __fastcall luaShapeModelPath(lua_State L) {
     ringmodel::ShapeSpec s;
     if (!readSpec(L, 1, &s)) {
-        char msg[400];
+        char msg[600];
         snprintf(msg, sizeof msg, "Usage: DP_ShapeModelPath(%s)", SHAPE_USAGE);
         lua::error(L, msg);
         return 0;
@@ -1229,6 +1537,17 @@ int __fastcall luaGroundHeight(lua_State L) {
 // A ground shape file kept under `key` (fitShape's spec + spot): its path in path_out. False
 // when there is no room (every kept file in use). lookup (1.1, a merged shape's cut): the
 // file kept for the same key, if any, instead of a new one.
+bool keptRoom() {
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) reapDraped(true); // make room from the unused ones
+        EnterCriticalSection(&g_files_lock);
+        const size_t kept = g_draped.size();
+        LeaveCriticalSection(&g_files_lock);
+        if ((int)kept < MAX_DRAPED) return true;
+    }
+    return false; // all in use
+}
+
 bool storeFile(const ringmodel::ShapeSpec &s, const ringmodel::Mesh &mesh, const char *key, bool lookup,
                char *path_out, size_t path_n, size_t *bytes_out) {
     EnterCriticalSection(&g_files_lock);
@@ -1239,15 +1558,8 @@ bool storeFile(const ringmodel::ShapeSpec &s, const ringmodel::Mesh &mesh, const
                 LeaveCriticalSection(&g_files_lock);
                 return true;
             }
-    size_t kept = g_draped.size();
     LeaveCriticalSection(&g_files_lock);
-    if ((int)kept >= MAX_DRAPED) {
-        reapDraped(true); // make room from the unused ones
-        EnterCriticalSection(&g_files_lock);
-        kept = g_draped.size();
-        LeaveCriticalSection(&g_files_lock);
-        if ((int)kept >= MAX_DRAPED) return false; // all in use
-    }
+    if (!keptRoom()) return false;
     std::vector<uint8_t> bytes = ringmodel::drapedFile(s, mesh);
     if (bytes_out) *bytes_out = bytes.size();
     char path[64];
@@ -1267,8 +1579,8 @@ bool storeFile(const ringmodel::ShapeSpec &s, const ringmodel::Mesh &mesh, const
 
 FitResult fitShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, uint64_t same, uint64_t *key_out, char *path_out,
                    size_t path_n, float eye, float to, const Model *merged, bool edges) {
-    char key[176];
-    shapePath(key, sizeof key, s);
+    char key[200];
+    shapeKey(key, sizeof key, s);
     size_t kl = strlen(key);
     snprintf(key + kl, sizeof key - kl, "@%.1f,%.1f,%.1f,%.2f%s", (double)p.x, (double)p.y, (double)p.z, (double)facing,
              edges ? "" : "~"); // 1.1: ~ a fit on the move (the grid's heights only)
@@ -1448,7 +1760,7 @@ Model *spawnGroundShape(const ringmodel::ShapeSpec &s, Vec3 p, float facing, int
 int __fastcall luaSpawnGroundShape(lua_State L) {
     ringmodel::ShapeSpec s;
     if (lua::type(L, 1) != lua::TTABLE || !lua::isnumber(L, 2) || !lua::isnumber(L, 3)) {
-        char msg[400];
+        char msg[600];
         snprintf(msg, sizeof msg, "Usage: DP_SpawnGroundShape(%s, x, y [, z [, facing]])", SHAPE_USAGE);
         lua::error(L, msg);
         return 0;
@@ -1463,6 +1775,7 @@ int __fastcall luaSpawnGroundShape(lua_State L) {
     if (lua::isnumber(L, 4)) p.z = argf(L, 4, 0);
     else if (!groundHeight(p.x, p.y, wow::getUnitPosition(player).z, &p.z)) p.z = wow::getUnitPosition(player).z;
     float facing = argf(L, 5, 0);
+    faceIcon(s, p, facing);
     Model *m = spawnGroundShape(s, p, facing, addon, &r);
     if (!m) return pushRefused(L, r);
     lua::pushnumber(L, m->id);
@@ -1479,7 +1792,7 @@ int __fastcall luaSpawnGroundShape(lua_State L) {
 // DP_SpawnGroundShape, and "no unit".
 int __fastcall luaAttachGroundShape(lua_State L) {
     if (lua::type(L, 1) != lua::TTABLE || !lua::isstring(L, 2)) {
-        char msg[400];
+        char msg[600];
         snprintf(msg, sizeof msg, "Usage: DP_AttachGroundShape(%s, unit [, turn [, interval [, move]]])", SHAPE_USAGE);
         lua::error(L, msg);
         return 0;
@@ -1499,6 +1812,7 @@ int __fastcall luaAttachGroundShape(lua_State L) {
     bool turn = lua::isnumber(L, 3) ? argf(L, 3, 0) != 0 : lua::toboolean(L, 3);
     int r = admit(addon);
     if (r >= 0) return pushRefused(L, r);
+    faceIcon(s, p, facing);
     Model *m = spawnGroundShape(s, p, facing, addon, &r);
     if (!m) return pushRefused(L, r);
     m->attach = guid;
@@ -1516,7 +1830,7 @@ int __fastcall luaAttachGroundShape(lua_State L) {
 // shape", "bad spec".
 int __fastcall luaUpdateGroundShape(lua_State L) {
     if (!lua::isnumber(L, 1) || lua::type(L, 2) != lua::TTABLE) {
-        char msg[400];
+        char msg[600];
         snprintf(msg, sizeof msg, "Usage: DP_UpdateGroundShape(id, %s)", SHAPE_USAGE);
         lua::error(L, msg);
         return 0;
@@ -1529,6 +1843,8 @@ int __fastcall luaUpdateGroundShape(lua_State L) {
     }
     ringmodel::ShapeSpec s;
     if (!readSpec(L, 2, &s)) return pushRefused(L, refuse(modelpool::R_BAD_SPEC, callerAddon(L)));
+    faceIcon(s, groundPoint(*m), shownFacing(*m)); // 1.2
+    if (shapepath::keepsTurn(m->spec, s)) s.iconTurn = m->spec.iconTurn;
     if (memcmp(&s, &m->spec, sizeof s) != 0) {
         const bool was = m->spec.merge != 0, group = was && s.merge == m->spec.merge;
         if (was && !group) mergeLeave(*m); // 1.1: out of its group, or into another
@@ -1538,6 +1854,236 @@ int __fastcall luaUpdateGroundShape(lua_State L) {
         m->drape_next = GetTickCount();
         g_ustats.updates++;
     }
+    lua::pushnumber(L, 1);
+    return 1;
+}
+
+// --- Spell icons (1.2) -------------------------------------------------------------------
+
+const char *ICON_USAGE = "{ spell = id | texture = \"Interface\\\\Icons\\\\...\", size, alpha, float, height, "
+                         "duration, onTop, untilDeath } | spell id | texture";
+
+// The icon of a spell: Spell.dbc's SpellIconID (0x1D4 in the client's row), then
+// SpellIcon.dbc (loaded by 0x54F4B0 into 0xC0D7E4): rows by id, its highest id; { id, path }.
+const char *spellIconTexture(uint32_t spell) {
+    constexpr uintptr_t SPELL_ROWS = 0xC0D788, SPELL_MAX = 0xC0D78C, SPELL_ICON_ID = 0x1D4, ICON_ROWS = 0xC0D7EC, ICON_MAX = 0xC0D7F0;
+    auto row = [](uintptr_t rows, uintptr_t max, uint32_t id) -> uint32_t {
+        const uint32_t t = rd<uint32_t>(rows);
+        if (!id || (int32_t)id < 0 || id > rd<uint32_t>(max) || !wow::isValidPtr(t)) return 0;
+        const uint32_t r = rd<uint32_t>(t + 4 * id);
+        return wow::isValidPtr(r) ? r : 0;
+    };
+    const uint32_t s = row(SPELL_ROWS, SPELL_MAX, spell);
+    const uint32_t i = s ? row(ICON_ROWS, ICON_MAX, rd<uint32_t>(s + SPELL_ICON_ID)) : 0;
+    const uint32_t p = i ? rd<uint32_t>(i + 4) : 0;
+    return wow::isValidPtr(p) ? (const char *)(uintptr_t)p : nullptr;
+}
+
+bool gameFileExists(const char *path) {
+    uint32_t h = 0;
+    if (!fn<uint32_t(__stdcall *)(const char *, uint32_t *)>(0x6477A0)(path, &h) || !h) return false;
+    fn<uint32_t(__stdcall *)(uint32_t)>(0x648730)(h);
+    return true;
+}
+
+// s.texture from what the addon gave. False: no such file.
+bool setIconTexture(worldicon::Spec &s, const char *given) {
+    char path[worldicon::TEXTURE_MAX];
+    for (int i = 0; worldicon::texturePath(given, i, path, sizeof path); i++)
+        if (equalsNoCase(path, s.texture) || gameFileExists(path)) return strcpy(s.texture, path), true;
+    return false;
+}
+
+bool fieldFlag(lua_State L, int t, const char *key, bool def) {
+    lua::pushstring(L, key);
+    lua::gettable(L, t);
+    const int ty = lua::type(L, -1);
+    const bool v = ty == lua::TNIL ? def : ty == lua::TNUMBER ? lua::tonumber(L, -1) != 0 : lua::toboolean(L, -1);
+    lua::pop(L, 1);
+    return v;
+}
+
+// The icon at stack index t over *s (the defaults, or an icon's own for an update: only the
+// fields given change). *seconds: its duration, < 0 when not given. -1, or a refusal reason.
+//   spell / texture   a spell id, or a game path (.blp or .tga, the extension may be left out)
+//   size, alpha       yards (0.2-20), 0-1
+//   float             true, or yards (0-5): moves slowly up and down
+//   height            yards from the anchor to its lower edge (-50 to 50)
+//   duration          seconds, then it is removed (0: none)
+//   onTop, untilDeath drawn through walls; removed when its unit dies
+int readIcon(lua_State L, int t, worldicon::Spec *s, float *seconds, bool need_texture) {
+    *seconds = -1;
+    const int ty = lua::type(L, t);
+    bool given = false, found = false;
+    if (ty == lua::TNUMBER || ty == lua::TSTRING) {
+        given = true;
+        // (a string of digits is a number for lua_isnumber: a spell id too)
+        found = lua::isnumber(L, t) ? setIconTexture(*s, spellIconTexture((uint32_t)clampf(argf(L, t, 0), 0, 1e8f)))
+                                    : setIconTexture(*s, lua::tostring(L, t));
+    } else {
+        lua::pushstring(L, "spell");
+        lua::gettable(L, t);
+        if (lua::isnumber(L, -1)) given = true, found = setIconTexture(*s, spellIconTexture((uint32_t)clampf(argf(L, -1, 0), 0, 1e8f)));
+        lua::pop(L, 1);
+        lua::pushstring(L, "texture");
+        lua::gettable(L, t);
+        if (!found && lua::isstring(L, -1)) given = true, found = setIconTexture(*s, lua::tostring(L, -1));
+        lua::pop(L, 1);
+        s->size = fieldf(L, t, "size", s->size);
+        s->alpha = fieldf(L, t, "alpha", s->alpha);
+        s->height = fieldf(L, t, "height", s->height);
+        *seconds = fieldf(L, t, "duration", -1);
+        s->top = fieldFlag(L, t, "onTop", s->top);
+        s->untilDeath = fieldFlag(L, t, "untilDeath", s->untilDeath);
+        lua::pushstring(L, "float");
+        lua::gettable(L, t);
+        if (lua::isnumber(L, -1)) s->bob = argf(L, -1, 0);
+        else if (lua::type(L, -1) != lua::TNIL) s->bob = lua::toboolean(L, -1) ? worldicon::DEFAULT_FLOAT : 0;
+        lua::pop(L, 1);
+    }
+    if (given ? !found : need_texture) return modelpool::R_NO_TEXTURE;
+    return worldicon::normalize(*s) ? -1 : (int)modelpool::R_BAD_SPEC;
+}
+
+// The icon's file, made now or kept. False: no room (every kept file in use).
+bool iconFile(const worldicon::Spec &s, char *path, size_t n) {
+    worldicon::filePath(path, n, s);
+    bool have = false;
+    EnterCriticalSection(&g_files_lock);
+    for (Draped &d : g_draped)
+        if (d.key == path) {
+            have = true;
+            if (d.refs == 0) d.free_at = GetTickCount() + DRAPED_GRACE_MS;
+            break;
+        }
+    LeaveCriticalSection(&g_files_lock);
+    if (have) return true;
+    if (!keptRoom()) return false;
+    EmbeddedFile *f = keep(path, worldicon::iconModel(s));
+    if (!f) return false;
+    EnterCriticalSection(&g_files_lock);
+    g_draped.push_back(Draped{path, path, f, 0, GetTickCount() + DRAPED_GRACE_MS});
+    LeaveCriticalSection(&g_files_lock);
+    return true;
+}
+
+bool iconArg(lua_State L, int i) {
+    const int t = lua::type(L, i);
+    return t == lua::TTABLE || t == lua::TNUMBER || t == lua::TSTRING;
+}
+
+// An icon over `at` (guid 0) or over a unit or game object. -> its id, or nil, reason
+int spawnIcon(lua_State L, Vec3 at, uint64_t guid, worldicon::Anchor a) {
+    const int addon = callerAddon(L);
+    int r = admit(addon);
+    if (r >= 0) return pushRefused(L, r);
+    worldicon::Spec s = worldicon::defaults();
+    float seconds;
+    r = readIcon(L, 1, &s, &seconds, true);
+    if (r < 0 && !guid && !finitePoint(at)) r = modelpool::R_BAD_SPEC;
+    if (r >= 0) return pushRefused(L, refuse(r, addon));
+    char path[sizeof g_models[0].path];
+    if (!iconFile(s, path, sizeof path)) return pushRefused(L, refuse(modelpool::R_GROUND_FULL, addon));
+    // The slot first, where the icon goes: the entity is made there.
+    Model probe = {};
+    probe.ispec = s;
+    probe.at = at;
+    if (guid) setIconTarget(probe, guid, a);
+    const uint32_t now = GetTickCount();
+    if (!placeIcon(probe, now)) {
+        lua::pushnil(L);
+        lua::pushstring(L, "no unit"); // dead, with untilDeath
+        return 2;
+    }
+    const int id = spawn(path, probe.pos, 0, addon, &r);
+    if (!id) return pushRefused(L, r);
+    Model *m = findModel(id);
+    m->icon = true;
+    m->ispec = s;
+    m->at = at;
+    m->attach = guid;
+    m->anchor = probe.anchor;
+    m->follow = probe.follow;
+    m->expire_at = worldicon::expiry(seconds, now);
+    lua::pushnumber(L, id);
+    return 1;
+}
+
+int __fastcall luaSpawnIcon(lua_State L) {
+    if (!iconArg(L, 1) || !lua::isnumber(L, 2) || !lua::isnumber(L, 3)) {
+        char msg[300];
+        snprintf(msg, sizeof msg, "Usage: DP_SpawnIcon(%s, x, y [, z])", ICON_USAGE);
+        lua::error(L, msg);
+        return 0;
+    }
+    const uint32_t player = wow::getLocalPlayer();
+    if (!wow::isInGame() || !player) return pushRefused(L, refuse(modelpool::R_NOT_IN_GAME, callerAddon(L)));
+    Vec3 p = {argf(L, 2, 0), argf(L, 3, 0), 0};
+    if (lua::isnumber(L, 4)) p.z = argf(L, 4, 0);
+    else {
+        const float z = wow::getUnitPosition(player).z;
+        if (!finitePoint(p) || !groundHeight(p.x, p.y, z, &p.z)) p.z = z;
+    }
+    return spawnIcon(L, p, 0, worldicon::POINT);
+}
+
+int __fastcall luaAttachIcon(lua_State L) {
+    if (!iconArg(L, 1) || !lua::isstring(L, 2)) {
+        char msg[300];
+        snprintf(msg, sizeof msg, "Usage: DP_AttachIcon(%s, unit or GUID)", ICON_USAGE);
+        lua::error(L, msg);
+        return 0;
+    }
+    if (!wow::isInGame() || !wow::getLocalPlayer())
+        return pushRefused(L, refuse(modelpool::R_NOT_IN_GAME, callerAddon(L)));
+    const uint64_t guid = resolveUnit(lua::tostring(L, 2));
+    worldicon::Anchor a;
+    if (!iconTarget(guid, &a)) {
+        lua::pushnil(L);
+        lua::pushstring(L, "no unit");
+        return 2;
+    }
+    return spawnIcon(L, Vec3{0, 0, 0}, guid, a);
+}
+
+// Reasons: "no model", "not an icon", "no texture", "bad spec", "ground shapes full" (no room
+// for its file): the icon stays as it was.
+int __fastcall luaUpdateIcon(lua_State L) {
+    if (!lua::isnumber(L, 1) || !iconArg(L, 2)) {
+        char msg[300];
+        snprintf(msg, sizeof msg, "Usage: DP_UpdateIcon(id, %s)", ICON_USAGE);
+        lua::error(L, msg);
+        return 0;
+    }
+    Model *m = findModel((int)lua::tonumber(L, 1));
+    if (!m || !m->icon) {
+        lua::pushnil(L);
+        lua::pushstring(L, m ? "not an icon" : "no model");
+        return 2;
+    }
+    worldicon::Spec s = m->ispec;
+    float seconds;
+    int r = readIcon(L, 2, &s, &seconds, false);
+    if (r >= 0) return pushRefused(L, refuse(r, callerAddon(L)));
+    if (!worldicon::sameFile(s, m->ispec)) {
+        char path[sizeof m->path];
+        if (!iconFile(s, path, sizeof path)) return pushRefused(L, refuse(modelpool::R_GROUND_FULL, callerAddon(L)));
+        if (m->entity) {
+            float pos[3] = {m->pos.x, m->pos.y, m->pos.z};
+            if (void *e = createEntity(path, pos, 0)) {
+                dropEntity(*m);
+                m->entity = e;
+                g_ustats.created++;
+            } else {
+                dropEntity(*m); // made by the next update
+            }
+        }
+        drapedRef(path, +1);
+        drapedRef(m->path, -1);
+        strcpy(m->path, path);
+    }
+    m->ispec = s;
+    if (seconds >= 0) m->expire_at = worldicon::expiry(seconds, GetTickCount());
     lua::pushnumber(L, 1);
     return 1;
 }
@@ -1811,6 +2357,11 @@ int __fastcall luaSpawnModel(lua_State L) {
 int __fastcall luaSetModelPosition(lua_State L) {
     Model *m = findModel((int)argf(L, 1, 0));
     if (!m || !lua::isnumber(L, 2) || !lua::isnumber(L, 3) || !lua::isnumber(L, 4)) return 0;
+    if (m->icon) { // 1.2: above that point, drawn there by the next update
+        const Vec3 p = {argf(L, 2, 0), argf(L, 3, 0), argf(L, 4, 0)};
+        if (finitePoint(p)) m->attach = 0, m->anchor = worldicon::POINT, m->at = p, m->map = wow::getMapId();
+        return 0;
+    }
     m->attach = 0;
     m->pos = Vec3{argf(L, 2, 0), argf(L, 3, 0), argf(L, 4, 0)};
     m->facing = argf(L, 5, m->facing);
@@ -1830,6 +2381,20 @@ int __fastcall luaAttachModel(lua_State L) {
         return 2;
     }
     bool want = lua::isstring(L, 2);
+    if (m->icon) { // 1.2: above that unit or game object; nil: it stays where it is
+        if (lua::isnumber(L, 3)) m->ispec.height = argf(L, 3, 0), worldicon::normalize(m->ispec);
+        const uint64_t guid = want ? resolveUnit(lua::tostring(L, 2)) : 0;
+        worldicon::Anchor a;
+        if (want && !iconTarget(guid, &a)) {
+            lua::pushnil(L);
+            lua::pushstring(L, "no unit");
+            return 2;
+        }
+        if (want) setIconTarget(*m, guid, a);
+        else if (m->attach) m->attach = 0, m->anchor = worldicon::POINT, m->at = m->pos, m->at.z -= iconBottom(*m, m->pos);
+        lua::pushnumber(L, 1);
+        return 1;
+    }
     m->attach = want ? resolveUnit(lua::tostring(L, 2)) : 0;
     m->z_offset = argf(L, 3, 0);
     m->follow_facing = lua::isnumber(L, 4) ? argf(L, 4, 0) != 0 : lua::toboolean(L, 4);
@@ -1942,39 +2507,37 @@ int __fastcall luaGetNearbyCreatures(lua_State L) {
 
 // Unit update fields (index after OBJECT_END = 6, x 4): UNIT_FIELD_HEALTH 0x10,
 // UNIT_FIELD_MAXHEALTH 0x16, UNIT_FIELD_FLAGS 0x28, UNIT_DYNAMIC_FLAGS 0x89.
-constexpr uintptr_t DESC_UNIT_HEALTH = 0x16 * 4, DESC_UNIT_MAXHEALTH = 0x1C * 4, DESC_UNIT_FLAGS = 0x2E * 4;
+constexpr uintptr_t DESC_UNIT_MAXHEALTH = 0x1C * 4, DESC_UNIT_FLAGS = 0x2E * 4;
 constexpr uint32_t UNIT_FLAG_IN_COMBAT = 0x80000; // what UnitAffectingCombat reads
 constexpr uint32_t UNIT_DYNFLAG_DEAD = 0x20;
 
-void setBool(lua_State L, const char *k, bool v) {
-    lua::pushstring(L, k);
-    lua::pushboolean(L, v);
-    lua::settable(L, -3);
-}
+constexpr int SCAN_VERSION = 2; // DP_GetModelStats().scanVersion: 2 = entry, target, facing, entries in the filter
 
-// The string keys of the table at index t (names -> true), for comparing in C. The
-// pointers are the table's own strings: valid while the table is on the stack.
-std::vector<const char *> g_scan_names;
-void readNames(lua_State L, int t) {
-    g_scan_names.clear();
-    lua::pushnil(L);
-    while (lua::next(L, t)) {
-        if (lua::type(L, -2) == lua::TSTRING) g_scan_names.push_back(lua::tostring(L, -2)); // no conversion: a string
-        lua::pop(L, 1); // the value; the key stays for next
-    }
-}
-bool nameListed(const char *name) {
-    for (const char *n : g_scan_names)
-        if (strcmp(n, name) == 0) return true;
-    return false;
-}
+struct ClientApi { // lua.h's functions, as scan_lua.h wants them
+    static int type(lua_State L, int i) { return lua::type(L, i); }
+    static int next(lua_State L, int i) { return lua::next(L, i); }
+    static double tonumber(lua_State L, int i) { return lua::tonumber(L, i); }
+    static const char *tostring(lua_State L, int i) { return lua::tostring(L, i); }
+    static void settop(lua_State L, int i) { lua::settop(L, i); }
+    static void pushnil(lua_State L) { lua::pushnil(L); }
+    static void pushboolean(lua_State L, bool b) { lua::pushboolean(L, b); }
+    static void pushnumber(lua_State L, double v) { lua::pushnumber(L, v); }
+    static void pushstring(lua_State L, const char *s) { lua::pushstring(L, s); }
+    static void newtable(lua_State L) { lua::newtable(L); }
+    static void gettable(lua_State L, int i) { lua::gettable(L, i); }
+    static void settable(lua_State L, int i) { lua::settable(L, i); }
+};
+scanlua::Filter g_scan_filter;
 
 // DP_ScanCreatures(out [, range [, names]]) -> n: the creatures (NPCs) within range yards
 // of you (default 50, as DP_GetNearbyCreatures) into out[1..n] = { guid, name, dead,
 // combat, hp, hpMax, x, y, z }, reusing the tables already there (like
-// DP_ScanGameObjects); entries past n are left as they are. names: a table whose keys
-// are creature names (exact); others are skipped, compared in C before anything is
-// pushed (no string is made for a creature not listed). A bad argument returns 0.
+// DP_ScanGameObjects); entries past n are left as they are. 1.3: and entry (the creature's
+// number, from its fields), target ("0x..." GUID as DP_UnitTarget, nil without one) and facing
+// (the one its model shows, radians 0..2 pi, 0 = +x; docs/facing-marks.md). names: a table whose
+// keys are creature names (exact) or, 1.3, entries (numbers); others are skipped, compared in C
+// before anything is pushed (no string is made for a creature not listed). A bad argument
+// returns 0.
 int __fastcall luaScanCreatures(lua_State L) {
     int range_type = lua::type(L, 2), names_type = lua::type(L, 3);
     bool bad = lua::type(L, 1) != lua::TTABLE ||
@@ -1987,7 +2550,7 @@ int __fastcall luaScanCreatures(lua_State L) {
     uint32_t om = rd<uint32_t>(addr::OBJECT_MANAGER_PTR);
     uint32_t player = wow::getLocalPlayer();
     if (!bad && om && player) {
-        if (filter) readNames(L, 3);
+        if (filter) g_scan_filter.read<ClientApi>(L, 3);
         Vec3 pp = wow::getUnitPosition(player);
         for (uint32_t cur = rd<uint32_t>(om + addr::OBJECT_LIST_OFFSET); cur != 0 && (cur & 1) == 0;
              cur = rd<uint32_t>(cur + 0x3C)) {
@@ -1997,38 +2560,34 @@ int __fastcall luaScanCreatures(lua_State L) {
             Vec3 p = wow::getUnitPosition(cur);
             float dx = p.x - pp.x, dy = p.y - pp.y, dz = p.z - pp.z;
             if (dx * dx + dy * dy + dz * dz > range_sq) continue;
-            const char *name = wow::getNameByObject(cur);
-            if (filter && (g_scan_names.empty() || !*name || !nameListed(name))) continue;
-            n++;
-            lua::pushnumber(L, n);
-            lua::gettable(L, 1); // out[n]
-            if (lua::type(L, -1) != lua::TTABLE) {
-                lua::pop(L, 1);
-                lua::pushnumber(L, n);
-                lua::newtable(L);
-                lua::settable(L, 1); // out[n] = {}
-                lua::pushnumber(L, n);
-                lua::gettable(L, 1);
-            }
-            char guid[24];
-            snprintf(guid, sizeof guid, "0x%016llX", (unsigned long long)rd<uint64_t>(cur + addr::OBJECT_GUID_OFFSET));
-            uint32_t hp = rd<uint32_t>(d + DESC_UNIT_HEALTH);
-            setField(L, "guid", guid);
-            setField(L, "name", name);
-            setBool(L, "dead", hp == 0 || (rd<uint32_t>(d + addr::DESC_UNIT_DYNAMIC_FLAGS) & UNIT_DYNFLAG_DEAD) != 0);
-            setBool(L, "combat", (rd<uint32_t>(d + DESC_UNIT_FLAGS) & UNIT_FLAG_IN_COMBAT) != 0);
-            setField(L, "hp", (double)hp);
-            setField(L, "hpMax", (double)rd<uint32_t>(d + DESC_UNIT_MAXHEALTH));
-            setField(L, "x", p.x);
-            setField(L, "y", p.y);
-            setField(L, "z", p.z);
-            lua::pop(L, 1);
+            scanlua::Creature c;
+            c.name = wow::getNameByObject(cur);
+            c.entry = rd<uint32_t>(d + DESC_ENTRY);
+            if (filter && !g_scan_filter.hasEntry(c.entry) && !g_scan_filter.hasName(c.name)) continue;
+            c.guid = rd<uint64_t>(cur + addr::OBJECT_GUID_OFFSET);
+            c.target = rd<uint64_t>(d + DESC_UNIT_TARGET);
+            c.hp = rd<uint32_t>(d + DESC_UNIT_HEALTH);
+            c.hpMax = rd<uint32_t>(d + DESC_UNIT_MAXHEALTH);
+            c.dead = c.hp == 0 || (rd<uint32_t>(d + addr::DESC_UNIT_DYNAMIC_FLAGS) & UNIT_DYNFLAG_DEAD) != 0;
+            c.combat = (rd<uint32_t>(d + DESC_UNIT_FLAGS) & UNIT_FLAG_IN_COMBAT) != 0;
+            c.x = p.x, c.y = p.y, c.z = p.z;
+            c.facing = facing::normalize(fn<float(__thiscall *)(uint32_t)>(FN_UNIT_SHOWN_FACING)(cur));
+            scanlua::pushCreature<ClientApi>(L, ++n, c);
         }
-        g_scan_names.clear(); // no pointer into the table kept past the call
+        g_scan_filter.clear(); // no pointer into the table kept past the call
     }
     lua::settop(L, 0);
     lua::pushnumber(L, n);
     return 1;
+}
+
+// DP_GetRaidTargets(out) -> n (1.3): who wears each raid target icon, in one call: out[1..8] =
+// "0x..." GUID, in GetRaidTargetIndex's order (1 star ... 8 skull), or false; n icons are worn.
+// It reads the 8 GUIDs GetRaidTargetIndex (0x4BB4B0, through 0x4BB190) searches, as they are: a
+// GUID stays there whatever became of the unit, until the server or the client clears it
+// (MSG_RAID_TARGET_UPDATE 0x4BA220, leaving the group 0x4BA550, login 0x4BA0B0). out not a table: 0.
+int __fastcall luaGetRaidTargets(lua_State L) {
+    return scanlua::raidTargets<ClientApi>(L, (const uint64_t *)RAID_TARGETS);
 }
 
 // DP_UnitLevel(unit or GUID): the level the server sent. The client's UnitLevel
@@ -2079,6 +2638,7 @@ int __fastcall luaGetModelStats(lua_State L) {
     double bytes = 0;
     EnterCriticalSection(&g_files_lock);
     for (const Draped &d : g_draped) {
+        if (startsWithNoCase(d.path.c_str(), worldicon::PREFIX)) continue; // 1.2: icons
         if (d.refs > 0) live++;
         else waiting++;
         bytes += (double)(d.file->end - d.file->data);
@@ -2145,6 +2705,19 @@ int __fastcall luaGetModelStats(lua_State L) {
     setField(L, "mergeVersion", (double)MERGE_VERSION);
     setField(L, "mergeFades", (double)g_ustats.merge_fades);
     setField(L, "fadeVersion", (double)FADE_VERSION);
+    // 1.2: icons alive; iconVersion 1 since DP_SpawnIcon (absent before).
+    int icons = 0;
+    for (const Model &m : usedSlots()) icons += m.id && m.icon;
+    setField(L, "icons", (double)icons);
+    setField(L, "iconVersion", (double)ICON_VERSION);
+    setField(L, "scanVersion", (double)SCAN_VERSION); // 1.3
+    // 1.2: ground shapes alive with an icon in them, specs whose icon was not found;
+    // shapeIconVersion 1 since spec.icon (absent before).
+    int shape_icons = 0;
+    for (const Model &m : usedSlots()) shape_icons += m.id && m.drape && ringmodel::hasIcon(m.spec);
+    setField(L, "shapeIcons", (double)shape_icons);
+    setField(L, "shapeIconsMissing", (double)g_ustats.shape_icons_missing);
+    setField(L, "shapeIconVersion", (double)SHAPE_ICON_VERSION);
     setField(L, "generatedFiles", (double)g_generated_count);
     MEMORYSTATUSEX ms = {};
     ms.dwLength = sizeof ms;
@@ -2292,24 +2865,94 @@ void __stdcall worldCleanupDetour() {
 typedef void(__fastcall *RenderCircleFn)(uint32_t unit, int edx);
 RenderCircleFn o_renderCircle;
 
+// The circle with a tip (setting circle_facing): its file and texture are made once, then kept.
+constexpr const char *TIP_PATH = "Spells\\DPRingTip.blp";
+constexpr uint32_t CIRCLE_TEXTURE = 0xC4DAC4; // the game's UnitSelectTexture, what 0x614E00 binds
+EmbeddedFile *g_tip_file;                     // under g_files_lock
+uint32_t g_tip_texture;
+bool g_tip_tried;
+
+bool makeTip() {
+    if (g_tip_tried) return g_tip_texture != 0;
+    g_tip_tried = true;
+    const int64_t t0 = timing::now();
+    const std::vector<uint8_t> d = readGameFile("Textures\\UnitSelectTexture.blp");
+    uint32_t w = 0, h = 0;
+    const std::vector<uint8_t> alpha = iconblp::luminance(d.data(), d.size(), &w, &h); // white: its light is its alpha
+    const circletip::Profile p = circletip::profile(alpha, w, h);
+    EmbeddedFile *f = p.ok ? keep(TIP_PATH, circletip::texture(p)) : nullptr;
+    if (f) {
+        EnterCriticalSection(&g_files_lock);
+        g_tip_file = f;
+        LeaveCriticalSection(&g_files_lock);
+        // As the game makes its own (0x614773): the flags, a status object, the texture.
+        uint32_t flags = 0, status[5] = {0x7FFA10, 8, 0, 0, 0};
+        status[2] = (uint32_t)(uintptr_t)&status[2], status[3] = status[2] | 1;
+        fn<uint32_t(__thiscall *)(uint32_t *, int, int, int, int, int, int, int, int)>(0x58A980)(&flags, 1, 0, 0, 0, 0, 0, 1, 0);
+        g_tip_texture = fn<uint32_t(__fastcall *)(const char *, uint32_t *, uint32_t, int, int)>(0x449D90)(TIP_PATH, status, flags, 1, 0);
+        fn<void(__thiscall *)(uint32_t *)>(0x419E30)(status);
+    }
+    if (g_tip_texture)
+        LOG("models: circle_facing: the target circle's texture made in %.1f ms", timing::msSince(t0));
+    else
+        LOG("models: circle_facing: the game's circle kept: UnitSelectTexture.blp (%u bytes) %s", (unsigned)d.size(),
+            p.ok ? "gave no texture" : "is not the client's crescent");
+    return g_tip_texture != 0;
+}
+
+// CGUnit_C::RenderSelectionCircle (0x608E00) again, with the circle that has a tip.
+bool drawTip(uint32_t unit) {
+    uint32_t *const slot = (uint32_t *)(uintptr_t)CIRCLE_TEXTURE, own = *slot;
+    const uint32_t d = wow::getDescriptor(unit);
+    if (!own || !wow::isValidPtr(d) || !makeTip()) return false;
+    const uint32_t vt = rd<uint32_t>(unit);
+    Vec3 p;
+    uint32_t colour = 0;
+    fn<Vec3 *(__thiscall *)(uint32_t, Vec3 *)>(rd<uint32_t>(vt + 0x14))(unit, &p); // in the world, on a boat too
+    fn<void(__thiscall *)(uint32_t, uint32_t *)>(rd<uint32_t>(vt + 0x2C))(unit, &colour);
+    const float facing = fn<float(__thiscall *)(uint32_t)>(FN_UNIT_SHOWN_FACING)(unit);
+    const float r = rd<float>(unit + UNIT_SELECTION_RADIUS) * rd<float>(d + addr::DESC_SCALE_X), s = r * circletip::EXTENT;
+    const float box[6] = {p.x - s, p.y - s, p.z - r, p.x + s, p.y + s, p.z + r}; // as high as the game's: so is the fade
+    float turn[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const float up[3] = {0, 0, 1};
+    // The game turns it by minus the direction from the camera to the unit: the bright side faces the camera.
+    fn<void(__thiscall *)(float *, float, const float *, int)>(0x7BDD60)(turn, 3.14159265f - facing, up, 1);
+    fn<void(__cdecl *)()>(0x589F40)(); // the render state, pushed
+    *slot = g_tip_texture;
+    fn<void(__fastcall *)(uint32_t)>(0x614E00)(unit);
+    *slot = own;
+    fn<void(__fastcall *)(const float *, uint32_t *, const float *, float, uint32_t)>(0x6D7330)(box, &colour, turn, 0.5f, 0x200122);
+    fn<void(__cdecl *)()>(0x589F50)(); // popped
+    return true;
+}
+
+void drawCircle(uint32_t unit, int edx) {
+    if (!g_circle_facing || !drawTip(unit)) o_renderCircle(unit, edx);
+}
+
 void __fastcall renderCircleDetour(uint32_t unit, int edx) {
     int mode = g_hitbox_circle;
     uint32_t d = mode ? wow::getDescriptor(unit) : 0;
-    if (!wow::isValidPtr(d)) return o_renderCircle(unit, edx);
+    if (!wow::isValidPtr(d)) return drawCircle(unit, edx);
     float hitbox = rd<float>(d + (mode == 2 ? addr::DESC_UNIT_BOUNDING_RADIUS : addr::DESC_UNIT_COMBAT_REACH));
     float scale = rd<float>(d + addr::DESC_SCALE_X);
     // Unset or odd values: keep the game's circle.
-    if (!(hitbox > 0.05f && hitbox < 200.0f) || !(scale > 0.01f && scale < 100.0f)) return o_renderCircle(unit, edx);
+    if (!(hitbox > 0.05f && hitbox < 200.0f) || !(scale > 0.01f && scale < 100.0f)) return drawCircle(unit, edx);
     float *radius = (float *)(uintptr_t)(unit + UNIT_SELECTION_RADIUS);
     float saved = *radius;
     *radius = hitbox / scale; // the field values are already scaled; the game multiplies by scale again
-    o_renderCircle(unit, edx);
+    drawCircle(unit, edx);
     *radius = saved;
 }
 
 } // namespace
 
 volatile int g_hitbox_circle = 1;
+volatile bool g_circle_facing;
+void setCircleFacing(bool on) {
+    g_circle_facing = on;
+    if (on) makeTip(); // now, in the click, and not in the next target's first frame
+}
 
 const EmbeddedFile *findGeneratedFile(const char *path) {
     if (!g_module_active[MOD_MODELS] || path == nullptr || !startsWithNoCase(path, "Spells\\DPRing")) return nullptr;
@@ -2325,13 +2968,18 @@ const EmbeddedFile *findGeneratedFile(const char *path) {
             if (EmbeddedFile *f = keep(ringmodel::FILL_TEXTURE_PATH, ringmodel::fillTexture())) g_fill_texture = *f;
         }
         out = g_fill_texture.data ? &g_fill_texture : nullptr;
-    } else if (startsWithNoCase(path, DRAPED_PREFIX)) {
+    } else if (keptPath(path)) {
         // Ground shapes (0.9.31): only the files still kept; a freed one is not served.
         for (const Draped &d : g_draped)
             if (equalsNoCase(path, d.path.c_str())) {
                 out = d.file;
                 break;
             }
+    } else if (equalsNoCase(path, TIP_PATH)) { // 1.2
+        out = g_tip_file;
+    } else if (startsWithNoCase(path, GREY_PREFIX)) { // 1.2
+        for (const GreyIcon &g : g_grey)
+            if (equalsNoCase(path, g.path.c_str())) out = g.file;
     } else {
         for (int i = 0; i < g_generated_count && !out; i++)
             if (equalsNoCase(path, g_generated[i]->path)) out = g_generated[i];
@@ -2369,6 +3017,7 @@ void onWorldUpdate() {
 
 void onWorldCleanup() {
     if (g_module_active[MOD_MODELS]) destroyEntities(); // definitions stay, respawned on the next update
+    areacb::onWorldCleanup();
 }
 
 void setAddonCap(int pct) { g_pool.capPct = pct; }
@@ -2399,6 +3048,7 @@ void registerLua() {
             g_pool.refusals[modelpool::R_ADDON_CAP], g_pool.refusals[modelpool::R_GROUND_FULL], k ? who : "no addon");
     }
     removeAll();
+    if (g_circle_facing) makeTip(); // behind the loading screen
     lua::registerFunction("DP_SpawnModel", &luaSpawnModel);
     lua::registerFunction("DP_SetModelPosition", &luaSetModelPosition);
     lua::registerFunction("DP_AttachModel", &luaAttachModel);
@@ -2409,6 +3059,7 @@ void registerLua() {
     lua::registerFunction("DP_DRingModelPath", &luaDRingModelPath);
     lua::registerFunction("DP_GetNearbyCreatures", &luaGetNearbyCreatures);
     lua::registerFunction("DP_ScanCreatures", &luaScanCreatures);
+    lua::registerFunction("DP_GetRaidTargets", &luaGetRaidTargets); // 1.3
     lua::registerFunction("DP_UnitWorldPosition", &luaUnitWorldPosition);
     lua::registerFunction("DP_UnitLevel", &luaUnitLevel);
     lua::registerFunction("DP_UnitTarget", &luaUnitTarget);
@@ -2417,6 +3068,9 @@ void registerLua() {
     lua::registerFunction("DP_SpawnGroundShape", &luaSpawnGroundShape);
     lua::registerFunction("DP_AttachGroundShape", &luaAttachGroundShape);
     lua::registerFunction("DP_UpdateGroundShape", &luaUpdateGroundShape);
+    lua::registerFunction("DP_SpawnIcon", &luaSpawnIcon);   // 1.2
+    lua::registerFunction("DP_AttachIcon", &luaAttachIcon); // 1.2
+    lua::registerFunction("DP_UpdateIcon", &luaUpdateIcon); // 1.2
     lua::registerFunction("DP_GroundHeight", &luaGroundHeight);
     lua::registerFunction("DP_LineOfSight", &luaLineOfSight);         // 1.1
     lua::registerFunction("DP_UnitLineOfSight", &luaUnitLineOfSight); // 1.1

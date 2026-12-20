@@ -234,7 +234,9 @@ wpr -stop D:\traces\wow-stormwind.etl
 For freezes that cannot be planned, start without `-filemode` (ring buffer
 in memory, keeps the last tens of seconds) and run `wpr -stop` right after the
 freeze; DucielPerf's freeze report (`Logs\ducielperf_freezes.log`) gives the
-time and the stack to look for.
+time and the stack to look for. A frame that does not end is reported while it
+lasts (1.2, after 4, 15 and 60 s: `still frozen` in the header), so a game that
+had to be killed leaves one too, with every thread's stack.
 
 Keep recordings short: CSwitch, ReadyThread and sampling stacks on every
 thread of the system make hundreds of MB per minute. `wpr -cancel` drops a

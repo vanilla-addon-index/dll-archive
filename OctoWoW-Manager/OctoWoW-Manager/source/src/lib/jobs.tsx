@@ -43,7 +43,12 @@ export const useCoreEvents = (queryClient: QueryClient) => {
 		const unlisten = [
 			listen<JobEvent>('job', e => {
 				upsert(e.payload);
-				if (e.payload.status !== 'running') setClientProgress(null);
+				const { status, label, message } = e.payload;
+				if (status !== 'running') pushClientLog({ level: status === 'failed' ? 'error' : message.includes('warnings') ? 'warn' : 'ok', text: label + ' · ' + message });
+				if (status !== 'running') {
+					setClientProgress(null);
+					void queryClient.invalidateQueries({ queryKey: ['defenderRemovals'] });
+				}
 			}),
 			listen<ClientLogLine>('client-log', e => pushClientLog(e.payload)),
 			listen<ClientProgress>('client-progress', e => setClientProgress(e.payload)),

@@ -45,6 +45,7 @@ The DLL always returns TRUE, even when everything failed: the game then runs wit
 | `game.h`, `lua.h` | Game memory helpers and the client's Lua 5.0 C API at its addresses |
 | `infolog.cpp` | `Logs\ducielperf_info.log`: settings, game, DLLs, PC, addons, loading times, freezes |
 | `nestedaddons.cpp` | Load-on-demand addon packs inside their parent's folder |
+| `addoncase.cpp` | Addon folders with the wrong case: the client gets the .toc's name (`docs/addon-folder-case.md`) |
 | `shadowcall.cpp` | Shadow calls: a replacement and the client's function run side by side and compared (`docs/shadowcall.md`) |
 | `timing.h` | `QueryPerformanceCounter` ticks, `timing::ms`, the inline thread id |
 | `dptracy.cpp` | Tracy zones, in `./build.sh tracy` builds only |
@@ -56,6 +57,9 @@ clickthrough, transmog fix, perf, fixes, allocation tracking, frame counters, wo
 models, replay). The biggest is **perf**: about 25 independent parts, one
 `perf_<part>.cpp` each, declared in `perf.h` (grouped by theme) and installed by
 `perf::install()` in `perf.cpp`.
+
+`itemqueue.cpp` (no setting) guards the item queue of OctoWoW's `WoW.exe` when the world is
+left (`docs/item-queue.md`).
 
 ### The `_core.h` pattern
 

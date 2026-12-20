@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { Upload } from 'lucide-react';
+import { ShieldAlert, Upload, X } from 'lucide-react';
 import { Sidebar, TABS, type TabId } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { JobBar } from './components/JobBar';
@@ -9,11 +9,14 @@ import { useCoreEvents } from './lib/jobs';
 import { toast, Toasts } from './lib/toast';
 import { ConfirmHost } from './lib/dialog';
 import { useSettings } from './lib/settings';
+import { api } from './lib/ipc';
 import { GameSettingsPage } from './pages/GameSettings';
-import { ClientTweaksPage } from './pages/ClientTweaks';
+import { addCustomDll, ClientTweaksPage } from './pages/ClientTweaks';
 import { GameModsPage, queueMpqs } from './pages/GameMods';
-import { addCustomDll } from './pages/ClientTweaks';
 import { GameUpdatesPage } from './pages/GameUpdates';
+
+const DISMISSED_EVENTS = 'dismissedDefenderEvents';
+const eventKey = ({ id, file }: { id: string; file: string }) => `${id}/${file}`;
 
 const PAGES: Record<TabId, () => JSX.Element> = {
 	settings: GameSettingsPage,
@@ -26,7 +29,23 @@ export const App = () => {
 	const [tab, setTab] = useState<TabId>('settings');
 	const [dragging, setDragging] = useState(false);
 	const { settings, stage } = useSettings();
-	useCoreEvents(useQueryClient());
+	const queryClient = useQueryClient();
+	useCoreEvents(queryClient);
+	const { data: removals } = useQuery({
+		queryKey: ['defenderRemovals', settings.wowDir],
+		queryFn: () => api.defenderRemovals(settings.wowDir),
+		enabled: !!settings.wowDir,
+		refetchInterval: 30_000,
+		refetchOnWindowFocus: 'always'
+	});
+	const [dismissed, setDismissed] = useState(() => (localStorage.getItem(DISMISSED_EVENTS) ?? '').split('|'));
+	const notices = removals?.filter(r => !dismissed.includes(eventKey(r))) ?? [];
+	const eventIds = removals?.map(eventKey).join('|') ?? '';
+	useEffect(() => {
+		if (!eventIds) return;
+		void queryClient.invalidateQueries({ queryKey: ['pluginInventory'] });
+		void queryClient.invalidateQueries({ queryKey: ['client'] });
+	}, [eventIds, queryClient]);
 
 	// Addons are managed externally; only patches and plugins are accepted here.
 	const handleDrop = useRef<(paths: string[]) => void>(() => undefined);
@@ -62,6 +81,20 @@ export const App = () => {
 			<Sidebar tab={tab} onTab={setTab} />
 			<main className="glow relative flex min-w-0 flex-1 flex-col">
 				<TitleBar title={TABS.find(t => t.id === tab)?.label ?? ''} />
+				{notices.length > 0 && (
+					<div role="alert" className="mx-6 my-2 flex items-start gap-3 rounded-lg border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-[13px] text-amber-300">
+						<ShieldAlert size={18} className="shrink-0" />
+						<div className="min-w-0 flex-1 wrap-anywhere">
+							Microsoft Defender removed or quarantined <strong>{notices.map(r => r.file).join(', ')}</strong> from your game folder.
+							<div className="mt-1 text-xs text-muted">See Windows Security → Protection history for details.</div>
+						</div>
+						<button type="button" aria-label="Dismiss notification" onClick={() => {
+							const seen = [...dismissed, ...notices.map(eventKey)].slice(-256);
+							setDismissed(seen);
+							localStorage.setItem(DISMISSED_EVENTS, seen.join('|'));
+						}}><X size={16} /></button>
+					</div>
+				)}
 				{/* All pages stay mounted so switching tabs is instant and keeps scroll position. */}
 				{TABS.map(({ id }) => {
 					const Page = PAGES[id];

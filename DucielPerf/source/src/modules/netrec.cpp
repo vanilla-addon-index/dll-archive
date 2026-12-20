@@ -84,6 +84,7 @@
 
 #include "../core/core.h"
 #include "../core/game.h"
+#include "../core/infolog.h"
 #include "../core/lua.h"
 #include "../core/settings.h"
 #include "../core/shadowcall.h"
@@ -91,11 +92,14 @@
 #include "benchspikes_core.h"
 #include "capianim.h"
 #include "framestats.h"
+#include "camclock_core.h"
 #include "netrec_core.h"
 #include "netrec_list.h"
 #include "netrec_status.h"
 #include "netlog.h"
 #include "perf.h"
+#include "prologue_core.h"
+#include "replayclock_core.h"
 #include "replaysandbox.h"
 #include "libdeflate.h"
 
@@ -584,6 +588,8 @@ enum State { IDLE, WAITING, FEEDING_ENTRY, PLAYING, DONE, FAILED };
 const char *const k_state_names[] = {"idle", "waiting", "entry", "playing", "done", "failed"};
 
 State g_state = IDLE;
+uint32_t g_replays;    // replays started in this game process
+bool g_starting;       // from the click to the replay playing: step() also writes to the info log
 bool g_watch;          // watch replay (DucielReplay) rather than the benchmark
 bool g_replaying;      // live world messages dropped, sends blocked
 bool g_feeding;        // a recorded message is going through the detour
@@ -641,6 +647,12 @@ int g_seek_budget_ms; // netplay_seek_budget_ms: watch replay seeks and rewinds
 uint64_t g_feed_us;   // the record being fed (its recorded time)
 uint64_t g_rewind_to; // FEEDING_ENTRY of a rewind: where to go after the entry
 bool g_rewinding;
+// 1.2: a rewind's save state being read, a slice per frame (rewindFrame); the replay
+// stands still meanwhile (clockUs).
+SnapshotBuild *g_build;
+int64_t g_build_t;
+uint32_t g_build_frames;
+double g_build_ms; // the reading's own time (the frames' slices)
 uint32_t g_rewinds, g_seek_skipped;
 // 0.9.68: leaving a watch replay (DucielReplay's "Leave"): the client logs out to the
 // character screen; only the logout messages pass (leaveSend, leaveReceive); the
@@ -655,19 +667,25 @@ constexpr uintptr_t ADDR_SAVE_VARIABLES = 0x51F650; // every addon's SavedVariab
 // called through the 0x42C010 thunk from 332 places) is the one source of game
 // time: frame time, GetTime, cooldowns, aura durations, cast bars, animations,
 // splines. While the replay plays, it follows the replay clock (virtual = recorded
-// ms + g_virt_d): paused, everything time-based stops; at x2 it runs at x2; a seek
+// ms + a constant): paused, everything time-based stops; at x2 it runs at x2; a seek
 // moves it with each fed message, so timers are right after it. While a map loads
-// it runs at real speed, and it never goes back (g_virt_d only grows: map loads,
-// rewinds). Off in a benchmark.
+// it runs at real speed, and it never goes back, from one replay to the next either
+// (1.2, replayclock_core.h: the game froze). Off in a benchmark.
 typedef uint64_t(__cdecl *OsTimeFn)();
 OsTimeFn o_ostime;
 constexpr uintptr_t ADDR_OS_TIME_REAL = 0x42B790;
-bool g_virt_on, g_virt_follow;
-int64_t g_virt_d;
-uint32_t g_virt_last, g_virt_real_last;
-uint32_t g_virt_calls; // main-thread calls this frame
-uint32_t g_virt_spins; // frames where the clock was let go (a busy wait on it)
-bool g_in_camera;      // the camera update keeps real time: it can be moved while paused
+replayclock::Clock g_virt;
+// 1.3.1: the connection's ping keeps the PC's clock (replayclock_core.h, "The connection's ping").
+typedef void(__fastcall *PingTimerFn)(uint32_t client, int);
+typedef void(__fastcall *PongFn)(uint32_t client, int, uint32_t store);
+PingTimerFn o_ping_timer;
+PongFn o_pong;
+constexpr uintptr_t ADDR_PING_TIMER = 0x537FF0; // sends CMSG_PING when it is time; network thread
+constexpr uintptr_t ADDR_PONG = 0x537D60;       // SMSG_PONG: notes the latency; network thread
+constexpr uint32_t CLIENT_LAST_PING = 0x1A64;
+replayclock::PingThreads g_ping;
+bool g_in_camera;      // the camera update has its own clock: it can be moved while paused
+camclock::Clock g_camclock;
 
 // Freecam (0.9.64): an offset added to the camera after the client's update
 // (0x511BC0, __fastcall(0, camera), called once per world update at 0x483094),
@@ -768,6 +786,20 @@ void pushEvent(const Event &e) {
     d.seq = ++g_event_seq;
 }
 
+// 1.2: a step of a replay. Logs\ducielperf.log is replaced at every launch, so while a replay
+// starts its steps also go to Logs\ducielperf_info.log (one write per line, with the process id:
+// they outlive a game that is killed), and the freeze watchdog's reports quote the last one.
+void step(const char *fmt, ...) {
+    char text[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    LOG("netplay: %s", text);
+    if (g_starting) infolog::event("replay: %s", text);
+    fstats::wd::setNote(text);
+}
+
 void endProcess(const char *why) {
     LOG("netplay: ending the game process (%s)", why);
     log_close();
@@ -779,9 +811,11 @@ void fail(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(g_msg, sizeof g_msg, fmt, ap);
     va_end(ap);
-    LOG("netplay: %s", g_msg);
+    g_starting = true; // always in the info log
+    step("failed: %s", g_msg);
+    g_starting = false;
     g_state = FAILED;
-    g_virt_follow = false; // the client's clock at real speed again
+    g_virt.letGo(); // the client's clock at real speed again
     if (g_replaying && !g_watch && g_exit) endProcess("benchmark failed; the world is half replayed");
 }
 
@@ -1145,7 +1179,7 @@ void clearLiveObjects(const std::unordered_set<uint64_t> *keep = nullptr) {
         put64(m + 2, guids[i]);
         feedMessage(m, sizeof m, osTimeMs());
     }
-    LOG("netplay: %d live objects removed, %d kept (the replay creates them again)", n, kept);
+    step("%d live objects removed, %d kept (the replay creates them again)", n, kept);
 }
 
 // --- Same camera and effect lists every benchmark run (1.0.1) --------------------------------
@@ -1339,9 +1373,10 @@ void rebase(int64_t now, uint64_t us) {
     g_wall0 = now;
 }
 
-// Recorded time now: frozen while paused, seeking or waiting for the client's map.
+// Recorded time now: frozen while paused, seeking, reading a rewind's save state or
+// waiting for the client's map.
 uint64_t clockUs(int64_t now) {
-    if (g_paused || g_seeking || g_wait_ack) return g_rec0;
+    if (g_paused || g_seeking || g_build || g_wait_ack) return g_rec0;
     double d = (double)tUs(now - g_wall0) * g_speed;
     return g_rec0 + (uint64_t)(d > 0 ? d : 0);
 }
@@ -1358,46 +1393,56 @@ void seekTo(int64_t now, uint64_t us) {
 int64_t recMs() { return (int64_t)((g_seeking ? g_feed_us : clockUs(timing::now())) / 1000); }
 
 // From here on the client's clock follows the replay clock, without a jump.
-void virtFollow() {
-    if (!g_virt_on) return;
-    g_virt_d = (int64_t)g_virt_last - recMs();
-    g_virt_follow = true;
-}
+void virtFollow() { g_virt.follow(recMs()); }
 // Real speed (a map loading, the replay over).
-void virtFree() { g_virt_follow = false; }
-
-uint32_t virtNow(uint32_t real) {
-    // Other threads get the main thread's last time (32-bit read: atomic).
-    if (timing::threadId() != fstats::g_main_tid) return g_virt_last;
-    uint32_t v;
-    if (g_in_camera) {
-        return real; // the camera's own clock: it moves while the world is paused
-    } else if (g_virt_follow && ++g_virt_calls > 300000) {
-        // Some code waits for the clock to move (a busy loop on the main thread):
-        // let it, one ms per call.
-        if (g_virt_calls == 300001) g_virt_spins++;
-        v = g_virt_last + 1;
-    } else if (g_virt_follow) {
-        v = (uint32_t)(recMs() + g_virt_d);
-    } else {
-        v = g_virt_last + (real - g_virt_real_last);
-    }
-    if ((int32_t)(v - g_virt_last) < 0) v = g_virt_last; // never back
-    g_virt_last = v;
-    g_virt_real_last = real;
-    return v;
-}
+void virtFree() { g_virt.letGo(); }
 
 uint64_t __cdecl osTimeDetour() {
     uint64_t real = o_ostime();
-    if (!g_virt_on) return real;
-    return virtNow((uint32_t)real);
+    if (!g_virt.on) return real;
+    if (g_ping.in(timing::threadId())) return real; // 1.3.1: pings are the real connection's
+    // Other threads get the main thread's last time (32-bit read: atomic).
+    if (timing::threadId() != fstats::g_main_tid) return g_virt.last;
+    if (g_in_camera) return g_camclock.now((uint32_t)real); // moves while the world is paused
+    return g_virt.now((uint32_t)real, &recMs);
+}
+
+void __fastcall pingTimerDetour(uint32_t client, int edx) {
+    if (g_virt.on) {
+        uint32_t *last = (uint32_t *)(uintptr_t)(client + CLIENT_LAST_PING);
+        const uint32_t v = replayclock::lastPing(*last, (uint32_t)o_ostime());
+        if (v != *last) *last = v;
+    }
+    g_ping.tid[replayclock::PingThreads::TIMER] = timing::threadId();
+    o_ping_timer(client, edx);
+    g_ping.tid[replayclock::PingThreads::TIMER] = 0;
+}
+void __fastcall pongDetour(uint32_t client, int edx, uint32_t store) {
+    g_ping.tid[replayclock::PingThreads::PONG] = timing::threadId();
+    o_pong(client, edx, store);
+    g_ping.tid[replayclock::PingThreads::PONG] = 0;
+}
+
+// Both or none: a ping sent on one clock and its answer timed on the other would give an absurd
+// latency.
+void installPingClock() {
+    static const uint8_t k_timer[] = {0x56, 0x8B, 0xF1, 0xE8, 0x18, 0x40, 0xEF, 0xFF, 0x8B, 0x96, 0x64, 0x1A, 0x00, 0x00};
+    static const uint8_t k_pong[] = {0x55, 0x8B, 0xEC, 0x51, 0x56, 0x8B, 0xF1, 0x57, 0x8D, 0xBE, 0xC0, 0x1A, 0x00, 0x00};
+    if (!o_ostime) return;
+    if (prologue::checkClient(ADDR_PING_TIMER, k_timer, sizeof k_timer) == prologue::CHANGED ||
+        prologue::checkClient(ADDR_PONG, k_pong, sizeof k_pong) == prologue::CHANGED) {
+        LOG("netrec: the client's ping code is not the expected one: quick jumps in a replay can end in a disconnection");
+        return;
+    }
+    if (!hook(ADDR_PING_TIMER, &pingTimerDetour, &o_ping_timer, "Ping timer (netplay clock)")) return;
+    if (!hook(ADDR_PONG, &pongDetour, &o_pong, "SMSG_PONG (netplay clock)")) hook_remove(ADDR_PING_TIMER);
 }
 
 void virtStart() {
-    g_virt_last = g_virt_real_last = (uint32_t)o_ostime();
-    g_virt_follow = false;
-    g_virt_on = o_ostime != nullptr;
+    if (!o_ostime) return;
+    uint32_t real = (uint32_t)o_ostime();
+    g_virt.start(real);
+    step("the client's clock is %d ms ahead of the PC's (kept)", g_virt.aheadMs(real));
 }
 
 // The next in-world frame after `us` (where a recording is in a world again after
@@ -1558,6 +1603,9 @@ bool startReplay(const char *name, bool watch) {
         applyVariant(); // 0.9.68
         g_run_in_proc++; // 1.0
     }
+    g_starting = true;
+    step("%s %s (%.1f MB), number %u in this game; entry at %.1f s, played from %.1f s", watch ? "watching" : "benchmark of",
+         baseName(g_play_path), g_size / 1048576.0, ++g_replays, g_plan.entry_us / 1e6, g_plan.realtime_us / 1e6);
     g_live_guid = wow::getPlayerGUID(); // before the replay's player becomes the active one
     g_replaying = true; // from here on: no live message, nothing sent
     replaysandbox::setReplaying(true); // 1.0: the addons' files go to the sandbox (replaysandbox.cpp)
@@ -2124,47 +2172,40 @@ size_t g_snap_resume_pos;      // the first record after it
 uint64_t g_snap_at;
 constexpr uint64_t SNAP_LEAD_US = 3000000; // the last seconds before a target are played, not rebuilt
 
-// The world at `at`, from the recording (no client involved): the last world entry
-// before it, and the messages that rebuild what it held. False when the recording
-// has no entry before `at` or did not parse.
-bool buildSnapshot(uint64_t at, std::unordered_set<uint64_t> *created, uint64_t created_until) {
-    int64_t t0 = timing::now();
-    WorldTracker w;
-    w.inflate = &inflateZlib;
-    w.created = created;
-    Reader r;
-    r.data = g_data, r.size = g_size, r.pos = g_plan.entry_pos;
-    Rec x;
-    size_t pos = r.pos;
-    bool past = false; // x: the first record after `at`
-    while (r.next(x)) {
-        if (x.us > at) {
-            past = true;
-            break;
-        }
-        w.feed(x, pos);
-        pos = r.pos;
-    }
-    if (!w.have_entry) return false;
-    g_snap = w.snapshot();
-    g_snap_osms = w.last_osms;
-    g_snap_resume_pos = pos;
-    g_snap_at = at;
+// The save state a build read (SnapshotBuild ok, snap) becomes the one to feed after the
+// entry's ack; the entry it belongs to is fed first. ms: the reading's time, for the log.
+void takeSnapshot(SnapshotBuild &b, double ms, const char *how) {
+    g_snap.swap(b.msgs);
+    b.msgs.clear();
+    g_snap_osms = b.osms;
+    g_snap_resume_pos = b.resume_pos;
+    g_snap_at = b.at;
     g_snap_ready = true;
     size_t bytes = 0;
     for (const auto &m : g_snap) bytes += m.bytes.size();
     LOG("netplay: save state at %.1f s: %u objects, %u moves, %u client state messages, %u parse errors; %u messages "
-        "(%.0f KB), built in %.1f ms from %u records",
-        at / 1e6, (unsigned)w.objs.size(), (unsigned)w.moves.size(), (unsigned)(w.state.size() + w.cooldowns.size()),
-        w.errors, (unsigned)g_snap.size(), bytes / 1024.0, timing::ms(timing::now() - t0), w.records);
-    // The entry this state belongs to is fed first.
-    g_rd.pos = g_frames.pos = w.entry_pos;
-    // The seconds played fast after the state create objects too (the state is taken).
-    if (created && past && x.us <= created_until) {
-        w.feed(x, pos);
-        while (r.next(x) && x.us <= created_until) w.feed(x, pos);
+        "(%.0f KB), built in %.1f ms%s from %u records",
+        b.at / 1e6, b.objects, b.moves, b.state, b.errors, (unsigned)g_snap.size(), bytes / 1024.0, ms, how,
+        b.records);
+    g_rd.pos = g_frames.pos = b.entry_pos;
+}
+
+// The world at `at`, from the recording (no client involved): the last world entry
+// before it, and the messages that rebuild what it held. False when the recording
+// has no entry before `at` or did not parse. All at once (a benchmark's start: the
+// game is loading); a watch replay's rewind reads it over frames (rewindFrame).
+bool buildSnapshot(uint64_t at, std::unordered_set<uint64_t> *created, uint64_t created_until) {
+    int64_t t0 = timing::now();
+    SnapshotBuild *b = new SnapshotBuild;
+    b->start(g_data, g_size, g_plan.entry_pos, &inflateZlib, true, at, created ? created_until : 0);
+    b->step(UINT32_MAX);
+    bool ok = b->ok;
+    if (ok) {
+        if (created) created->swap(b->created);
+        takeSnapshot(*b, timing::ms(timing::now() - t0), "");
     }
-    return true;
+    delete b;
+    return ok;
 }
 
 // Every object the recording creates from the record at `pos` up to `until`.
@@ -2202,28 +2243,65 @@ void feedSnapshot(int64_t now) {
     g_after_entry_us = g_snap_at;
 }
 
+void dropBuild() {
+    delete g_build;
+    g_build = nullptr;
+}
+
 // Watch replay: to `target`, rebuilt from the recording (packets change the world
 // and cannot be undone): every object goes, then the last world entry before the
 // target is fed (a loading screen), then a save state of the world a few seconds
 // before the target, then the recording is played fast up to it. Without a save
 // state (target close to the start), everything from the entry is played fast.
+// 1.2: the click only starts reading the recording (SnapshotBuild); the replay
+// stands still while rewindFrame reads it a slice per frame, then clears the world
+// and feeds the entry. A rewind clicked during the reading starts it again.
 void rewindTo(int64_t now, uint64_t target) {
     virtFree();
-    g_rd.pos = g_frames.pos = g_plan.entry_pos;
-    g_have_fr_prev = g_have_fr_next = g_have_pending = false;
+    rebase(now, clockUs(now)); // the bar stays where it was while the state is read
     g_seeking = g_wait_ack = false;
     g_snap_ready = false;
     uint64_t at = target > g_plan.entry_us + SNAP_LEAD_US ? target - SNAP_LEAD_US : 0;
-    std::unordered_set<uint64_t> keep; // what the rebuilt world creates again stays (clearLiveObjects)
-    bool snap = at > g_plan.entry_us + 20000000 && buildSnapshot(at, &keep, target);
-    if (!snap) createdUpTo(g_plan.entry_pos, target, keep);
-    clearLiveObjects(&keep);
+    bool snap = at > g_plan.entry_us + 20000000;
+    if (!g_build) g_build = new SnapshotBuild;
+    g_build->start(g_data, g_size, g_plan.entry_pos, &inflateZlib, snap, at, target);
+    g_build_t = now;
+    g_build_frames = 0, g_build_ms = 0;
     g_rewind_to = target;
+    g_seek_us = target; // DucielReplay: "rewinding to" it
     g_rewinding = true;
+    LOG("netplay: rewind to %.1f s (%s)", target / 1e6, snap ? "from a save state" : "from the start");
+}
+
+// A rewind's reading, a slice per frame within the seek budget; once read, the world goes
+// and the entry is fed (FEEDING_ENTRY, the next frame). True when the frame is spent.
+bool rewindFrame(int64_t now) {
+    if (!g_build) return false;
+    int64_t budget = tFromUs((int64_t)g_seek_budget_ms * 1000);
+    while (!g_build->step(64) && timing::now() - now <= budget) {
+    }
+    g_build_frames++;
+    g_build_ms += timing::ms(timing::now() - now);
+    if (!g_build->done) return true;
+    SnapshotBuild &b = *g_build;
+    if (b.snap && !b.ok) { // no world entry before `at`: everything from the entry is played fast
+        LOG("netplay: rewind: no save state at %.1f s, played from the entry", b.at / 1e6);
+        b.start(g_data, g_size, g_plan.entry_pos, &inflateZlib, false, 0, g_rewind_to);
+        return true;
+    }
+    g_rd.pos = g_frames.pos = g_plan.entry_pos;
+    g_have_fr_prev = g_have_fr_next = g_have_pending = false;
+    char how[64];
+    snprintf(how, sizeof how, " over %u frames (%.0f ms)", g_build_frames, timing::ms(timing::now() - g_build_t));
+    if (b.snap) takeSnapshot(b, g_build_ms, how);
+    else
+        LOG("netplay: rewind read from the entry in %.1f ms%s", g_build_ms, how);
+    clearLiveObjects(&b.created); // what the rebuilt world creates again stays
+    dropBuild();
     g_rewinds++;
     rebase(now, g_plan.entry_us);
     g_state = FEEDING_ENTRY;
-    LOG("netplay: rewind to %.1f s (%s)", target / 1e6, snap ? "from a save state" : "from the start");
+    return true;
 }
 
 // 0.9.68 (netplay_session=1): the next benchmark run in this game session. The world is
@@ -2273,9 +2351,11 @@ void replayFrame() {
         g_last_frame_t = now;
         if (g_hwnd && GetForegroundWindow() != g_hwnd) g_bg_frames++; // 1.0: another window in front
     }
+    if (rewindFrame(now)) return; // 1.2
     if (g_state == FEEDING_ENTRY) {
         if (!nextPacket()) return fail("recording ends at its entry");
         rebase(now, g_pending.us);
+        step("feeding the world entry (0x%03X)", g_pending.op);
         feedPending(now); // TRANSFER_PENDING first when the recording has one: then its NEW_WORLD
         seekTo(now, g_rewind_to > g_plan.realtime_us ? g_rewind_to : g_plan.realtime_us);
         g_rewind_to = 0;
@@ -2331,7 +2411,8 @@ void replayFrame() {
                 g_caught_up = true;
                 if (!g_watch) benchCamera(); // 1.0.1: the same camera every run, before the preroll
                 if (!g_watch) parkCursor(); // 0.9.65: before the preroll
-                LOG("netplay: caught up (%u messages), playing from %.1f s", g_fed, g_rec0 / 1e6);
+                step("caught up (%u messages), playing from %.1f s", g_fed, g_rec0 / 1e6);
+                g_starting = false;
             }
         }
         return;
@@ -2408,18 +2489,20 @@ bool beginLeave() {
     if (!g_leaving) {
         setFreecam(false);
         virtFree(); // the client's clock at real speed again (it never goes back)
+        dropBuild(); // 1.2: a rewind being read is dropped
         g_paused = g_seeking = g_rewinding = false;
         g_state = DONE;
         g_leaving = g_skip_sv = true;
-        LOG("netplay: leaving the replay at %.1f s: logging out to the character screen", g_fed_us / 1e6);
+        g_starting = true; // the leave's steps too, up to finishLeave
+        step("leaving at %.1f s: logging out to the character screen", g_fed_us / 1e6);
     }
     snprintf(g_msg, sizeof g_msg,
              "leaving the replay: logging out to the character screen (nothing of the replay is saved)");
     return true;
 }
 
-// SMSG_LOGOUT_COMPLETE handled: the client is out of the world. Back to live play.
-void finishLeave() {
+// The client is out of the world: SMSG_LOGOUT_COMPLETE handled, or the connection lost. Back to live play.
+void finishLeave(const char *why = "replay left: back at the character screen") {
     g_leaving = g_replaying = g_watch = false;
     replaysandbox::setReplaying(false);
     g_state = IDLE;
@@ -2428,18 +2511,37 @@ void finishLeave() {
     g_fed = g_skipped = g_dropped_live = g_blocked = g_sends_logged = g_rewinds = g_seek_skipped = 0;
     g_speed = 1;
     g_paused = g_seeking = g_caught_up = g_rewinding = g_wait_ack = g_snap_ready = false;
+    dropBuild();
     g_have_fr_prev = g_have_fr_next = g_have_pending = false;
     g_rewind_to = 0, g_cur_move_flags = 0, g_target_set = false;
     g_snap.clear();
     g_live.reset(); // the live world is the next world entry's
     g_live.have_entry = false;
-    snprintf(g_msg, sizeof g_msg, "replay left: back at the character screen");
-    LOG("netplay: replay left, the client is at the character screen; live play from the next world entry");
+    snprintf(g_msg, sizeof g_msg, "%s", why);
+    step("%s; live play from the next world entry", why);
+    g_starting = false;
+    fstats::wd::setNote("");
+}
+
+// 1.3.1: the world is left during a watch replay and not by *Leave*: the connection was lost (the
+// server's logout messages are dropped in a replay). Up to 1.3 the replay went on behind the login
+// screen and dropped the server's messages, those of a new login too. As after *Leave*, nothing of
+// the replay is saved.
+void worldLeftInReplay() {
+    if (!g_replaying || !g_watch) return; // *Leave*: finishLeave has run, at SMSG_LOGOUT_COMPLETE
+    if (g_in_replay_frame || g_feeding) { // never seen: the world is left from the main loop's events
+        LOG("netplay: world left while the replay feeds a message");
+        g_state = DONE;
+        return;
+    }
+    if (g_freecam) setFreecam(false);
+    virtFree();
+    g_skip_sv = o_save_vars != nullptr;
+    g_starting = true;
+    finishLeave("replay ended: the connection to the server was lost");
 }
 
 // --- Detours ------------------------------------------------------------------------------
-
-void finishLeave();
 
 uint32_t __fastcall processDetour(uint32_t client, int edx, uint32_t tick, uint32_t msg) {
     bool main = timing::threadId() == fstats::g_main_tid || !fstats::g_main_tid;
@@ -2488,7 +2590,7 @@ uint32_t __fastcall sendDetour(uint32_t client, int edx, uint32_t store) {
         if (g_replaying) {
             if (op == MSG_MOVE_WORLDPORT_ACK && !g_worldport_ack) {
                 g_worldport_ack = true;
-                LOG("netplay: world port ack from the client (map loaded), %u messages fed", g_fed);
+                step("world port ack from the client (map loaded), %u messages fed", g_fed);
             }
             if (op == CMSG_NAME_QUERY && size >= 12 && g_cfg_names) waitName(get64(buf + 4)); // answered next frame
             if (g_leaving && leaveSend(op)) {
@@ -2584,7 +2686,8 @@ bool freecamKey(WPARAM vk) {
 }
 
 LRESULT CALLBACK freecamWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (g_freecam && g_freecam_keys && (m == WM_KEYDOWN || m == WM_KEYUP) && freecamKey(w)) return 0;
+    // Releases always reach the game: a key already down when the freecam came on would stay down for it.
+    if (g_freecam && g_freecam_keys && m == WM_KEYDOWN && freecamKey(w)) return 0;
     return g_wnd_unicode ? CallWindowProcW(g_old_wndproc, h, m, w, l) : CallWindowProcA(g_old_wndproc, h, m, w, l);
 }
 
@@ -2632,9 +2735,16 @@ void writeViewMatrix(uint32_t cam, float cyaw, float cpitch) {
 }
 
 void __fastcall cameraDetour(uint32_t ecx, uint32_t cam) {
-    g_in_camera = true;
+    // From the first watch replay on, after it too: the client's clock keeps the replay's offset.
+    uint8_t *c = wow::isValidPtr(cam) ? (uint8_t *)(uintptr_t)cam : nullptr;
+    bool own = g_virt.on;
+    uint32_t real = own ? (uint32_t)o_ostime() : 0;
+    if (own) g_camclock.begin(c, g_virt.now(real, &recMs), real);
+    g_in_camera = own;
     o_camera(ecx, cam);
     g_in_camera = false;
+    real = own ? (uint32_t)o_ostime() : 0;
+    if (own) g_camclock.end(c, g_virt.now(real, &recMs), real);
     if (!g_freecam || !g_replaying || !wow::isValidPtr(cam)) {
         g_fc_last = 0;
         return;
@@ -2814,7 +2924,7 @@ int __fastcall luaStatus(lua_State L) {
     v.leaving = g_leaving; // 0.9.68
     v.rewinds = g_rewinds;
     v.freecam = g_freecam;
-    v.clockFollows = g_virt_on && g_virt_follow;
+    v.clockFollows = g_virt.on && g_virt.following;
     v.moveFlags = g_cur_move_flags;
     v.fed = g_fed;
     v.bench = g_cfg_play;
@@ -3162,7 +3272,8 @@ int __fastcall luaControl(lua_State L) {
         uint64_t target = shownBase() + (uint64_t)(s > 0 ? s * 1e6 : 0);
         if (target > g_plan.end_us) target = g_plan.end_us;
         uint64_t cur = g_state == DONE ? g_plan.end_us : g_seeking ? g_seek_us : clockUs(now);
-        if (target >= cur && g_state == PLAYING && target - cur < LONG_JUMP_US) {
+        // A seek while a rewind is read starts the rewind again, to the new target.
+        if (target >= cur && g_state == PLAYING && !g_build && target - cur < LONG_JUMP_US) {
             seekTo(now, target);
             snprintf(g_msg, sizeof g_msg, "going to %.0f s", (target - shownBase()) / 1e6);
             return returnResult(L, true);
@@ -3309,10 +3420,10 @@ int __fastcall luaNetPlayStatus(lua_State L) {
 
 uint32_t __fastcall worldLoadDetour(uint32_t ecx, uint32_t edx) {
     g_world_load_depth++;
-    if (g_replaying) LOG("netplay: the client loads the world (map %u)", rd<uint32_t>(0x88262c));
+    if (g_replaying) step("the client loads the world (map %u)", rd<uint32_t>(0x88262c));
     uint32_t r = o_world_load(ecx, edx);
     g_world_load_depth--;
-    if (g_replaying) LOG("netplay: world load done (%u replay frames waited)", g_nested_frames);
+    if (g_replaying) step("world load done (%u replay frames waited)", g_nested_frames);
     return r;
 }
 
@@ -3406,6 +3517,7 @@ bool install() {
     if (!ok) return false;
     // Watch replays only (they pass through otherwise): the paused clock, the freecam.
     if (!hook(ADDR_OS_TIME_REAL, &osTimeDetour, &o_ostime, "OsGetAsyncTimeMs (netplay clock)")) o_ostime = nullptr;
+    installPingClock();
     if (!hook(ADDR_CAMERA_UPDATE, &cameraDetour, &o_camera, "Camera update (netplay freecam)")) o_camera = nullptr;
     if (!hook(ADDR_WORLD_LOAD, &worldLoadDetour, &o_world_load, "World load (netplay)")) o_world_load = nullptr;
     // 0.9.68: leaving a watch replay skips one SavedVariables save (checked prologue).
@@ -3544,7 +3656,7 @@ void onSceneEnd() {
         ULONG size = 32768;
         SetThreadStackGuarantee(&size); // room for stackOverflowHandler's report
     }
-    g_virt_calls = 0; // the busy-wait guard counts per frame
+    g_virt.calls = 0; // the busy-wait guard counts per frame
     if (g_rec == REC_ON) recordFrame();
     if (g_state == WAITING) {
         if (!wow::isInGame() || fstats::loadingScreen()) {
@@ -3577,5 +3689,6 @@ void onSceneEnd() {
 
 bool installed() { return g_installed; }
 bool replaying() { return g_replaying; }
+void onWorldLeft() { worldLeftInReplay(); }
 
 } // namespace netrec

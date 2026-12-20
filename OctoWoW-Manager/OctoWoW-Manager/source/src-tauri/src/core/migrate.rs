@@ -1,6 +1,6 @@
 //! Imports settings from v2.6's `octowow_config.json`.
 
-use crate::config::{GameModMeta, GpuType, PluginSource, Settings};
+use crate::config::{GameModMeta, GpuType, Settings};
 use serde_json::Value;
 use std::path::Path;
 
@@ -38,23 +38,11 @@ pub fn import_v26(path: &Path, current: &Settings) -> Result<Imported, String> {
     if let Some(m) = v.get("custom_plugins") {
         s.custom_plugins.extend(bools(m));
     }
-    if let Some(m) = v.get("plugin_sources").and_then(Value::as_object) {
-        for (k, src) in m {
-            s.plugin_sources.insert(k.clone(), if src.as_str().is_some_and(|x| x.starts_with("Latest")) { PluginSource::Latest } else { PluginSource::Recommended });
-        }
-    }
     if let Some(m) = v.get("game_mods_meta").and_then(Value::as_object) {
         for (k, meta) in m {
             let title = meta.get("title").and_then(str_of).unwrap_or_default();
             let description = meta.get("desc").or_else(|| meta.get("description")).and_then(str_of).unwrap_or_default();
             s.game_mods_meta.insert(k.clone(), GameModMeta { title, description });
-        }
-    }
-    if let Some(list) = v.get("tracked_addons").and_then(Value::as_array) {
-        for url in list.iter().filter_map(Value::as_str) {
-            if !s.tracked_addons.iter().any(|u| u.eq_ignore_ascii_case(url)) {
-                s.tracked_addons.push(url.to_string());
-            }
         }
     }
     if let Some(t) = v.get("tweaks") {
@@ -88,11 +76,10 @@ pub fn import_v26(path: &Path, current: &Settings) -> Result<Imported, String> {
     }
     s.pending_apply = true;
     let summary = format!(
-        "Imported game folder, tweaks, {} plugins, {} custom DLLs, {} mod descriptions and {} tracked addons",
+        "Imported game folder, tweaks, {} plugins, {} custom DLLs, {} mod descriptions",
         s.plugins.len(),
         s.custom_plugins.len(),
-        s.game_mods_meta.len(),
-        s.tracked_addons.len()
+        s.game_mods_meta.len()
     );
     Ok(Imported { settings: s, client_hash: v.get("client_hash").and_then(str_of), summary })
 }
@@ -124,7 +111,6 @@ mod tests {
         assert_eq!(s.gpu_type, GpuType::Amd);
         assert!(!s.install_autologin);
         assert_eq!(s.plugins.get("nampower.dll"), Some(&false));
-        assert_eq!(s.plugin_sources.get("ClassicAPI.dll"), Some(&PluginSource::Latest));
         assert_eq!(s.game_mods_meta["patch-Z.mpq"].description, "Nice");
         assert_eq!((s.tweaks.farclip, s.tweaks.aspect_ratio.as_str(), s.tweaks.quickloot), (1200, "21:9", false));
         assert_eq!(got.client_hash.as_deref(), Some("abc"));

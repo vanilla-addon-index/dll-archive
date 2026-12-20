@@ -1,6 +1,9 @@
 //! Curated visual/audio packages. Only known paths are installed; unknown files
 //! are backed up and restored when a loose sound replacement is disabled.
-use super::{repair_bot, util::{get_bytes, http}};
+use super::{
+    repair_bot,
+    util::{get_bytes, http},
+};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{collections::BTreeMap, io::Read, path::Path};
@@ -53,6 +56,8 @@ fn digest(bytes: &[u8]) -> String {
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Receipt {
+    #[serde(default)]
+    original_digest: Option<String>,
     revision: String,
     enabled: bool,
     files: BTreeMap<String, String>,
@@ -77,9 +82,12 @@ fn safe(m: &ModInfo, p: &str) -> bool {
             p.starts_with("Sound/")
         }
 }
-fn secure(root: &Path, p: &str) -> Result<(), String> {
+pub(super) fn secure(root: &Path, p: &str) -> Result<(), String> {
     let mut path = root.to_path_buf();
     for part in p.split('/') {
+        if part.is_empty() || part.contains([':', '\\']) || matches!(part, "." | "..") {
+            return Err("Invalid relative path".into());
+        }
         path.push(part);
         if let Ok(meta) = std::fs::symlink_metadata(&path) {
             #[cfg(windows)]
@@ -200,13 +208,20 @@ async fn check_one(root: &Path, m: &ModInfo, online: bool) -> ModStatus {
             None => "Available to install offline".into(),
             Some(receipt) => match repair_bot_revision(root) {
                 Ok(revision) => {
-                    let path = if enabled { m.file.to_string() } else { format!("{}.disabled", m.file) };
+                    let path = if enabled {
+                        m.file.to_string()
+                    } else {
+                        format!("{}.disabled", m.file)
+                    };
                     s.update_available = revision != receipt.revision
-                        || std::fs::read(root.join(path)).ok().is_none_or(|data| {
-                            receipt.files.get(m.file) != Some(&digest(&data))
-                        });
-                    if s.update_available { "Client or patch changed; update to regenerate".into() }
-                    else { "Up to date".into() }
+                        || std::fs::read(root.join(path))
+                            .ok()
+                            .is_none_or(|data| receipt.files.get(m.file) != Some(&digest(&data)));
+                    if s.update_available {
+                        "Client or patch changed; update to regenerate".into()
+                    } else {
+                        "Up to date".into()
+                    }
                 }
                 Err(error) => format!("Update check unavailable: {error}"),
             },
@@ -338,7 +353,10 @@ async fn check_one(root: &Path, m: &ModInfo, online: bool) -> ModStatus {
     s
 }
 /// All mutations are renames, rolled back in reverse order on failure.
-fn moves(root: &Path, ops: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), String> {
+pub(super) fn moves(
+    root: &Path,
+    ops: &[(std::path::PathBuf, std::path::PathBuf)],
+) -> Result<(), String> {
     let mut done: Vec<&(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
     for op in ops {
         for p in [&op.0, &op.1] {
@@ -352,6 +370,12 @@ fn moves(root: &Path, ops: &[(std::path::PathBuf, std::path::PathBuf)]) -> Resul
         let result = (|| {
             if let Some(p) = op.1.parent() {
                 std::fs::create_dir_all(p)?;
+            }
+            if op.1.try_exists()? {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("{} already exists", op.1.display()),
+                ));
             }
             std::fs::rename(&op.0, &op.1)
         })();
@@ -371,7 +395,15 @@ fn moves(root: &Path, ops: &[(std::path::PathBuf, std::path::PathBuf)]) -> Resul
     }
     Ok(())
 }
-pub async fn install(root: &Path, id: &str) -> Result<(), String> {
+#[cfg(test)]
+async fn install(root: &Path, id: &str) -> Result<(), String> {
+    install_with_progress(root, id, &|_, _, _| {}).await
+}
+pub async fn install_with_progress(
+    root: &Path,
+    id: &str,
+    progress: super::util::Progress<'_>,
+) -> Result<(), String> {
     let m = find(id)?;
     secure(root, ".octowow-mods")?;
     let previous = read_receipt(root, &m);
@@ -401,7 +433,7 @@ pub async fn install(root: &Path, id: &str) -> Result<(), String> {
                 if rev.is_empty() { m.branch } else { &rev }
             )
         };
-        let data = get_bytes(&url).await?;
+        let data = super::util::transfer(&url, m.file, progress).await?;
         if data.get(..4) != Some(&b"MPQ\x1a"[..]) {
             return Err("Download is not an MPQ archive; existing file kept".into());
         }
@@ -413,7 +445,12 @@ pub async fn install(root: &Path, id: &str) -> Result<(), String> {
         if rev.is_empty() {
             return Err("Couldn't determine sound pack revision".into());
         }
-        let data = get_bytes(&format!("https://codeload.github.com/{}/zip/{rev}", m.repo)).await?;
+        let data = super::util::transfer(
+            &format!("https://codeload.github.com/{}/zip/{rev}", m.repo),
+            m.title,
+            progress,
+        )
+        .await?;
         let mut zip =
             zip::ZipArchive::new(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
         for i in 0..zip.len() {
@@ -453,6 +490,7 @@ pub async fn install(root: &Path, id: &str) -> Result<(), String> {
     std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
     let stage = super::util::scratch_dir(&state, "install")?;
     let mut receipt = Receipt {
+        original_digest: previous.as_ref().and_then(|r| r.original_digest.clone()),
         revision: rev,
         enabled: previous.as_ref().map(|r| r.enabled).unwrap_or_else(|| {
             m.file.is_empty()
@@ -462,6 +500,17 @@ pub async fn install(root: &Path, id: &str) -> Result<(), String> {
         files: BTreeMap::new(),
     };
     let mut ops = Vec::new();
+    for other in catalog().into_iter().filter(|other| other.id != m.id) {
+        if let Some(existing) = read_receipt(root, &other) {
+            if let Some(name) = existing
+                .files
+                .keys()
+                .find(|name| files.keys().any(|key| key.eq_ignore_ascii_case(name)))
+            {
+                return Err(format!("Conflict: {} also uses {name}.", other.title));
+            }
+        }
+    }
     for (p, bytes) in &files {
         if !safe(&m, p) {
             return Err("Unsafe mod path".into());
@@ -473,14 +522,41 @@ pub async fn install(root: &Path, id: &str) -> Result<(), String> {
             root.join(format!("{p}.disabled"))
         };
         secure(root, &format!("{p}.disabled"))?;
+        if !m.file.is_empty()
+            && root.join(p).exists()
+            && root.join(format!("{p}.disabled")).exists()
+            && (receipt.enabled
+                || receipt.original_digest
+                    != Some(digest(
+                        &std::fs::read(root.join(p)).map_err(|e| e.to_string())?,
+                    )))
+        {
+            return Err(format!(
+                "Conflict: both enabled and disabled copies of {p} exist."
+            ));
+        }
         let tmp = stage.join("new").join(p);
         std::fs::create_dir_all(tmp.parent().unwrap()).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
         let known = previous.as_ref().is_some_and(|r| r.files.contains_key(p));
+        if known
+            && target.exists()
+            && m.id != "patch-o"
+            && previous.as_ref().and_then(|r| r.files.get(p))
+                != Some(&digest(&std::fs::read(&target).map_err(|e| e.to_string())?))
+        {
+            return Err(format!(
+                "Conflict: {p} was changed outside Manager. Back it up and move it first."
+            ));
+        }
         if target.exists() {
             let backup = if known {
                 stage.join("old").join(p)
             } else {
+                if !m.file.is_empty() {
+                    receipt.original_digest =
+                        Some(digest(&std::fs::read(&target).map_err(|e| e.to_string())?));
+                }
                 state.join("original").join(p)
             };
             if backup.exists() {
@@ -536,7 +612,9 @@ fn require_empty_patch_slot(root: &Path, m: &ModInfo) -> Result<(), String> {
     secure(root, "Data")?;
     let slot = m.file.rsplit('/').next().unwrap_or(m.file);
     let disabled = format!("{slot}.disabled");
-    for entry in std::fs::read_dir(root.join("Data")).map_err(|e| format!("Couldn't read Data: {e}"))? {
+    for entry in
+        std::fs::read_dir(root.join("Data")).map_err(|e| format!("Couldn't read Data: {e}"))?
+    {
         let name = entry.map_err(|e| e.to_string())?.file_name();
         let name = name.to_string_lossy();
         if name.eq_ignore_ascii_case(slot) || name.eq_ignore_ascii_case(&disabled) {
@@ -553,7 +631,9 @@ fn repair_bot_revision(root: &Path) -> Result<String, String> {
 
 pub fn check_repair_bot_before_launch(root: &Path) -> Result<(), String> {
     let m = find(MUTE_REPAIR_BOT_ID)?;
-    let Some(receipt) = read_receipt(root, &m) else { return Ok(()) };
+    let Some(receipt) = read_receipt(root, &m) else {
+        return Ok(());
+    };
     if !receipt.enabled || !root.join(m.file).is_file() {
         return Ok(());
     }
@@ -603,6 +683,13 @@ pub fn toggle(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
         }
         let original = state.join("original").join(p);
         if enabled {
+            if on.exists()
+                && !m.file.is_empty()
+                && r.original_digest
+                    != Some(digest(&std::fs::read(&on).map_err(|e| e.to_string())?))
+            {
+                return Err(format!("{} is occupied by another patch", m.file));
+            }
             if on.exists() {
                 if original.exists() {
                     return Err(format!("Conflicting backup for {p}"));
@@ -616,6 +703,11 @@ pub fn toggle(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
             }
             ops.push((on.clone(), off));
             if original.exists() {
+                if !m.file.is_empty() {
+                    r.original_digest = Some(digest(
+                        &std::fs::read(&original).map_err(|e| e.to_string())?,
+                    ));
+                }
                 ops.push((original, on));
             }
         }
@@ -689,7 +781,10 @@ mod tests {
         install(&root, m.id).await.unwrap();
         toggle(&root, m.id, true).unwrap();
         assert!(check_repair_bot_before_launch(&root).is_ok());
-        assert_eq!(std::fs::read(data.join("patch-X.mpq")).unwrap(), MUTE_BILLY_MPQ);
+        assert_eq!(
+            std::fs::read(data.join("patch-X.mpq")).unwrap(),
+            MUTE_BILLY_MPQ
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -752,7 +847,7 @@ mod tests {
             for (i, (code, body)) in replies.into_iter().enumerate() {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut request = [0u8; 4096];
-                stream.read(&mut request).unwrap();
+                assert!(stream.read(&mut request).unwrap() > 0, "client closed before sending a request");
                 write!(stream,"HTTP/1.1 {code} test\r\nContent-Length: {}\r\nETag: changing-{i}\r\nConnection: close\r\n\r\n",body.len()).unwrap();
                 stream.write_all(body).unwrap();
             }
@@ -764,6 +859,7 @@ mod tests {
         let state = root.join(".octowow-mods/patch-o");
         std::fs::create_dir_all(&state).unwrap();
         let receipt = Receipt {
+            original_digest: None,
             revision: "legacy-etag:9357816".into(),
             enabled: true,
             files: BTreeMap::from([("Data/patch-O.mpq".into(), digest(same))]),
@@ -836,6 +932,7 @@ mod tests {
         std::fs::write(state.join("original").join(p), b"original").unwrap();
         std::fs::write(root.join(p), b"replacement").unwrap();
         let r = Receipt {
+            original_digest: None,
             revision: "test".into(),
             enabled: true,
             files: BTreeMap::from([(p.into(), digest(b"replacement"))]),
@@ -849,6 +946,31 @@ mod tests {
         assert!(toggle(&root, m.id, false).is_err());
         assert!(!safe(&m, "Sound/../WoW.exe"));
         assert!(!safe(&m, "Data/patch-O.mpq"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn tracked_patch_can_displace_its_original_but_not_a_new_user_copy() {
+        let root = super::super::util::scratch_dir(&std::env::temp_dir(), "patch-slot").unwrap();
+        let m = find("night-sky").unwrap();
+        let state = root.join(".octowow-mods").join(m.id);
+        std::fs::create_dir_all(state.join("original/Data")).unwrap();
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        std::fs::write(state.join("original").join(m.file), b"old").unwrap();
+        std::fs::write(root.join(m.file), b"managed").unwrap();
+        let r = Receipt {
+            revision: "test".into(),
+            enabled: true,
+            files: BTreeMap::from([(m.file.into(), digest(b"managed"))]),
+            ..Default::default()
+        };
+        std::fs::write(state.join("receipt.json"), serde_json::to_vec(&r).unwrap()).unwrap();
+        toggle(&root, m.id, false).unwrap();
+        assert_eq!(std::fs::read(root.join(m.file)).unwrap(), b"old");
+        toggle(&root, m.id, true).unwrap();
+        toggle(&root, m.id, false).unwrap();
+        std::fs::write(root.join(m.file), b"custom").unwrap();
+        assert!(toggle(&root, m.id, true).is_err());
+        assert_eq!(std::fs::read(root.join(m.file)).unwrap(), b"custom");
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]

@@ -2,12 +2,10 @@
 //! thread (scans), as an async command (network), or as a background job
 //! (returns a job id immediately and streams progress).
 
-mod addons;
 mod client;
 mod game;
 mod mods;
 
-pub use addons::*;
 pub use client::*;
 pub use game::*;
 pub use mods::*;

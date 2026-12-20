@@ -9,7 +9,7 @@
     "url": "https://github.com/Raz0r1337/dxvk",
     "api": "https://api.github.com/repos/Raz0r1337/dxvk"
   },
-  "commit": "6599c2dd22cd9b2855069089b0b16c223678894d",
+  "commit": "f14db6142d6dd5f05cca3b534125d5d060c2ed8f",
   "sourceFiles": {
     ".github/ISSUE_TEMPLATE/bug_report.yml": {
       "sha256": "454c3c31a5a1831fe2035e0873bd60393e097f3cad5843f06379abcf2595ce93",
@@ -2840,8 +2840,8 @@
       "bytes": 3824
     },
     "src/dxvk/dxvk_swapchain_blitter.cpp": {
-      "sha256": "18c9f795196bb2a75e111faba548150e9275697a2cf12fec18de92dae5fe27b5",
-      "bytes": 31981
+      "sha256": "52ea06f9632937f579d38c3f52fe9841f89df26089218af4415ae2112373c501",
+      "bytes": 31978
     },
     "src/dxvk/dxvk_swapchain_blitter.h": {
       "sha256": "0f43f1ddf310d89189d921a2560eb5179b3dff7ac3918ef1c92512934cf0bdba",

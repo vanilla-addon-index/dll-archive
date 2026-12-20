@@ -877,7 +877,13 @@ int __fastcall luaThreads(lua_State L) {
 
 } // namespace
 
-bool m2AnimLodOn() { return g_on || (g_want && !g_failed); }
+bool m2AnimLodOn() {
+    if (g_on || (g_want && !g_failed)) return true;
+    // 1.2: ducielperf.cfg is read and the call sites installed at the first frames
+    // (m2AnimLodOnSceneEnd); until then, what the file says. The info log's settings line,
+    // written at the DLL load, read "m2animlod=0 (saved 1, restart needed)" at every start.
+    return !g_configRead && !g_failed && config_int("m2animlod", 1) != 0;
+}
 
 bool setM2AnimLod(bool on) {
     if (!on) {

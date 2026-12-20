@@ -211,4 +211,69 @@ inline bool parseShapePath(const char *rest, ringmodel::ShapeSpec *s) {
     return normalizeSpec(n) && sameSpec(n, *s);
 }
 
+// --- 1.2: the icon melted in a ground shape (ShapeSpec::icon) ---------------------------
+// Kept out of the file name (the flat shape has none): iconKey goes in the fits' key.
+
+constexpr float ICON_FADE_PART = 0.3f;   // iconFade when not given, of the radius of the icon seen
+constexpr float ICON_REFACE_DEG = 15.0f; // an update leaves an icon turned less than this from where it would face
+
+// v in lo..hi; lo for a NaN.
+inline float within(float v, float lo, float hi) { return v >= lo ? (v <= hi ? v : hi) : lo; }
+// Whole degrees in 0..359; 0 for a NaN.
+inline float wholeDegrees(float v) {
+    if (!(fabsf(v) < 1e6f)) return 0;
+    const int d = (int)floorf(v + 0.5f) % 360;
+    return (float)(d < 0 ? d + 360 : d);
+}
+
+// After normalizeSpec (the fade comes from the shape's size). An icon that shows nothing: none,
+// every field 0, so the spec is that of the shape alone. iconFade < 0: not given.
+inline void normalizeIcon(ringmodel::ShapeSpec &s) {
+    s.icon[sizeof s.icon - 1] = 0;
+    s.iconAlpha = unbyte(within(s.iconAlpha, 0, 1));
+    if (!s.icon[0] || s.iconAlpha <= 0) {
+        memset(s.icon, 0, sizeof s.icon);
+        s.iconSize = s.iconAlpha = s.iconFade = s.iconTurn = s.iconRotation = s.iconR = s.iconG = s.iconB = 0;
+        s.iconAdd = s.iconFace = false;
+        return;
+    }
+    s.iconSize = (float)(int)(within(s.iconSize, 0.1f, 3) * 100.0f + 0.5f) / 100.0f;
+    float cx, r;
+    ringmodel::iconCircle(s, &cx, &r);
+    if (s.iconFade < 0) s.iconFade = r * fminf(s.iconSize, 1) * ICON_FADE_PART;
+    s.iconFade = tenth(within(s.iconFade, 0.1f, MAX_SIZE));
+    s.iconTurn = wholeDegrees(s.iconTurn);
+    s.iconRotation = wholeDegrees(s.iconRotation);
+    s.iconR = unbyte(within(s.iconR, 0, 1)), s.iconG = unbyte(within(s.iconG, 0, 1)), s.iconB = unbyte(within(s.iconB, 0, 1));
+}
+
+// iconTurn of an iconFace icon seen along (dx, dy) (from the camera to the shape's point, world)
+// on a shape drawn turned by `facing` (radians): its top away from the camera, plus iconRotation.
+// Right above or under the camera: iconRotation alone.
+inline float faceTurn(const ringmodel::ShapeSpec &s, float dx, float dy, float facing) {
+    if (!(fabsf(dx) + fabsf(dy) > 0.1f)) return s.iconRotation;
+    return wholeDegrees((atan2f(dy, dx) - facing) * 57.29578f - s.rot + s.iconRotation);
+}
+
+// An update of a shape: does its icon stay turned as it is? (asked the same, and it would turn
+// by less than ICON_REFACE_DEG: an addon updating a colour does not make it twitch, and the same
+// spec again changes nothing while the camera stays about where it was)
+inline bool keepsTurn(const ringmodel::ShapeSpec &was, const ringmodel::ShapeSpec &now) {
+    return ringmodel::hasIcon(was) && ringmodel::hasIcon(now) && was.iconFace && now.iconFace &&
+           was.iconRotation == now.iconRotation && fabsf(remainderf(now.iconTurn - was.iconTurn, 360.0f)) < ICON_REFACE_DEG;
+}
+
+// "|I<hash>" of the icon, "" without one (the key is then the same as before icons).
+inline void iconKey(char *out, size_t n, const ringmodel::ShapeSpec &s) {
+    if (n) out[0] = 0;
+    if (!ringmodel::hasIcon(s)) return;
+    char v[96];
+    snprintf(v, sizeof v, "|%.2f|%.3f|%.1f|%.0f|%.3f,%.3f,%.3f|%d", (double)s.iconSize, (double)s.iconAlpha, (double)s.iconFade,
+             (double)s.iconTurn, (double)s.iconR, (double)s.iconG, (double)s.iconB, s.iconAdd ? 1 : 0);
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (const char *p : {(const char *)s.icon, (const char *)v})
+        for (; *p; p++) h = (h ^ (uint8_t)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p)) * 0x100000001B3ull;
+    snprintf(out, n, "|I%016llX", (unsigned long long)h);
+}
+
 } // namespace shapepath

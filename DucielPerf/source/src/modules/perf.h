@@ -23,7 +23,8 @@ struct Switch {
 extern Switch g_sw_inflate, g_sw_filecache, g_sw_strings, g_sw_svwrite, g_sw_framelevel, g_sw_loadsleep,
     g_sw_loadwait, g_sw_layoutqueue, g_sw_rostercoalesce, g_sw_wmosort, g_sw_chunkthrottle, g_sw_chunkcull,
     g_sw_methodcache, g_sw_strlit, g_sw_weakfix, g_sw_allocidx, g_sw_walkskip, g_sw_loadbar, g_sw_luacache,
-    g_sw_scripttime, g_sw_uimerge, g_sw_mousepick, g_sw_visibleitem, g_sw_heallog, g_sw_luavm, g_sw_luahget;
+    g_sw_scripttime, g_sw_uimerge, g_sw_mousepick, g_sw_visibleitem, g_sw_heallog, g_sw_luavm, g_sw_luahget,
+    g_sw_ptrcheck;
 
 void registerLua(); // perf.cpp: every part's Lua functions, at each new in-game Lua state
 
@@ -167,6 +168,12 @@ void eventCoalesceNewState();   // a /reload stops /dperf events (report to the 
 void registerEventCoalesceLua();
 extern volatile bool g_eventStatsOn; // /dperf events measuring
 void eventStatsSignal(uint32_t id);  // one dispatcher call of event `id` (not a coalesced drop)
+
+// --- perf_ptrcheck.cpp: nampower's pointer checks without VirtualQuery (np_ptrcheck) ------
+bool installPtrCheck();
+void ptrCheckOnSceneEnd();          // first frame: nampower loaded after ducielperf
+void ptrCheckRemove();              // DLL unload: nampower's import as it was
+void ptrCheckLog(const char *when); // ducielperf.log, ducielperf_info.log: checks since the last call
 
 // --- perf_visibleitem.cpp: others' visible item changes skip your inventory UI refresh -----
 bool installVisibleItem();

@@ -7,10 +7,29 @@ use std::path::Path;
 
 /// Stock 1.12 archives that are never shown as mods.
 const BASE_MPQS: &[&str] = &[
-    "backup.mpq", "base.mpq", "dbc.mpq", "fonts.mpq", "interface.mpq", "misc.mpq",
-    "model.mpq", "patch.mpq", "patch-1.mpq", "patch-2.mpq", "patch-3.mpq", "patch-4.mpq",
-    "patch-5.mpq", "patch-6.mpq", "patch-7.mpq", "patch-8.mpq", "patch-9.mpq", "patch-a.mpq",
-    "sound.mpq", "speech.mpq", "terrain.mpq", "texture.mpq", "wmo.mpq",
+    "backup.mpq",
+    "base.mpq",
+    "dbc.mpq",
+    "fonts.mpq",
+    "interface.mpq",
+    "misc.mpq",
+    "model.mpq",
+    "patch.mpq",
+    "patch-1.mpq",
+    "patch-2.mpq",
+    "patch-3.mpq",
+    "patch-4.mpq",
+    "patch-5.mpq",
+    "patch-6.mpq",
+    "patch-7.mpq",
+    "patch-8.mpq",
+    "patch-9.mpq",
+    "patch-a.mpq",
+    "sound.mpq",
+    "speech.mpq",
+    "terrain.mpq",
+    "texture.mpq",
+    "wmo.mpq",
 ];
 
 #[derive(Serialize)]
@@ -34,7 +53,9 @@ fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {
         return Err(format!("Invalid file name '{name}'"));
     }
-    if is_base_archive(name.trim_end_matches(".disabled")) {
+    let lower = name.to_ascii_lowercase();
+    let base = lower.strip_suffix(".disabled").unwrap_or(&lower);
+    if !base.ends_with(".mpq") || is_base_archive(base) {
         return Err(format!("{name} is a stock client archive and can't be managed here"));
     }
     Ok(())
@@ -47,21 +68,35 @@ pub fn set_enabled(wow_dir: &Path, base_name: &str, enabled: bool) -> Result<(),
     let (on, off) = (data.join(base_name), data.join(format!("{base_name}.disabled")));
     let (from, to) = if enabled { (off, on) } else { (on, off) };
     if !from.exists() {
-        return if to.exists() { Ok(()) } else { Err(format!("{base_name} is no longer in your Data folder")) };
+        return if to.exists() {
+            Ok(())
+        } else {
+            Err(format!("{base_name} is no longer in your Data folder"))
+        };
+    }
+    if to.exists() || super::mod_catalog::is_managed_mpq(wow_dir, base_name) {
+        return Err(format!(
+            "Conflict: {base_name} already has another copy or is managed by Custom Patches."
+        ));
     }
     std::fs::rename(&from, &to).map_err(|e| format!("Couldn't toggle {base_name} (is the game running?): {e}"))
 }
 
 pub fn delete(wow_dir: &Path, file_name: &str) -> Result<(), String> {
     check_name(file_name)?;
+    if super::mod_catalog::is_managed_mpq(wow_dir, file_name.trim_end_matches(".disabled")) {
+        return Err("Use the catalog to manage this patch".into());
+    }
     let path = wow_dir.join("Data").join(file_name);
     std::fs::remove_file(&path).map_err(|e| format!("Couldn't delete {file_name} (is the game running?): {e}"))
 }
 
-/// Copies an .mpq into `Data/` (enabled). Replaces an existing patch of the
-/// same name, including a disabled copy. Returns the installed file name.
+/// Copies an .mpq into `Data/` (enabled). Protect existing patch slots. Returns the installed file name.
 pub fn install(wow_dir: &Path, src: &Path) -> Result<String, String> {
-    let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("Not a file")?;
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or("Not a file")?;
     if !name.to_ascii_lowercase().ends_with(".mpq") {
         return Err(format!("{name} is not an .mpq file"));
     }
@@ -71,11 +106,21 @@ pub fn install(wow_dir: &Path, src: &Path) -> Result<String, String> {
         return Err("Your game folder has no Data folder".into());
     }
     let dest = data.join(&name);
-    let same_file = std::fs::canonicalize(src).ok().zip(std::fs::canonicalize(&dest).ok()).is_some_and(|(a, b)| a == b);
+    let same_file = std::fs::canonicalize(src)
+        .ok()
+        .zip(std::fs::canonicalize(&dest).ok())
+        .is_some_and(|(a, b)| a == b);
+    if super::mod_catalog::is_managed_mpq(wow_dir, &name)
+        || (!same_file && dest.exists())
+        || data.join(format!("{name}.disabled")).exists()
+    {
+        return Err(format!(
+            "Conflict: {name} already occupies this patch slot. Choose a different filename."
+        ));
+    }
     if !same_file {
         std::fs::copy(src, &dest).map_err(|e| format!("Couldn't copy {name}: {e}"))?;
     }
-    let _ = std::fs::remove_file(data.join(format!("{name}.disabled")));
     Ok(name)
 }
 
@@ -95,7 +140,9 @@ pub fn scan(wow_dir: &Path, meta: &BTreeMap<String, GameModMeta>) -> std::io::Re
             continue;
         }
         // Catalog-managed patches must use the transactional catalog toggle.
-        if super::mod_catalog::is_managed_mpq(wow_dir, &base_name) { continue; }
+        if super::mod_catalog::is_managed_mpq(wow_dir, &base_name) {
+            continue;
+        }
         let m = meta.get(&base_name).cloned().unwrap_or_default();
         out.push(MpqEntry {
             title: if m.title.is_empty() { base_name.clone() } else { m.title },
@@ -131,9 +178,17 @@ mod tests {
         set_enabled(&root, "patch-Z.mpq", false).unwrap();
         assert!(root.join("Data/patch-Z.mpq.disabled").is_file());
         assert!(!scan(&root, &BTreeMap::new()).unwrap()[0].enabled);
+        assert!(install(&root, &src).is_err());
+        std::fs::write(root.join("Data/patch-Z.mpq"), b"manual").unwrap();
+        assert!(set_enabled(&root, "patch-Z.mpq", true).is_err());
+        assert_eq!(std::fs::read(root.join("Data/patch-Z.mpq")).unwrap(), b"manual");
+        std::fs::remove_file(root.join("Data/patch-Z.mpq")).unwrap();
         set_enabled(&root, "patch-Z.mpq", true).unwrap();
 
-        assert!(set_enabled(&root, "patch.MPQ", false).is_err(), "stock archives are protected");
+        assert!(
+            set_enabled(&root, "patch.MPQ", false).is_err(),
+            "stock archives are protected"
+        );
         assert!(delete(&root, "../patch-Z.mpq").is_err());
         delete(&root, "patch-Z.mpq").unwrap();
         assert!(scan(&root, &BTreeMap::new()).unwrap().is_empty());

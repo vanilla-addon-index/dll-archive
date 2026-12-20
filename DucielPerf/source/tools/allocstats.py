@@ -62,7 +62,9 @@ def parse(paths, args):
                         yield cur
                     cur = None
                     m = HEADER.match(line)
-                    if not m:  # e.g. "allocation totals for this session"
+                    # not a report (e.g. "allocation totals for this session"), or one written during a
+                    # freeze (1.2): no allocations in it, and the frame's own report follows
+                    if not m or "(still frozen" in line:
                         continue
                     stamp = m.group(1) + "T" + m.group(2)
                     if args.since and stamp < args.since:

@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.0.6 — 2026-12-19
+
+### Game Settings and Apply Changes
+
+- Review settings and queued DLL updates in **Pending Changes** before applying them. Edits made during Apply stay pending for the next run.
+- **Apply Changes** prepares files before replacing them and rolls back failed file moves. The Manager prevents conflicting operations and keeps each job tied to the game folder you selected.
+- **Restore Previous Apply** lets you undo the last Apply once per game folder. Restore stops if you’ve edited the affected files since then.
+- Your custom `dxvk.conf` and modified companion addons are preserved. Use **Restore DXVK Defaults** to reset the configuration on the next Apply.
+
+### Client Mods
+
+- **Check DLL Updates** now shares and caches release information without downloading DLLs. Queue individual updates or choose **Update All**, then click **Apply Changes**. **Reinstall** is available when the Manager can’t verify an installed version.
+- **UnitXP SP3** uses the settings built into the brues-code DLL. Open them with `/unitxp`. The Manager leaves any existing `UnitXP_SP3_Addon` folder untouched.
+- **DucielPerf** now installs and checks for updates through [git.duciel.dev](https://git.duciel.dev/duciel/DucielPerf/releases).
+- On Windows, a dismissible notice names DLLs that Microsoft Defender removed or quarantined from the game folder if they’re still missing.
+
+### Custom Patches and Game Updates
+
+- **Custom Patches** checks for conflicting files before replacing or restoring patches.
+- **Game Updates** shows download progress and lets you copy diagnostics for troubleshooting. Manager update checks now use [OEVG’s Gitea releases](https://octowow.st/git/OEVG/OctoWoW-Manager/releases).
+- Removed the unused addon manager backend and its Git dependencies.
+
 ## 3.0.5 — 2026-12-04
 
 - **Nampower** now downloads through [Latest (brues-code)](https://github.com/brues-code/nampower/releases), replacing the bundled 4.6.1 build. Nampower 5 includes NampowerSettings. After a successful upgrade, **Apply Changes** backs up the previous manager-supplied addon and preserves customized copies.

@@ -397,6 +397,57 @@ if type(ActionButton_UpdateHotkeys) == "function" then
 end
 
 -- =============================================================================
+-- Escape keeps resurrections and summons (setting esc_requests, 1.2)
+-- =============================================================================
+-- The Escape key (ToggleGameMenu) first calls StaticPopup_EscapePressed, which
+-- cancels every shown popup with hideOnEscape: a resurrection is declined, and a
+-- summon's window is gone with no way to accept it. Here the popups below look
+-- as if they had no hideOnEscape while the game's function runs, and it answers
+-- for the others only: with nothing else to close, Escape goes on to the
+-- menus, the cast, the windows, the target and the game menu.
+-- The shared StaticPopupDialogs entries are never changed, and each frame gets
+-- its flag back at once, so the buttons, the time limit, addons that change
+-- these popups and switching the setting are not affected.
+-- Not covered: an addon with its own window for these requests, or one that
+-- replaces StaticPopup_EscapePressed after this one without calling it.
+
+do -- a block: the file is near Lua's 200 local variables
+    local escKept = {
+        -- The three resurrection requests of UIParent.lua (RESURRECT_REQUEST).
+        RESURRECT = true,
+        RESURRECT_NO_SICKNESS = true,
+        RESURRECT_NO_TIMER = true,
+        -- Battleground spirit healer: Escape does not refuse it, but closes the
+        -- countdown with its Cancel button.
+        AREA_SPIRIT_HEAL = true,
+        CONFIRM_SUMMON = true,
+    }
+
+    if type(StaticPopup_EscapePressed) == "function" then
+        local orig = StaticPopup_EscapePressed
+        StaticPopup_EscapePressed = function()
+            local kept
+            local v = DucielPerf_GetSetting("esc_requests")
+            if v == nil or v ~= 0 then
+                for i = 1, STATICPOPUP_NUMDIALOGS or 4 do
+                    local frame = getglobal("StaticPopup" .. i)
+                    if frame and frame.hideOnEscape and escKept[frame.which or ""] and frame:IsShown() then
+                        kept = kept or {}
+                        kept[frame] = frame.hideOnEscape
+                        frame.hideOnEscape = nil
+                    end
+                end
+            end
+            local closed = orig()
+            if kept then
+                for frame, flag in pairs(kept) do frame.hideOnEscape = flag end
+            end
+            return closed
+        end
+    end
+end
+
+-- =============================================================================
 -- World boss lockouts (setting worldboss, 1.0)
 -- =============================================================================
 -- OctoWoW locks a character out of a world boss until the weekly reset but only
@@ -1015,9 +1066,9 @@ end
 local CONTENT_W = WIDTH - 40 - 28 -- page width minus the scroll bar
 local INDENT = 24
 -- Settings shown under another one (an option of a feature), indented once more.
-local SUB = { solo_markers = 1, raid_icons_walls = 1, hitbox_circle = 1, models_addon_cap = 1, info_names = 1,
-    info_pc = 1, ft_mergeheals = 1, gcload_mb = 1, gcdefer_mb = 1, os_wsmin_mb = 1, wr_deep = 1, wr_m2 = 1,
-    watchdog_ms = 1 }
+local SUB = { solo_markers = 1, raid_icons_walls = 1, hitbox_circle = 1, circle_facing = 1, models_addon_cap = 1,
+    info_names = 1, info_pc = 1, ft_mergeheals = 1, gcload_mb = 1, gcdefer_mb = 1, os_wsmin_mb = 1, wr_deep = 1,
+    wr_m2 = 1, watchdog_ms = 1 }
 local GOLD = "|cffffd100"
 
 local expert = false -- Expert mode as last read (ui_expert)
@@ -1747,6 +1798,22 @@ local function updateStatus()
                 n.registered or 0, n.listings or 0, n.ms or 0))
         else
             add("Nested addon folders: " .. onOff(n.on) .. (n.on == 1 and " (packs are added at the next login)" or ""))
+        end
+    end
+    if DucielPerf_GetAddonCase then
+        local c = DucielPerf_GetAddonCase()
+        local fixed = {}
+        for i = 1, table.getn(c.list) do
+            if c.list[i].corrected == 1 then
+                table.insert(fixed, c.list[i].folder .. " -> " .. c.list[i].name)
+            end
+        end
+        if c.active == 1 then
+            add("Addon folders with the wrong case: " .. onOff(c.on) .. ", "
+                .. (table.getn(fixed) > 0 and table.concat(fixed, ", ") or "none"), table.getn(fixed) > 0)
+        else
+            add("Addon folders with the wrong case: " .. onOff(c.on)
+                .. (c.on == 1 and " (names are checked at the next login)" or ""))
         end
     end
     if DucielPerf_GetStringBufferStats then

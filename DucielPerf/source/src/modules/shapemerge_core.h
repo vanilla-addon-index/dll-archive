@@ -468,8 +468,21 @@ inline Result applySafe(ringmodel::Mesh &m, const ringmodel::Mesh &uncut, float 
                         float delta, float baked, const std::vector<Other> &others,
                         const ringmodel::ShapeSpec *spec = nullptr, const ringmodel::Outline *o = nullptr) {
     Result res = apply(m, ox, oy, oz, delta, baked, others);
-    if (spec && ringmodel::hasFadeIn(*spec) && !others.empty() && !res.full)
+    if (spec && ringmodel::hasFadeIn(*spec) && !others.empty() && !res.full) {
+        // 1.2: an icon keeps its own alpha: its triangles out of the fill for the fade, then back.
+        std::vector<uint16_t> icon;
+        if (ringmodel::hasIcon(*spec)) {
+            size_t n = 0;
+            for (size_t i = 0; i + 2 < m.fillEnd; i += 3)
+                if (ringmodel::iconVertex(m.v[m.t[i]])) icon.insert(icon.end(), &m.t[i], &m.t[i] + 3);
+                else std::copy(&m.t[i], &m.t[i] + 3, &m.t[n]), n += 3;
+            m.t.erase(m.t.begin() + (ptrdiff_t)n, m.t.begin() + (ptrdiff_t)m.fillEnd);
+            m.fillEnd = (uint32_t)n;
+        }
         fadeFill(m, *spec, o && !o->empty() ? o : nullptr, ox, oy, oz, delta, baked, others, res);
+        m.t.insert(m.t.begin() + (ptrdiff_t)m.fillEnd, icon.begin(), icon.end());
+        m.fillEnd += (uint32_t)icon.size();
+    }
     if (ringmodel::fileSafe(m) || !ringmodel::fileSafe(uncut)) return res;
     m.v.assign(uncut.v.begin(), uncut.v.end());
     m.t.assign(uncut.t.begin(), uncut.t.end());
@@ -485,6 +498,7 @@ inline void copyMesh(ringmodel::Mesh &dst, const ringmodel::Mesh &src) {
     dst.v.assign(src.v.begin(), src.v.end());
     dst.t.assign(src.t.begin(), src.t.end());
     dst.full = src.full, dst.fillEnd = src.fillEnd, dst.fillVerts = src.fillVerts, dst.lift = src.lift;
+    for (int i = 0; i < 3; i++) dst.is[i] = src.is[i], dst.it[i] = src.it[i];
 }
 
 // Do two shapes' areas maybe meet (bounding circles)?

@@ -17,47 +17,31 @@
 		<HitRectInsets>
 			<AbsInset left="0" right="0" top="0" bottom="15"/>
 		</HitRectInsets>
-		<Frames>
-			<Frame name="$parentButtonText" setAllPoints="true">
-				<Layers>
-					<Layer level="BORDER">
-						<FontString name="$parentName" inherits="GlueFontNormal" justifyH="LEFT">
-							<Anchors>
-								<Anchor point="TOPLEFT">
-									<Offset>
-										<AbsDimension x="0" y="-5"/>
-									</Offset>
-								</Anchor>
-							</Anchors>
-						</FontString>
-						<FontString name="$parentPassword" inherits="GlueFontHighlightSmall" justifyH="LEFT">
-							<Size>
-								<AbsDimension x="217" y="12"/>
-							</Size>
-							<Anchors>
-								<Anchor point="TOPLEFT" relativeTo="$parentName" relativePoint="BOTTOMLEFT">
-									<Offset>
-										<AbsDimension x="0" y="-1"/>
-									</Offset>
-								</Anchor>
-							</Anchors>
-						</FontString>
-						<FontString name="$parentCharacter" inherits="GlueFontDisableSmall" justifyH="LEFT">
-							<Size>
-								<AbsDimension x="217" y="16"/>
-							</Size>
-							<Anchors>
-								<Anchor point="TOPLEFT" relativeTo="$parentPassword" relativePoint="BOTTOMLEFT">
-									<Offset>
-										<AbsDimension x="0" y="-1"/>
-									</Offset>
-								</Anchor>
-							</Anchors>
-						</FontString>
-					</Layer>
-				</Layers>
-			</Frame>
-		</Frames>
+		<Layers>
+			<Layer level="BORDER">
+				<FontString name="$parentName" inherits="GlueFontNormal" justifyH="LEFT">
+					<Anchors>
+						<Anchor point="TOPLEFT">
+							<Offset>
+								<AbsDimension x="0" y="-5"/>
+							</Offset>
+						</Anchor>
+					</Anchors>
+				</FontString>
+				<FontString name="$parentLastLogin" inherits="GlueFontHighlightSmall" justifyH="LEFT">
+					<Size>
+						<AbsDimension x="217" y="12"/>
+					</Size>
+					<Anchors>
+						<Anchor point="TOPLEFT" relativeTo="$parentName" relativePoint="BOTTOMLEFT">
+							<Offset>
+								<AbsDimension x="0" y="-1"/>
+							</Offset>
+						</Anchor>
+					</Anchors>
+				</FontString>
+			</Layer>
+		</Layers>
 		<Scripts>
 			<OnClick>
 				AutologinAccountButton_OnClick();
@@ -166,18 +150,6 @@
 										<Anchor point="TOP">
 											<Offset>
 												<AbsDimension x="0" y="-10"/>
-											</Offset>
-										</Anchor>
-									</Anchors>
-								</FontString>
-								<FontString name="AutologinSizeWarning" inherits="GlueFontRedSmall" text="WARNING: Too many accounts. Changes won't be saved correctly.">
-									<Size>
-										<AbsDimension x="220" y="28"/>
-									</Size>
-									<Anchors>
-										<Anchor point="TOP" relativeTo="AutologinAccountsFrame" relativePoint="BOTTOM">
-											<Offset>
-												<AbsDimension x="0" y="4"/>
 											</Offset>
 										</Anchor>
 									</Anchors>

@@ -8,7 +8,8 @@
 // frame counter diskCheck and counts it under its folder (diskcheck_core.h).
 // At every login screen and new in-game Lua state Logs\ducielperf.log gets the
 // totals since the last one and the folders with the most checks, then the
-// tally starts over. Called from the main thread and the file loader thread:
+// tally starts over; Logs\ducielperf_info.log gets them as one line (1.2:
+// it keeps every session, ducielperf.log only the last process's). Called from the main thread and the file loader thread:
 // the tally is under a lock. The game's answer is never changed.
 #include <windows.h>
 
@@ -17,6 +18,7 @@
 #include "../core/core.h"
 #include "diskcheck_core.h"
 #include "framestats.h"
+#include "../core/infolog.h"
 #include "perf.h"
 #include "../core/timing.h"
 
@@ -28,6 +30,7 @@ constexpr uintptr_t ADDR_DISK_CHECK = 0x646D90;
 // push ebp; mov ebp,esp; sub esp,0x310; mov eax,[0xC53F14]
 const uint8_t k_prologue[] = {0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x10, 0x03, 0x00, 0x00, 0xA1, 0x14, 0x3F, 0xC5, 0x00};
 constexpr int TOP = 12; // folders logged
+constexpr int INFO_TOP = 6; // folders in the info log line (1.2)
 
 typedef int(__fastcall *DiskCheckFn)(const char *path, void *out);
 DiskCheckFn o_diskCheck;
@@ -58,13 +61,16 @@ int __fastcall diskCheckDetour(const char *path, void *out) {
 
 void diskCheckLog(const char *when) {
     if (!g_installed) return;
+    char info[400] = ""; // 1.2: the same, one line, for ducielperf_info.log (written outside the lock)
     AcquireSRWLockExclusive(&g_lock);
     if (g_tally.calls) {
         const diskcheck::Entry *top[TOP];
         int n = g_tally.top(top, TOP);
+        long skipped = walkSkipTake();
         LOG("perf: disk checks before %s: %u (%u found) in %.0f ms, %u folders%s; %ld folders skipped (walkskip)",
             when, g_tally.calls, g_tally.found, g_tally.ticks * g_ms_per_tick, g_tally.used,
-            g_tally.other ? " (more not tallied)" : "", walkSkipTake());
+            g_tally.other ? " (more not tallied)" : "", skipped);
+        diskcheck::formatInfoLine(g_tally, when, skipped, g_ms_per_tick, INFO_TOP, info, sizeof info);
         for (int i = 0; i < n; i++)
             LOG("perf:   %6u (%u found) %6.0f ms  %s", top[i]->calls, top[i]->found, top[i]->ticks * g_ms_per_tick,
                 top[i]->key);
@@ -72,6 +78,7 @@ void diskCheckLog(const char *when) {
     }
     g_tally.clear();
     ReleaseSRWLockExclusive(&g_lock);
+    if (info[0]) infolog::event("%s", info);
 }
 
 bool installDiskCheck() {

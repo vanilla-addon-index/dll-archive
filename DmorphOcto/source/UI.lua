@@ -21,13 +21,13 @@
 
 local M = DmorphOcto
 
-local W, H = 922, 534
+local W, H = 1002, 662
 local ART_W, ART_H, PLATE_H = 318, 383, 44
-local PAGE_X, PAGE_Y, PAGE_W, PAGE_H = 352, -74, 550, 382
-local ROW_HEIGHT, LIST_ROWS, LIST_WIDTH = 18, 15, 510
+local PAGE_X, PAGE_Y, PAGE_W, PAGE_H = 352, -232, 630, 382
+local ROW_HEIGHT, LIST_ROWS, LIST_WIDTH = 18, 15, 590
 -- Every list tab (2.21.0, user: "all tabs with lists should have this same
 -- layout"): the list on the left, a preview box on the right.
-local BOX_W, LIST_W = 178, 330
+local BOX_W, LIST_W = 178, 410
 local TILE_W, TILE_H, TILE_GAP, GRID_COLS = 128, 132, 6, 4
 -- ClassicAPI dresses at most 8 NPC preview models at a time, so 8 tiles.
 local PAGE_SIZE = 8
@@ -54,8 +54,8 @@ local SLOT_KEYS = {
 	[17] = "SecondaryHandSlot", [18] = "RangedSlot", [19] = "TabardSlot",
 }
 -- Paper-doll layout: slots down the left and right of the model.
-local LEFT_SLOTS = { 1, 3, 15, 5, 4, 19, 9 }
-local RIGHT_SLOTS = { 10, 6, 7, 8, 16, 17, 18 }
+local LEFT_SLOTS = { 1, 3, 15, 5, 4, 19 }
+local RIGHT_SLOTS = { 9, 10, 6, 7, 8 }
 
 -- Per race ID (DmorphOcto.RACES): the dress-up backdrop, and the male icon's
 -- cell { left, right, top } in the character-create race icons, from the
@@ -75,20 +75,31 @@ local KIND_NOTES = {
 	[1] = "No creature has this look, so it's named after its model file.",
 	[2] = "New in OctoWoW: a creature from Turtle WoW's database.",
 	[3] = "New in OctoWoW, named after its model file.",
-	[4] = "Ported from a later expansion: only on this PC (patch-Z.mpq), others see your own look.",
+	[4] = "Ported from a later expansion: needs the DMorph packs (Octo Installer), others without them see your own look.",
 }
 
+-- The top row, in order (3.0, user: "more professional, tidier"). A tab with `group` sits
+-- in a smaller row under its parent, shown while that group is open. `name` keeps
+-- the frame names of the old tab labels.
 local TABS = {
-	{ key = "models", text = "Models" },
-	{ key = "mounts", text = "Mounts" },
-	{ key = "favourites", text = "Favourites" },
-	{ key = "races", text = "Races" },
-	{ key = "glows", text = "Glows" },
-	{ key = "items", text = "Items" },
-	{ key = "slutmog", text = "Slutmog" },
+	{ key = "home", text = "My look", name = "Home" },
 	{ key = "sets", text = "Sets" },
-	{ key = "wardrobe", text = "Wardrobe" },
-	{ key = "weather", text = "Weather" },
+	{ key = "items", text = "Items" },
+	{ key = "slutmog", text = "Slutmog", group = "items" },
+	{ key = "extra", text = "Extras", name = "Extrawear" },
+	{ key = "glows", text = "Glows" },
+	{ key = "models", text = "Models" },
+	-- (16 Dec 2026, user: "a section for all our models we are making call it Upsi's Specials! next to the models tab")
+	{ key = "specials", text = "Upsi's Specials", name = "Specials" },
+	{ key = "races", text = "Races" },
+	{ key = "favourites", text = "Favourites", group = "models" },
+	{ key = "mounts", text = "Mounts" },
+	{ key = "wardrobe", text = "Loadouts", name = "Wardrobe" },
+	{ key = "triggers", text = "Triggers", group = "wardrobe" },
+	{ key = "weather", text = "World", name = "Weather" },
+	{ key = "pvp", text = "PvP", name = "PvP" },
+	{ key = "fun", text = "Fun", name = "Fun" },
+	{ key = "tricks", text = "Party tricks", name = "Tricks", group = "fun" },
 }
 local TAB_GAP = 3
 -- The gold star of the raid target icons marks favourites.
@@ -107,7 +118,7 @@ local ui = {
 -- Helpers of the preview boxes and the list tabs (one table: Lua 5.0 allows
 -- 200 locals in a chunk and 32 upvalues in a function).
 local P = {}
-local currentTab = "models"
+local currentTab = "home"
 local itemSlot = 1 -- the slot the Items tab is browsing
 local selectedOutfit
 local pendingDelete
@@ -198,28 +209,40 @@ end
 -- DMorph's purple (the project page's #b46bff) for what's picked and hovered,
 -- gold for what you have on, and Roboto once the client says it loaded.
 local C = {
-	bg = { 0.05, 0.05, 0.06 }, panel = { 0.075, 0.075, 0.09 }, card = { 0.1, 0.095, 0.125 },
-	field = { 0.045, 0.045, 0.055 }, btn = { 0.15, 0.13, 0.2 }, line = { 0.25, 0.22, 0.32 },
+	-- (14 Dec 2026) the skin's colours, measured on the user's mockup (docs\src\skin-mock.png)
+	bg = { 0.059, 0.067, 0.082 }, panel = { 0.047, 0.047, 0.067 }, card = { 0.09, 0.098, 0.114 },
+	field = { 0.035, 0.035, 0.05 }, btn = { 0.17, 0.165, 0.19 }, line = { 0.255, 0.247, 0.267 },
+	cream = { 0.93, 0.86, 0.72 },
 	lineHi = { 0.5, 0.38, 0.7 }, text = { 0.94, 0.93, 0.96 }, dim = { 0.62, 0.6, 0.68 },
 	accent = { 0.71, 0.42, 1 }, deep = { 0.29, 0.15, 0.5 }, gold = { 1, 0.82, 0.3 },
 }
-local FONTS = { friz = "Fonts\\FRIZQT__.TTF", roboto = "Interface\\AddOns\\DmorphOcto\\media\\fonts\\Roboto.ttf" }
--- A failed SetFont keeps the old font, so GetFont tells whether Roboto loaded.
+local FONTS = { friz = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", roboto = "Interface\\AddOns\\DmorphOcto\\media\\fonts\\FiraSansCondensed-Regular.ttf",
+	semi = "Interface\\AddOns\\DmorphOcto\\media\\fonts\\FiraSansCondensed-SemiBold.ttf", title = "Fonts\\MORPHEUS.TTF" }
+-- A failed SetFont keeps the old font, so GetFont tells whether Fira loaded
+-- (a font file added while the game runs needs a game restart).
 local function UIFont()
 	if not FONTS.ui then
 		FONTS.ui = FONTS.friz
+		FONTS.bold = FONTS.friz
+		-- Chinese and Korean (Locale.lua): Fira has none of their letters; the game's font has.
+		if DmorphOcto_L and DmorphOcto_L.UseGameFont() then
+			return FONTS.ui
+		end
 		local probe = UIParent:CreateFontString(nil, "OVERLAY")
 		probe:SetFont(FONTS.roboto, 12, "")
 		local now = probe:GetFont()
 		if type(now) == "string" and strlower(string.gsub(now, "/", "\\")) == strlower(FONTS.roboto) then
 			FONTS.ui = FONTS.roboto
+			FONTS.bold = FONTS.semi
 		end
 	end
 	return FONTS.ui
 end
 
-local function Font(fs, size, col)
-	fs:SetFont(UIFont(), size or 11, "")
+-- Fira Condensed is narrow: one point up everywhere reads better and still fits.
+local function Font(fs, size, col, bold)
+	local face = UIFont()
+	fs:SetFont(bold and FONTS.bold or face, (size or 11) + 1, "")
 	fs:SetShadowColor(0, 0, 0, 0.85)
 	fs:SetShadowOffset(1, -1)
 	col = col or C.text
@@ -259,7 +282,7 @@ local function Label(parent, text, font, x, y, name)
 	local label = parent:CreateFontString(name, "OVERLAY", font or "GameFontNormalSmall")
 	local look = LABEL_LOOK[font or "GameFontNormalSmall"]
 	if look then
-		Font(label, look[1], look[2])
+		Font(label, look[1], look[2], font == "GameFontNormal" or font == "GameFontNormalLarge")
 	end
 	label:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
 	label:SetJustifyH("LEFT")
@@ -271,8 +294,9 @@ end
 -- the purple wash on (the picked one of a row of buttons).
 local function FlatButton(button, text, size)
 	Flat(button, C.btn, C.line)
+	button.skin = P.Nine(button, "button", 6)
 	local label = button:CreateFontString(nil, "OVERLAY")
-	Font(label, size or 11)
+	Font(label, size or 11, nil, true)
 	label:SetPoint("LEFT", button, "LEFT", 3, 0)
 	label:SetPoint("RIGHT", button, "RIGHT", -3, 0)
 	button:SetFontString(label)
@@ -504,6 +528,10 @@ local function BuildMenu()
 		row.check:SetPoint("LEFT", row, "LEFT", 0, 0)
 		row.label = Font(row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), 11)
 		row.label:SetPoint("LEFT", row, "LEFT", 18, 0)
+		-- A fixed width + left alignment: sized by the client alone, some clients clipped the last letters
+		-- ("Ches", "Hea"; Discord report 16 Dec) and centred what was left.
+		row.label:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+		row.label:SetJustifyH("LEFT")
 		row:SetScript("OnClick", function()
 			ui.menu:Hide()
 			ui.menu.pick(this.option)
@@ -721,6 +749,11 @@ function P.ViewCamera(displayID)
 	return full and 1 or 0
 end
 P.PLAYER_SIZE = 2.2 -- about a player's height in model units
+-- Ported race -> { male, female } standing height (the full-body camera's aim height in its model, measured
+-- 16 Dec 2026; stock races' frames are about 2.2 times theirs).
+P.RACE_HEIGHT = { [11] = { 1.28, 1.16 }, [12] = { 1.33, 1.32 }, [13] = { 1.27, 1.16 }, [14] = { 1.21, 1.09 },
+	[15] = { 1.67, 1.33 }, [16] = { 1.02, 0.94 }, [17] = { 1.28, 1.16 }, [18] = { 1.39, 1.16 }, [19] = { 1.23, 1.20 },
+	[20] = { 0.86, 0.78 }, [21] = { 0.71, 0.71 }, [22] = { 1.07, 1.00 }, [23] = { 0.59, 0.57 } }
 local function FrameView(view)
 	local zoom = math.pow(P.ZOOM_FACTOR, view.zoom or 0)
 	if view.fresh then
@@ -738,6 +771,14 @@ local function FrameView(view)
 	-- pan move it as the dressing room does.
 	if view.player then
 		local _, _, _, _, _, _, _, height, width = M.GetModelFrame(view.loaded)
+		-- (4.4.3) A ported race has no frame of its own and showed at full size: Highmountain Tauren filled the
+		-- whole preview (Khijazi, 16 Dec). Each is sized by its measured height.
+		local aim = not height and M.DisplayRaceOf and P.RACE_HEIGHT[M.DisplayRaceOf(view.loaded) or 0]
+		if aim then
+			local _, female = M.DisplayRaceOf(view.loaded)
+			height = aim[(female or 0) + 1] * 2.2
+			width = height * 0.6
+		end
 		local fit = 1
 		if height then
 			fit = P.PLAYER_SIZE / math.max(height, width * 0.75)
@@ -757,6 +798,8 @@ local function StartView(view, displayID)
 	view.fresh = 4
 	-- Drop the old model and its skins first, so none carry over to the new one.
 	pcall(model.ClearModel, model)
+	-- ClassicAPI adds SetDisplayInfo; without it (DLL missing or failed) the view stays empty instead of erroring.
+	if type(model.SetDisplayInfo) ~= "function" then return end
 	model:SetDisplayInfo(displayID)
 	-- Its full-body camera if it has one, else the portrait camera (P.ViewCamera);
 	-- a Model has no light of its own.
@@ -849,7 +892,7 @@ end
 -- The dress-up backdrop of the race you look like: your race morph, else your own.
 local function ShowArt()
 	local state = M.GetState()
-	local art = state.race and RACE_ART[state.race]
+	local art = state.race and (RACE_ART[state.race] or M.RACES[state.race] and M.RACES[state.race].art)
 	if not art then
 		local _, token = UnitRace("player")
 		art = ART_TOKENS[token or ""] or token or "Human"
@@ -859,7 +902,80 @@ local function ShowArt()
 		for i = 1, 4 do
 			ui.art[i]:SetTexture("Interface\\DressUpFrame\\DressUpBackground-" .. art .. i)
 		end
+		P.PaintRunes(art)
 	end
+end
+
+-- The stone platform the character stands on: the user's mockup at 1:1 (14 Dec 2026, "the rune isn't the same,
+-- I want it all 1:1"; media\art\platform + platform_glow, cut by tools\build_skin.ps1, 318 x 86 = the stage's width,
+-- ring centre on the texture's row 47). The stone is drawn as it is; the purple glow of its ring is added over it and
+-- breathes, and small purple sparks rise off the ring like the mockup's. The model is drawn over all of it.
+P.PLATFORM_FEET = PLATE_H + 34
+
+-- 0..1..0 once per unit of x, smooth at both ends (no trig: its units depend on the client build).
+function P.Wave(x)
+	local f = math.mod(x, 1)
+	local w = f < 0.5 and f * 2 or 2 - f * 2
+	return w * w * (3 - 2 * w)
+end
+
+function P.BuildRunes(art)
+	local holder = CreateFrame("Frame", "DmorphOctoRunes", art)
+	holder:SetFrameLevel(art:GetFrameLevel())
+	holder:SetWidth(ART_W)
+	holder:SetHeight(86)
+	holder:SetPoint("TOP", art, "BOTTOM", 0, P.PLATFORM_FEET + 47)
+	local stone = holder:CreateTexture("DmorphOctoPlatform", "ARTWORK")
+	stone:SetAllPoints(holder)
+	stone:SetTexture(P.OWN_ART .. "platform")
+	stone:SetTexCoord(0, ART_W / 512, 0, 86 / 128)
+	local glow = holder:CreateTexture("DmorphOctoPlatformGlow", "OVERLAY")
+	glow:SetAllPoints(holder)
+	glow:SetTexture(P.OWN_ART .. "platform_glow")
+	glow:SetTexCoord(0, ART_W / 512, 0, 86 / 128)
+	glow:SetBlendMode("ADD")
+	-- Sparks: each starts on the ring (an ellipse 108 x 30 round row 47), rises 40 px and fades.
+	local sparks = {}
+	for i = 1, 10 do
+		local s = holder:CreateTexture(nil, "OVERLAY")
+		s:SetTexture(P.OWN_ART .. "rune_glow")
+		s:SetBlendMode("ADD")
+		s:SetVertexColor(0.78, 0.45, 1)
+		s.life = math.mod(i * 0.37, 1)
+		s.size = 5 + math.mod(i * 3, 5)
+		s:SetWidth(s.size)
+		s:SetHeight(s.size)
+		sparks[i] = s
+	end
+	ui.runes = { holder = holder, stone = stone, glow = glow, sparks = sparks, t = 0 }
+	holder:SetScript("OnUpdate", function()
+		local r = ui.runes
+		local dt = arg1 or 0
+		r.t = r.t + dt
+		if r.t > 3600 then
+			r.t = 0
+		end
+		r.glow:SetAlpha(0.6 + 0.4 * P.Wave(r.t * 0.35))
+		for i = 1, 10 do
+			local s = r.sparks[i]
+			s.life = s.life + dt * 0.45
+			if s.life >= 1 or not s.x then
+				s.life = math.mod(s.life, 1)
+				-- a place on the ring, not straight in front (the character stands there)
+				local side = math.mod(i, 2) == 0 and 1 or -1
+				local u = 0.55 + math.mod(i * 0.29 + r.t * 0.13, 0.45)
+				s.x = side * 108 * u
+				s.y = -47 - 30 * math.sqrt(1 - u * u) * (math.mod(i, 3) == 0 and 1 or -1)
+			end
+			s:ClearAllPoints()
+			s:SetPoint("CENTER", r.holder, "TOP", s.x, s.y + 40 * s.life)
+			s:SetAlpha(4 * s.life * (1 - s.life))
+		end
+	end)
+end
+
+-- (kept for the race art hook) the platform is the mockup's for every race.
+function P.PaintRunes(art)
 end
 
 local function UpdatePlate()
@@ -891,6 +1007,7 @@ local function UpdatePlate()
 	if state.scale then
 		info = info .. " - size " .. math.floor(state.scale * 100 + 0.5) .. "%"
 	end
+	P.RefreshQuick()
 	ui.plateTitle:SetText(title)
 	ui.plateInfo:SetText(info)
 	-- The size slider shows the picked size without picking it again.
@@ -898,6 +1015,7 @@ local function UpdatePlate()
 		ui.sizeSync = true
 		ui.sizeSlider:SetValue(state.scale or 1)
 		ui.sizeSync = nil
+		ui.sizeBox:SetText(math.floor((state.scale or 1) * 100 + 0.5))
 	end
 end
 
@@ -1004,9 +1122,11 @@ local function UpdateSlots()
 		if itemID == 0 then
 			-- Shows nothing (Invisible, Birthday suit, own gear hidden under a set):
 			-- the empty slot, purple. It showed a question mark (user, 18 Oct).
-			local _, empty = GetInventorySlotInfo(SLOT_KEYS[slot])
-			button.icon:SetTexture(empty)
-			button.icon:SetVertexColor(C.accent[1], C.accent[2], C.accent[3])
+			-- 2.26.0 (user: "icons on the item slots"): the game's Lesser
+			-- Invisibility icon, so invisible slots read at a glance.
+			button.iconPath = "Interface\\Icons\\Spell_Magic_LesserInvisibilty"
+			button.icon:SetTexture(button.iconPath)
+			button.icon:SetVertexColor(1, 1, 1)
 			button.glow:Show()
 		elseif itemID then
 			local ok, _, _, _, _, _, _, _, _, texture = pcall(GetItemInfo, itemID)
@@ -1024,18 +1144,21 @@ local function UpdateSlots()
 				ui.iconAsked[itemID] = true
 				pcall(C_Item.RequestLoadItemDataByID, itemID)
 			end
-			button.icon:SetTexture(texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+			button.iconPath = texture or "Interface\\Icons\\INV_Misc_QuestionMark"
+			button.icon:SetTexture(button.iconPath)
 			button.icon:SetVertexColor(1, 1, 1)
 			button.glow:Show()
 		else
 			-- Not morphed: show the gear you really wear, dimmed.
 			local texture = GetInventoryItemTexture("player", slot)
 			if texture then
-				button.icon:SetTexture(texture)
+				button.iconPath = texture
+				button.icon:SetTexture(button.iconPath)
 				button.icon:SetVertexColor(0.45, 0.45, 0.45)
 			else
 				local _, empty = GetInventorySlotInfo(SLOT_KEYS[slot])
-				button.icon:SetTexture(empty)
+				button.iconPath = empty
+				button.icon:SetTexture(button.iconPath)
 				button.icon:SetVertexColor(1, 1, 1)
 			end
 			button.glow:Hide()
@@ -1045,6 +1168,11 @@ local function UpdateSlots()
 		else
 			button:UnlockHighlight()
 		end
+	end
+	-- The Skin slot: the colour number you show.
+	if ui.skinSlot then
+		local _, _, _, look = M.GetLookState()
+		ui.skinSlot.number:SetText(look and look[1] and tostring(look[1] + 1) or "")
 	end
 end
 
@@ -1345,6 +1473,7 @@ function P.TryOnAll(box)
 			end
 			if GetItemInfo(id) then
 				pcall(box.model.TryOn, box.model, id)
+				P.ApplyBoxView(box) -- trying on resets the model's place: keep your zoom (Khijazi)
 				box.on[id] = true
 			else
 				missing = missing + 1
@@ -1450,6 +1579,9 @@ function P.BoxShowItems(box, items, title, color, info)
 	end
 	box.dressed = true
 	box.model:Dress()
+	-- Dressing again put the model back where it started; your zoom, turn and
+	-- move stay from item to item and set to set (Khijazi, 29 Oct).
+	P.ApplyBoxView(box)
 	box.items, box.on, box.waited, box.retry = items, {}, 0, 0.25
 	P.TryOnAll(box)
 end
@@ -1979,12 +2111,25 @@ end
 -- hair of the game's own NPCs of that race (Data/Looks.lua); item morphs don't
 -- show on an NPC look.
 
+-- A race button's picture: the character-create sheet for the game's races, a ported race's own icon
+-- (Interface\Icons\Achievement_Character_<art>_Male/Female, from the race pack) for the rest.
+function P.PaintRaceIcon(button, race, gender)
+	local c = RACE_ICONS[race]
+	if c then
+		button.raceTex:SetTexture(RACE_ICONS_FILE)
+		button.raceTex:SetTexCoord(c[1], c[2], c[3] + gender * 0.5, c[3] + gender * 0.5 + 0.25)
+	else
+		local r = M.RACES[race]
+		button.raceTex:SetTexture("Interface\\Icons\\Achievement_Character_" .. (r and r.art or "Human") .. (gender == 1 and "_Female" or "_Male"))
+		button.raceTex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	end
+end
+
 local function RaceIcon(button, race, gender)
 	local icon = button:CreateTexture(nil, "ARTWORK")
 	icon:SetAllPoints(button)
-	icon:SetTexture(RACE_ICONS_FILE)
-	local c = RACE_ICONS[race]
-	icon:SetTexCoord(c[1], c[2], c[3] + gender * 0.5, c[3] + gender * 0.5 + 0.25)
+	button.raceTex, button.raceCoords = icon, RACE_ICONS[race]
+	P.PaintRaceIcon(button, race, gender)
 	button.ring = button:CreateTexture(nil, "OVERLAY")
 	button.ring:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
 	button.ring:SetBlendMode("ADD")
@@ -1996,6 +2141,8 @@ local function RaceIcon(button, race, gender)
 	Hover(button, 0.3)
 	button.race, button.gender = race, gender
 end
+
+P.RaceIcon = RaceIcon
 
 local function GenderName(gender)
 	if gender == 1 then
@@ -2045,7 +2192,26 @@ local function RefreshRaces()
 	else
 		ui.nativeLabel:SetText("")
 	end
+	-- Icons follow the race morph's gender; the Male / Female buttons pick it otherwise (4.4.4).
+	if state.race and state.gender and not state.display then
+		ui.racesGender = state.gender
+	end
+	local shown = ui.racesGender or gender or 0
+	if ui.racesGenderButtons then
+		for g, b in pairs(ui.racesGenderButtons) do
+			if g == shown then
+				b:LockHighlight()
+			else
+				b:UnlockHighlight()
+			end
+		end
+	end
 	for _, button in pairs(ui.raceButtons) do
+		if button.gender == shown then
+			button:Show()
+		else
+			button:Hide()
+		end
 		if button.race == race and button.gender == gender and (index or not state.display) then
 			button.ring:Show()
 			button:LockHighlight()
@@ -2125,6 +2291,7 @@ local function RefreshRaces()
 	else
 		ui.racesHint:SetText("< > go to the next value an NPC has; other rows change only if they must.")
 	end
+	P.RefreshRaceLooks(race, gender, look)
 end
 
 local function WearLook(race, gender, index, message)
@@ -2222,14 +2389,27 @@ end
 local function BuildRacesPage(page)
 	Label(page, "Races and looks", "GameFontNormal", 10, -10)
 	ui.nativeLabel = Label(page, "", "GameFontDisableSmall", 130, -12, "DmorphOctoNativeLabel")
+	-- 4.4.4 (Khijazi, 16 Dec: "far too scuffed ... overlapping. Suggest making it two rows"): the game's races on
+	-- the top row, ported races (11+) below, one gender at a time; Male / Female on the right switch every icon.
+	-- Both genders still have their own button (DmorphOctoRace<race>Male/Female), the other one hidden.
+	local ported = 0
 	for race = 1, table.getn(M.RACES) do
+		if M.RACES[race].ported then
+			ported = ported + 1
+		end
+	end
+	local perRow = math.max(table.getn(M.RACES) - ported, ported, 1)
+	local gap = math.min(42, math.floor((PAGE_W - 28 - 36 - 86) / math.max(perRow - 1, 1)))
+	local column = { [0] = 0, [1] = 0 }
+	for race = 1, table.getn(M.RACES) do
+		local row = M.RACES[race].ported and 1 or 0
+		local x = 14 + column[row] * gap
+		column[row] = column[row] + 1
 		for gender = 0, 1 do
 			local button = CreateFrame("Button", "DmorphOctoRace" .. race .. GenderName(gender), page)
 			button:SetWidth(36)
 			button:SetHeight(36)
-			-- Spread over the page's width.
-			local gap = math.floor((PAGE_W - 28 - 36) / (table.getn(M.RACES) - 1))
-			button:SetPoint("TOPLEFT", page, "TOPLEFT", 14 + (race - 1) * gap, -30 - gender * 40)
+			button:SetPoint("TOPLEFT", page, "TOPLEFT", x, -30 - row * 40)
 			RaceIcon(button, race, gender)
 			button:SetScript("OnClick", function()
 				local c = ui.creator
@@ -2246,6 +2426,25 @@ local function BuildRacesPage(page)
 			button:SetScript("OnLeave", HideTooltip)
 			table.insert(ui.raceButtons, button)
 		end
+	end
+	ui.racesGenderButtons = {}
+	for g = 0, 1 do
+		local b = Button(page, GenderName(g), 76, PAGE_W - 90, -36 - g * 28, function()
+			local gender = this.gender
+			ui.racesGender = gender
+			local state = M.GetState()
+			if state.race and state.gender ~= gender and not state.display then
+				ui.creator.race, ui.creator.gender, ui.creator.index = state.race, gender, nil
+				Morph(M.SetRace, state.race, gender)
+			end
+			RefreshRaces()
+		end, "DmorphOctoRacesGender" .. g)
+		b.gender = g
+		b:SetScript("OnEnter", function()
+			Tooltip(this, "Male or female", "Which the race icons show. Changes your race morph at once.")
+		end)
+		b:SetScript("OnLeave", HideTooltip)
+		ui.racesGenderButtons[g] = b
 	end
 	ui.creatorTitle = Label(page, "", "GameFontHighlight", 14, -114, "DmorphOctoCreatorTitle")
 	for f = 1, 6 do
@@ -2327,16 +2526,19 @@ local function BuildRacesPage(page)
 		local race, gender, index = RaceTarget()
 		local look = index and M.GetLooks(race, gender)[index]
 		if not look then
-			return SetStatus(false, "Pick an NPC look first: your own look is always one portrait away.")
+			SetStatus(M.ToggleRaceLook())
+			return P.RefreshRaceLooks(race, gender)
 		end
 		SetStatus(M.ToggleFavourite(look[1]))
 	end, "DmorphOctoCreatorFavourite")
 	star:SetScript("OnEnter", function()
-		Tooltip(this, "Favourite this look", "Adds the NPC look you wear to the Favourites tab.")
+		Tooltip(this, "Favourite this look", "Keeps this race with its skin, face and hair under Saved looks. Click again to take it off.",
+			"An NPC look goes to the Favourites tab.")
 	end)
 	star:SetScript("OnLeave", HideTooltip)
-	Label(page, "Portraits keep your own face, skin and hair, and your item morphs show.", "GameFontDisableSmall", 14, -340)
-	ui.racesHint = Label(page, "", "GameFontDisableSmall", 14, -354, "DmorphOctoRacesHint")
+	Label(page, "Portraits keep your own face, skin and hair, and your item morphs show.", "GameFontDisableSmall", 14, -353)
+	ui.racesHint = Label(page, "", "GameFontDisableSmall", 14, -366, "DmorphOctoRacesHint")
+	P.BuildRaceLooks(page)
 end
 
 -- Mounts tab -------------------------------------------------------------------------
@@ -2566,14 +2768,269 @@ end
 
 local glowSlot = 16
 
+-- (15 Dec 2026, user: "give them real rows with icons and make them look amazing to select") Each glow
+-- gets an element from its names and effect models: an icon, a colour and a chip that filters the list.
+do
+	P.GLOW_ELEMENTS = {
+		{ key = "all", text = "All" },
+		{ key = "fire", text = "Fire", icon = "Spell_Fire_FlameBolt", col = { 1, 0.5, 0.12 },
+			words = { "fire", "flame", "lava", "ember", "blaz", "burn", "sunfire", "molten", "inferno", "scorch" } },
+		{ key = "frost", text = "Frost", icon = "Spell_Frost_FrostBolt02", col = { 0.45, 0.78, 1 },
+			words = { "frost", "ice", "cold", "winter", "razorice", "frozen", "chill", "snow" } },
+		{ key = "shadow", text = "Shadow", icon = "Spell_Shadow_ShadowBolt", col = { 0.66, 0.36, 1 },
+			words = { "shadow", "void", "sha ", "sha_", "corruption", "dark", "death", "sinful", "sinwrath", "sinsedge", "maw",
+				"twilight", "unholy", "wraith", "soul", "fel" } },
+		{ key = "holy", text = "Holy", icon = "Spell_Holy_HolyBolt", col = { 1, 0.88, 0.45 },
+			words = { "holy", "light", "kyrian", "devoted", "radiant", "crusader", "sun", "divine", "blossom" } },
+		{ key = "nature", text = "Nature", icon = "Spell_Nature_Regeneration", col = { 0.42, 1, 0.42 },
+			words = { "nature", "poison", "venom", "jade", "life", "verdant", "earthliving", "wild", "green", "living",
+				"agility", "emerald" } },
+		{ key = "storm", text = "Storm", icon = "Spell_Nature_Lightning", col = { 0.55, 0.72, 1 },
+			words = { "lightning", "storm", "crackling", "shock", "thunder", "air", "wind", "hurricane", "spark" } },
+		{ key = "arcane", text = "Arcane", icon = "Spell_Nature_StarFall", col = { 0.92, 0.5, 1 },
+			words = { "arcane", "magic", "cosmic", "galaxy", "mongoose", "spellsurge", "power", "bronze", "infinite",
+				"purple", "progenitor", "star", "jackpot" } },
+		{ key = "earth", text = "Earth", icon = "Spell_Nature_EarthShock", col = { 0.85, 0.62, 0.35 },
+			words = { "earth", "stone", "landslide", "rock", "sand", "colossus", "slag" } },
+		{ key = "water", text = "Water", icon = "Spell_Frost_SummonWaterElemental", col = { 0.3, 0.62, 1 },
+			words = { "water", "river", "tide", "flowing", "wave" } },
+		{ key = "blood", text = "Blood", icon = "Spell_Shadow_LifeDrain", col = { 0.92, 0.18, 0.22 },
+			words = { "blood", "red", "crimson", "bleed" } },
+	}
+	P.GLOW_OTHER = { key = "other", text = "Glow", icon = "INV_Enchant_EssenceMagicLarge", col = { 0.85, 0.85, 0.9 } }
+	local cache = {}
+	-- Glow i's element (a P.GLOW_ELEMENTS entry, or P.GLOW_OTHER).
+	function P.GlowElement(i)
+		local all = M.GetGlows()
+		local key = all.visual[i] .. ":" .. all.enchant[i]
+		if cache[key] then
+			return cache[key]
+		end
+		local text = strlower(all.names[i] .. " " .. all.models[i])
+		local found = P.GLOW_OTHER
+		for e = 2, table.getn(P.GLOW_ELEMENTS) do
+			local el = P.GLOW_ELEMENTS[e]
+			for w = 1, table.getn(el.words) do
+				if strfind(text, el.words[w], 1, true) then
+					found = el
+					break
+				end
+			end
+			if found ~= P.GLOW_OTHER then
+				break
+			end
+		end
+		cache[key] = found
+		return found
+	end
+end
+
 local function FilterGlows(keep)
 	local count
 	ui.glowResult, count = M.FilterGlows(ui.glowSearch:GetText())
+	local want, portedOnly = ui.glowElement or "all", ui.glowPortedOnly
+	if want ~= "all" or portedOnly then
+		local all, kept, n = M.GetGlows(), {}, 0
+		for k = 1, count do
+			local i = ui.glowResult[k]
+			if (want == "all" or P.GlowElement(i).key == want) and (not portedOnly or all.ported[i]) then
+				n = n + 1
+				kept[n] = i
+			end
+		end
+		ui.glowResult, count = kept, n
+	end
+	for key, chip in pairs(ui.glowChips or {}) do
+		if key == want then
+			chip:LockHighlight()
+		else
+			chip:UnlockHighlight()
+		end
+	end
 	ui.glowCount:SetText(Count(count, "glow"))
 	ui.glowList.SetCount(count, keep)
 end
 
+-- The glow list: cards with the element's icon and colour, the name, what it is, and a gold frame on the
+-- glow you have. Same calls as List (SetCount, Refresh, Show, ScrollTo, GetOffset, leave).
+do
+	local ROWS, H = 6, 38
+	function P.GlowCards(parent, name, x, y, width, fill, click, enter)
+		local list = { rows = {}, count = 0 }
+		local scroll = CreateFrame("ScrollFrame", name, parent, "FauxScrollFrameTemplate")
+		scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+		scroll:SetWidth(width)
+		scroll:SetHeight(ROWS * H)
+		FlatScroll(scroll)
+		local well = CreateFrame("Frame", nil, parent)
+		well:SetPoint("TOPLEFT", scroll, "TOPLEFT", -1, 1)
+		well:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", 1, -1)
+		well:SetFrameLevel(scroll:GetFrameLevel())
+		Flat(well, C.field, C.line)
+		function list.Refresh()
+			local offset = FauxScrollFrame_GetOffset(scroll) or 0
+			for r = 1, ROWS do
+				local row = list.rows[r]
+				local index = offset + r
+				if index <= list.count then
+					row.index = index
+					fill(row, index)
+					row:Show()
+				else
+					row:Hide()
+				end
+			end
+			FauxScrollFrame_Update(scroll, list.count, ROWS, H)
+		end
+		function list.ScrollTo(index)
+			local offset = index - 1
+			if offset > list.count - ROWS then
+				offset = list.count - ROWS
+			end
+			if offset < 0 then
+				offset = 0
+			end
+			FauxScrollFrame_SetOffset(scroll, offset)
+			getglobal(name .. "ScrollBar"):SetValue(offset * H)
+			list.Refresh()
+		end
+		function list.Show(index)
+			local top = list.GetOffset() + 1
+			if index < top or index > top + ROWS - 1 then
+				list.ScrollTo(index - math.floor(ROWS / 2))
+			else
+				list.Refresh()
+			end
+		end
+		function list.SetCount(count, keep)
+			list.count = count
+			if keep then
+				list.Refresh()
+			else
+				list.ScrollTo(1)
+			end
+		end
+		function list.GetOffset()
+			return FauxScrollFrame_GetOffset(scroll) or 0
+		end
+		scroll:SetScript("OnVerticalScroll", function()
+			FauxScrollFrame_OnVerticalScroll(H, list.Refresh)
+		end)
+		for r = 1, ROWS do
+			local row = CreateFrame("Button", name .. "Row" .. r, parent)
+			row:SetFrameLevel(scroll:GetFrameLevel() + 1)
+			row:SetWidth(width - 4)
+			row:SetHeight(H - 4)
+			row:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 2, y - (r - 1) * H - 2)
+			row:RegisterForClicks("LeftButtonUp")
+			Flat(row, C.card, C.line)
+			-- The element's colour: a bar on the left and a faint wash.
+			row.bar = row:CreateTexture(nil, "ARTWORK")
+			row.bar:SetTexture(WHITE)
+			row.bar:SetWidth(3)
+			row.bar:SetPoint("TOPLEFT", row, "TOPLEFT", 1, -1)
+			row.bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 1, 1)
+			row.wash = row:CreateTexture(nil, "BORDER")
+			row.wash:SetTexture(WHITE)
+			row.wash:SetPoint("TOPLEFT", row, "TOPLEFT", 1, -1)
+			row.wash:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -1, 1)
+			Hover(row, 0.18)
+			-- The icon on a dark square with an element-coloured line.
+			row.frame = CreateFrame("Frame", nil, row)
+			row.frame:SetWidth(H - 10)
+			row.frame:SetHeight(H - 10)
+			row.frame:SetPoint("LEFT", row, "LEFT", 8, 0)
+			row.frame:SetFrameLevel(row:GetFrameLevel() + 1)
+			Flat(row.frame, C.field, C.line)
+			row.icon = row.frame:CreateTexture(nil, "ARTWORK")
+			row.icon:SetPoint("TOPLEFT", row.frame, "TOPLEFT", 2, -2)
+			row.icon:SetPoint("BOTTOMRIGHT", row.frame, "BOTTOMRIGHT", -2, 2)
+			row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			row.text = Font(row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), 12, C.text, true)
+			row.text:SetPoint("TOPLEFT", row, "TOPLEFT", H + 6, -5)
+			row.text:SetWidth(width - H - 110)
+			row.text:SetHeight(14)
+			row.text:SetJustifyH("LEFT")
+			row.sub = Font(row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"), 10, C.dim)
+			row.sub:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -2)
+			row.sub:SetWidth(width - H - 110)
+			row.sub:SetHeight(12)
+			row.sub:SetJustifyH("LEFT")
+			-- Right: the element's name as a tag, and "ON" for the glow you have.
+			row.tag = Font(row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"), 10)
+			row.tag:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -6)
+			row.tag:SetJustifyH("RIGHT")
+			row.on = Font(row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"), 11, C.gold, true)
+			row.on:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -8, 6)
+			row.on:SetJustifyH("RIGHT")
+			row.tick = row:CreateTexture(nil, "OVERLAY")
+			row.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+			row.tick:SetWidth(18)
+			row.tick:SetHeight(18)
+			row.tick:SetPoint("RIGHT", row.on, "LEFT", 0, 0)
+			row.tick:Hide()
+			row:SetScript("OnClick", function()
+				click(this.index)
+			end)
+			row:SetScript("OnEnter", function()
+				enter(this.index, this)
+			end)
+			row:SetScript("OnLeave", function()
+				GameTooltip:Hide()
+				if list.leave then
+					list.leave()
+				end
+			end)
+			row:Hide()
+			list.rows[r] = row
+		end
+		return list
+	end
+
+	-- One card: glow all-index i, picked or not.
+	function P.FillGlowCard(row, i, picked)
+		local all = M.GetGlows()
+		local el = P.GlowElement(i)
+		local c = el.col
+		row.icon:SetTexture("Interface\\Icons\\" .. el.icon)
+		row.bar:SetVertexColor(c[1], c[2], c[3], 1)
+		row.wash:SetVertexColor(c[1], c[2], c[3], picked and 0.16 or 0.05)
+		row.text:SetText(all.name[i])
+		local others = 0
+		for _ in string.gfind(all.names[i], ";") do
+			others = others + 1
+		end
+		local sub
+		if all.ported[i] then
+			sub = (M.GlowForWeapon and M.GlowForWeapon(all.enchant[i], 0) ~= all.enchant[i] or
+				strfind(all.models[i], ",", 1, true)) and "Later expansion - fits your weapon type" or "Later expansion"
+		else
+			sub = "Classic glow"
+		end
+		if others > 0 then
+			sub = sub .. " - also " .. others .. " other enchant" .. (others > 1 and "s" or "")
+		end
+		row.sub:SetText(sub)
+		row.tag:SetText(el.text)
+		row.tag:SetTextColor(c[1], c[2], c[3])
+		if picked then
+			row:SetBackdropBorderColor(C.gold[1], C.gold[2], C.gold[3], 1)
+			row.frame:SetBackdropBorderColor(C.gold[1], C.gold[2], C.gold[3], 1)
+			row.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+			row.on:SetText("ON")
+			row.tick:Show()
+		else
+			row:SetBackdropBorderColor(C.line[1], C.line[2], C.line[3], 1)
+			row.frame:SetBackdropBorderColor(c[1] * 0.7, c[2] * 0.7, c[3] * 0.7, 1)
+			row.text:SetTextColor(C.text[1], C.text[2], C.text[3])
+			row.on:SetText("")
+			row.tick:Hide()
+		end
+	end
+end
+
 local function RefreshGlows()
+	P.ShowSurfaceButton()
 	for slot, button in pairs(ui.glowSlots) do
 		if slot == glowSlot then
 			button:LockHighlight()
@@ -2679,6 +3136,41 @@ function P.StepGlow(step)
 	ui.glowList.Show(pos)
 end
 
+-- A hover tip on a Glows page control (keeps the control's own OnEnter/OnLeave out of the way: it has none).
+function P.GlowTip(frame, title, line1, line2)
+	frame.tipTitle, frame.tipLine1, frame.tipLine2 = title, line1, line2
+	frame:SetScript("OnEnter", function()
+		Tooltip(this, this.tipTitle, this.tipLine1, this.tipLine2)
+	end)
+	frame:SetScript("OnLeave", HideTooltip)
+end
+
+-- The Glows page's Surface switch: hidden without DmorphHelper 37, else "on"/"off" as it is.
+function P.ShowSurfaceButton()
+	local button = ui.glowSurfaceButton
+	if not button then
+		return
+	end
+	local on = M.GetShaderGlows and M.GetShaderGlows()
+	if on == nil then
+		button:Hide()
+		return
+	end
+	button:Show()
+	button:SetText(on and "Surface on" or "Surface off")
+	if on then
+		button:LockHighlight()
+	else
+		button:UnlockHighlight()
+	end
+end
+
+-- The Glows tab on that hand (from the first screen).
+function P.ShowGlowSlot(slot)
+	glowSlot = slot
+	ShowTab("glows")
+end
+
 local function BuildGlowsPage(page)
 	Label(page, "Weapon glows", "GameFontNormal", 10, -12)
 	for i = 1, table.getn(M.GLOW_SLOTS) do
@@ -2701,25 +3193,76 @@ local function BuildGlowsPage(page)
 		FilterGlows()
 	end)
 	ui.glowCount = Label(page, "", "GameFontDisableSmall", 212, -40, "DmorphOctoGlowCount")
+	-- "Later only" and "Surface" end where the chips end (x 8 + LIST_W), 2 px apart like the chips.
+	ui.glowPortedButton = Button(page, "Later only", 74, LIST_W - 66, -35, function()
+		ui.glowPortedOnly = not ui.glowPortedOnly
+		if ui.glowPortedOnly then
+			this:LockHighlight()
+		else
+			this:UnlockHighlight()
+		end
+		FilterGlows()
+	end, "DmorphOctoGlowPorted")
+	-- Weapon surface glows (DmorphHelper 37+): the later glows' shimmer on the weapon itself, on or off.
+	ui.glowSurfaceButton = Button(page, "Surface on", 74, LIST_W - 142, -35, function()
+		local on = M.GetShaderGlows()
+		M.SetShaderGlows(not on)
+		P.ShowSurfaceButton()
+	end, "DmorphOctoGlowSurface")
+	P.ShowSurfaceButton()
+	P.GlowTip(ui.glowPortedButton, "Later only", "Shows only the glows from later expansions (TBC to today),",
+		"not the classic ones. Click again to show all.")
+	P.GlowTip(ui.glowSurfaceButton, "Weapon surface", "The later glows' shimmer on the weapon itself (DmorphHelper).",
+		"Click to turn it on or off. The effect models stay either way.")
+	P.GlowTip(ui.glowSearch, "Search", "Type part of a glow's name, an element (fire, frost...)", "or \"ported\" for the later ones.")
+	for slot, button in pairs(ui.glowSlots) do
+		P.GlowTip(button, M.SLOT_NAMES[slot], "Pick the glow for this hand's weapon.")
+	end
 
-	ui.glowList = List(page, "DmorphOctoGlowList", 8, -62, 70, function(row, index)
+	-- Element chips: one click shows only that kind of glow.
+	ui.glowChips = {}
+	local chipX = 8
+	-- The chips fill the list's width exactly (they used to run past it): widths follow the
+	-- word length, scaled to fit, the leftover pixels shared one each from the left.
+	local chipCount, chipWant, chipWidths = table.getn(P.GLOW_ELEMENTS), 0, {}
+	for e = 1, chipCount do
+		chipWidths[e] = 14 + string.len(P.GLOW_ELEMENTS[e].text) * 5
+		chipWant = chipWant + chipWidths[e]
+	end
+	local chipRoom, chipUsed = LIST_W - (chipCount - 1) * 2, 0
+	for e = 1, chipCount do
+		chipWidths[e] = math.floor(chipWidths[e] * chipRoom / chipWant)
+		chipUsed = chipUsed + chipWidths[e]
+	end
+	for e = 1, chipRoom - chipUsed do
+		chipWidths[e] = chipWidths[e] + 1
+	end
+	for e = 1, chipCount do
+		local el = P.GLOW_ELEMENTS[e]
+		local w = chipWidths[e]
+		local chip = Button(page, el.text, w, chipX, -58, function()
+			ui.glowElement = this.key
+			FilterGlows()
+		end, "DmorphOctoGlowChip" .. e)
+		chip.key = el.key
+		chip:SetHeight(18)
+		if el.col then
+			chip.label:SetTextColor(el.col[1], el.col[2], el.col[3])
+		end
+		ui.glowChips[el.key] = chip
+		P.GlowTip(chip, el.text, el.key == "all" and "Shows every glow." or ("Shows only the " .. el.text .. " glows."),
+			"Click All to see every glow again.")
+		chipX = chipX + w + 2
+	end
+
+	ui.glowList = P.GlowCards(page, "DmorphOctoGlowList", 8, -82, LIST_W, function(row, index)
 		local all = M.GetGlows()
 		local i = ui.glowResult[index]
-		row.text:SetText(all.name[i])
-		if all.ported[i] then
-			row.info:SetText("TBC-MoP")
-		else
-			row.info:SetText("glow " .. all.visual[i])
-		end
-		if M.GetGlow(glowSlot) == all.enchant[i] then
-			row:LockHighlight()
-			row.tick:Show()
-			row.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
-		end
+		P.FillGlowCard(row, i, M.GetGlow(glowSlot) == all.enchant[i])
 	end, function(index)
 		local all = M.GetGlows()
 		Morph(M.SetGlow, glowSlot, all.enchant[ui.glowResult[index]])
-	end, GlowTooltip, LIST_W, 14)
+	end, GlowTooltip)
 	ui.glowList.leave = P.RefreshGlowBox
 	ui.glowBox = P.NewBox(page, "Glows", "dress", -62, 14, "Glow", P.StepGlow)
 	ui.glowEmpty = Label(page, "No glow list yet. Close the game, run tools\\update_from_game.ps1 from the "
@@ -2797,6 +3340,25 @@ local function FilterItems(keep)
 	ui.itemQualityButton:SetText(QualityText(prefs.itemQuality))
 	ui.itemSourceButton:SetText(M.ITEM_FILTERS[prefs.itemFilter].text)
 	ui.itemSlotLabel:SetText(M.SLOT_NAMES[itemSlot])
+	if itemSlot == 16 or itemSlot == 17 then
+		local style = M.GetWeaponStyle(itemSlot)
+		for i = 1, table.getn(M.WEAPON_STYLES) do
+			if M.WEAPON_STYLES[i].key == style then
+				ui.itemHoldButton:SetText(M.WEAPON_STYLES[i].text)
+			end
+		end
+		ui.itemHoldButton:Show()
+		local sheath = M.GetWeaponSheath(itemSlot)
+		for i = 1, table.getn(M.WEAPON_SHEATHS) do
+			if M.WEAPON_SHEATHS[i].key == sheath then
+				ui.itemSheathButton:SetText(M.WEAPON_SHEATHS[i].text)
+			end
+		end
+		ui.itemSheathButton:Show()
+	else
+		ui.itemHoldButton:Hide()
+		ui.itemSheathButton:Hide()
+	end
 	local note = Count(count, "item")
 	if itemSlot >= 16 and itemSlot <= 18 then
 		note = note .. ", NPC weapons included"
@@ -2817,6 +3379,7 @@ local function ShowItemSlot(slot)
 	ui.itemBox:SetText(M.GetState().items[slot] or "")
 	ShowTab("items")
 end
+ui.ShowItemSlot = ShowItemSlot
 
 local function CycleSlot(step)
 	local order = M.SLOT_ORDER
@@ -2896,7 +3459,41 @@ local function BuildItemsPage(page)
 	ui.itemSlotIcon:SetPoint("TOPLEFT", slotButton, "TOPLEFT", 2, -2)
 	ui.itemSlotLabel = Label(slotButton, "", "GameFontNormal", 34, -3, "DmorphOctoItemSlotLabel")
 	ui.itemCount = Label(slotButton, "", "GameFontDisableSmall", 34, -18, "DmorphOctoItemCount")
-	ui.itemLookup = Label(page, "", "GameFontDisableSmall", 244, -14, "DmorphOctoItemLookup")
+	ui.itemLookup = Label(page, "", "GameFontDisableSmall", 244, -24, "DmorphOctoItemLookup")
+	-- Hold as (main and off hand only): one-hand at your side, two-hand on your back.
+	ui.itemHoldButton = Button(page, "Hold: as it is", 112, PAGE_W - 178, -8, function()
+		local styles, now = M.WEAPON_STYLES, M.GetWeaponStyle(itemSlot)
+		local nextKey
+		for i = 1, table.getn(styles) do
+			if styles[i].key == now then
+				nextKey = styles[math.mod(i, table.getn(styles)) + 1].key
+			end
+		end
+		Morph(M.SetWeaponStyle, itemSlot, nextKey)
+		FilterItems(true)
+	end, "DmorphOctoItemHold")
+	ui.itemHoldButton:SetScript("OnEnter", function()
+		Tooltip(this, "Hold as", "Click: as the weapon is, one-hand (sheathed at your side) or two-hand (on your back).",
+			"The sheathe follows it unless Sheathe picks one. Needs DmorphHelper; DMorph users (2.28+) see it too.")
+	end)
+	ui.itemHoldButton:SetScript("OnLeave", HideTooltip)
+	-- Sheathe on (2.28.0): your back or your side, whatever the stance.
+	ui.itemSheathButton = Button(page, "Sheathe: as it is", 120, 262, -39, function()
+		local ways, now = M.WEAPON_SHEATHS, M.GetWeaponSheath(itemSlot)
+		local nextKey
+		for i = 1, table.getn(ways) do
+			if ways[i].key == now then
+				nextKey = ways[math.mod(i, table.getn(ways)) + 1].key
+			end
+		end
+		Morph(M.SetWeaponSheath, itemSlot, nextKey)
+		FilterItems(true)
+	end, "DmorphOctoItemSheath")
+	ui.itemSheathButton:SetScript("OnEnter", function()
+		Tooltip(this, "Sheathe on", "Click: as the weapon is, on your back or at your side.",
+			"DMorph users (2.28+) with DmorphHelper v17 see it too.")
+	end)
+	ui.itemSheathButton:SetScript("OnLeave", HideTooltip)
 	Button(page, "<", 24, PAGE_W - 60, -8, function()
 		CycleSlot(-1)
 	end)
@@ -3127,18 +3724,470 @@ local function BuildSlutmogPage(page)
 	Label(page, "Revealing pieces, by how much body they cover.", "GameFontDisableSmall", 136, y - 6)
 end
 
+-- Extra wear tab (2.29.0): spell looks worn on top of everything (Shadowform,
+-- shields, glows...), up to M.EXTRA_MAX at once; click to put on or take off.
+-- Category buttons (user, 30 Oct: "CLEANED UP INTO CATs"): the ported looks' names
+-- start with their category ("Wings: ..."); the client's own are spell looks.
+-- Two rows (2.37.0: the full Retail pull added auras, elements, horns, orbs, halos).
+P.EXTRA_CATS = {
+	{ text = "All" }, { text = "Wings", prefix = "Wings: " }, { text = "Bags", prefix = "Bag: " },
+	{ text = "Quivers", prefix = "Quiver: " }, { text = "Banners", prefix = "Banner: " },
+	{ text = "Cloaks", prefix = "Cloak: " }, { text = "Shadow", prefix = "Shadow: " }, { text = "Trails", prefix = "Trail: " },
+	{ text = "Auras", prefix = "Aura: " }, { text = "Elements", prefix = "Element: " }, { text = "Horns", prefix = "Horns: " },
+	{ text = "Orbs", prefix = "Orb: " }, { text = "Halos", prefix = "Halo: " },
+	-- 15 Dec (more from Retail): toy hats and masks on the head (Pepe, Sha masks...), props held in a hand.
+	{ text = "Hats", prefix = "Hat: " }, { text = "Held", prefix = "Held: " },
+	-- 15 Dec (extras audit): the game's own body tints (coloured glow, stone, see-through).
+	{ text = "Body", prefix = "Body: " },
+	{ text = "Spells", spells = true }, { text = "Arrows", ammo = "arrows" }, { text = "Missiles", ammo = "all" },
+	-- 4.2.0 (user: "a shop list in extras with all skins on and shop items"): the realm shop's entries
+	-- (Shop.lua) and every server/shop skin colour.
+	{ text = "Shop", shop = true },
+}
+-- 20 buttons: 16 apart, 15 high (was 17 / 16), so the last stays above "Take all off".
+P.EXTRA_CAT_STEP = 16
+-- Row labels per missile kind (M.GetShotCatalog).
+P.SHOT_KINDS = { Retail = "Retail arrow (ported pack)", Arrow = "arrow / shot", Missile = "spell missile" }
+P.extraCat = 1
+P.ARROW_CAT = 18
+function P.FilterExtra(keep)
+	local catalog = M.GetExtraWearCatalog()
+	local text = strlower(ui.extraSearch:GetText() or "")
+	local result, m = {}, 0
+	local cat = P.EXTRA_CATS[P.extraCat]
+	ui.extraAmmo, ui.extraShop = nil, nil
+	if cat.shop then
+		ui.extraShop = M.Shop.GetCatalog()
+		for i = 1, ui.extraShop.count do
+			local row = ui.extraShop.rows[i]
+			if text == "" or strfind(strlower(row.name .. " " .. row.info), text, 1, true) then
+				m = m + 1
+				result[m] = i
+			end
+		end
+		ui.extraResult = result
+		local sent = M.Shop.EntryCount()
+		ui.extraCount:SetText(Count(m, "look") .. (sent > 0 and " - click to put it on"
+			or " - shop items show after your next login"))
+		ui.extraList.SetCount(m, keep)
+		ui.extraWorn:SetText(sent > 0 and "Items go in their slot, mounts on your mount, pets on you; skins on your race."
+			or "The realm's shop sends its list when you log in: /reload or relog once, then open Shop again.")
+		return
+	end
+	if cat.ammo then
+		ui.extraAmmo = M.GetShotCatalog()
+		for i = 1, ui.extraAmmo.count do
+			local arrow = ui.extraAmmo.kinds[i] ~= "Missile"
+			if (cat.ammo == "all" or arrow) and (text == "" or strfind(strlower(ui.extraAmmo.names[i]), text, 1, true)) then
+				m = m + 1
+				result[m] = i
+			end
+		end
+		ui.extraResult = result
+		ui.extraCount:SetText(Count(m, cat.ammo == "all" and "missile" or "arrow") .. " - what your wand, bow or gun fires")
+		ui.extraList.SetCount(m, keep)
+		return
+	end
+	for i = 1, catalog.count do
+		local name = catalog.names[i]
+		local inCat = (not cat.prefix or strsub(name, 1, strlen(cat.prefix)) == cat.prefix) and (not cat.spells or not catalog.ported[i])
+		if inCat and (text == "" or strfind(strlower(name .. " " .. catalog.others[i] .. " " .. catalog.models[i]), text, 1, true)) then
+			m = m + 1
+			result[m] = i
+		end
+	end
+	ui.extraResult = result
+	ui.extraCount:SetText(Count(m, "look") .. ", " .. table.getn(M.GetExtraWear()) .. " of " .. M.EXTRA_MAX .. " worn")
+	ui.extraList.SetCount(m, keep)
+	local worn, names = M.GetExtraWear(), {}
+	for k = 1, table.getn(worn) do
+		names[k] = M.DescribeExtra(worn[k])
+	end
+	ui.extraWorn:SetText(names[1] and ("Wearing: " .. table.concat(names, ", ")) or "Click a look to put it on, click again to take it off.")
+end
+
+function P.RefreshExtra()
+	if ui.extraResult then
+		P.FilterExtra(true)
+	end
+	ui.extraList.Refresh()
+end
+
+-- 3.0: the categories down the left with how many each has, the list beside them.
+function P.BuildExtraPage(page)
+	ui.extraCats = {}
+	for i = 1, table.getn(P.EXTRA_CATS) do
+		local index = i
+		ui.extraCats[i] = Button(page, P.EXTRA_CATS[i].text, 112, 8, -8 - (i - 1) * P.EXTRA_CAT_STEP, function()
+			P.extraCat = index
+			P.PaintExtraCats()
+			P.FilterExtra()
+		end, "DmorphOctoExtraCat" .. i)
+		ui.extraCats[i]:SetHeight(P.EXTRA_CAT_STEP - 1)
+	end
+	-- The shop's list arrives a moment after login: redraw when it does.
+	M.Shop.onChange = function()
+		P.PaintExtraCats()
+		if ui.extraShop and ui.extraResult then
+			P.FilterExtra(true)
+		end
+	end
+	Label(page, "Search", "GameFontNormalSmall", 130, -12)
+	ui.extraSearch = EditBox(page, "DmorphOctoExtraSearch", 200, 172, -8)
+	ui.extraSearch:SetScript("OnTextChanged", function()
+		Debounce(ui.searchTimer, 0.25, P.FilterExtra)
+	end)
+	ui.extraSearch:SetScript("OnEnterPressed", function()
+		this:ClearFocus()
+		P.FilterExtra()
+	end)
+	ui.extraCount = Label(page, "", "GameFontDisableSmall", 380, -12, "DmorphOctoExtraCount")
+	ui.extraList = List(page, "DmorphOctoExtraList", 128, -34, 170, function(row, index)
+		local i = ui.extraResult[index]
+		if ui.extraShop then
+			local shopRow = ui.extraShop.rows[i]
+			row.text:SetText(shopRow.name)
+			row.info:SetText(shopRow.info)
+			if M.Shop.IsWorn(shopRow) then
+				row:LockHighlight()
+				row.tick:Show()
+			end
+			return
+		end
+		if ui.extraAmmo then
+			-- Arrows: the ammo items; the ticked one is what you shoot.
+			local ammo = ui.extraAmmo
+			row.text:SetText(ammo.names[i])
+			row.info:SetText(P.SHOT_KINDS[ammo.kinds[i]] or "")
+			if M.GetShot() == ammo.ids[i] then
+				row:LockHighlight()
+				row.tick:Show()
+			end
+			return
+		end
+		local catalog = M.GetExtraWearCatalog()
+		row.text:SetText(catalog.names[i])
+		row.info:SetText(catalog.ported[i] and "Retail (ported pack)" or catalog.others[i])
+		if M.IsWearingExtra(catalog.ids[i]) then
+			row:LockHighlight()
+			row.tick:Show()
+		end
+	end, function(index)
+		if ui.extraShop then
+			Morph(M.WearShopRow, ui.extraResult[index])
+			P.FilterExtra(true)
+			return
+		end
+		if ui.extraAmmo then
+			local id = ui.extraAmmo.ids[ui.extraResult[index]]
+			Morph(M.SetShot, M.GetShot() == id and 0 or id) -- clicking the one you shoot goes back to your own
+			P.FilterExtra(true)
+			return
+		end
+		local catalog = M.GetExtraWearCatalog()
+		Morph(M.ToggleExtraWear, catalog.ids[ui.extraResult[index]])
+		P.FilterExtra(true)
+	end, nil, PAGE_W - 144, 16)
+	Button(page, "Take all off", 112, 8, -346, function()
+		Morph(M.ClearExtraWear)
+		P.FilterExtra(true)
+	end, "DmorphOctoExtraClear")
+	ui.extraWorn = Label(page, "", "GameFontDisableSmall", 130, -352, "DmorphOctoExtraWorn")
+	ui.extraWorn:SetWidth(PAGE_W - 140)
+	ui.extraWorn:SetHeight(14)
+	P.PaintExtraCats()
+end
+
+-- The open category lit, each with how many it holds.
+function P.PaintExtraCats()
+	local catalog = M.GetExtraWearCatalog()
+	for k = 1, table.getn(ui.extraCats) do
+		local cat, n = P.EXTRA_CATS[k], 0
+		if cat.shop then
+			n = M.Shop.GetCatalog().count
+		elseif cat.ammo then
+			local shots = M.GetShotCatalog()
+			for i = 1, shots.count do
+				if cat.ammo == "all" or shots.kinds[i] ~= "Missile" then
+					n = n + 1
+				end
+			end
+		else
+			for i = 1, catalog.count do
+				if (not cat.prefix or strsub(catalog.names[i], 1, strlen(cat.prefix)) == cat.prefix) and (not cat.spells or not catalog.ported[i]) then
+					n = n + 1
+				end
+			end
+		end
+		ui.extraCats[k]:SetText(cat.text .. "  " .. n)
+		if k == P.extraCat then
+			ui.extraCats[k]:LockHighlight()
+		else
+			ui.extraCats[k]:UnlockHighlight()
+		end
+	end
+end
+
+-- First screen (3.0, user: "add weapon glows on the first screen, see our loadouts"):
+-- what you have on, each line a click away from changing it; your glows, extras, loadouts.
+P.HOME_SLOTS = { 1, 3, 15, 5, 4, 19, 9, 10, 6, 7, 8, 16, 17, 18 }
+function P.BuildHomePage(page)
+	local base = page:GetFrameLevel()
+	-- A card: darker panel, a purple bar, a heading. Rows sit on top of it.
+	local function Card(title, x, y, width, height)
+		local card = CreateFrame("Frame", nil, page)
+		card:SetFrameLevel(base + 1)
+		card:SetWidth(width)
+		card:SetHeight(height)
+		card:SetPoint("TOPLEFT", page, "TOPLEFT", x, y)
+		Flat(card, C.card, C.line)
+		local bar = card:CreateTexture(nil, "ARTWORK")
+		bar:SetTexture(WHITE)
+		bar:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		bar:SetWidth(3)
+		bar:SetHeight(14)
+		bar:SetPoint("TOPLEFT", card, "TOPLEFT", 6, -6)
+		Label(card, title, "GameFontNormal", 14, -6)
+		return card
+	end
+	local function Row(name, x, y, width, onClick)
+		local row = CreateFrame("Button", name, page)
+		row:SetFrameLevel(base + 3)
+		row:SetWidth(width)
+		row:SetHeight(22)
+		row:SetPoint("TOPLEFT", page, "TOPLEFT", x, y)
+		Hover(row, 0.14)
+		row.icon = row:CreateTexture(nil, "ARTWORK")
+		row.icon:SetWidth(18)
+		row.icon:SetHeight(18)
+		row.icon:SetPoint("LEFT", row, "LEFT", 3, 0)
+		row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+		row.left = Font(row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"), 10)
+		row.left:SetPoint("LEFT", row, "LEFT", 26, 0)
+		row.left:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+		row.right = Font(row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"), 11)
+		row.right:SetPoint("LEFT", row, "LEFT", 92, 0)
+		row.right:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+		row.right:SetJustifyH("LEFT")
+		row:SetScript("OnClick", onClick)
+		return row
+	end
+	Card("You are wearing", 8, -8, 326, 366)
+	ui.homeRows = {}
+	for i = 1, table.getn(P.HOME_SLOTS) do
+		local slot = P.HOME_SLOTS[i]
+		ui.homeRows[slot] = Row("DmorphOctoHomeSlot" .. slot, 11, -30 - (i - 1) * 24, 320, function()
+			ui.ShowItemSlot(slot)
+		end)
+		ui.homeRows[slot].left:SetText(M.SLOT_NAMES[slot])
+	end
+	Card("Weapons", 340, -8, 282, 102)
+	for i, slot in ipairs({ 16, 17 }) do
+		local s = slot
+		ui["homeGlow" .. s] = Row("DmorphOctoHomeGlow" .. s, 343, -30 - (i - 1) * 24, 276, function()
+			P.ShowGlowSlot(s)
+		end)
+		ui["homeGlow" .. s].left:SetText(M.SLOT_NAMES[s])
+	end
+	-- 3.2.0: weapons follow your gear (M.FollowWeapons). Click: on / off; right-click: forget.
+	ui.homeFollow = Row("DmorphOctoHomeFollow", 343, -78, 276, function()
+		if arg1 == "RightButton" then
+			Morph(M.ForgetWeaponLooks)
+		else
+			Morph(M.SetWeaponFollow, not M.GetWeaponFollow())
+		end
+	end)
+	ui.homeFollow:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	ui.homeFollow.left:SetText("Follow gear")
+	ui.homeFollow.icon:SetTexture("Interface\\Icons\\INV_Fishingpole_02")
+	ui.homeFollow:SetScript("OnEnter", function()
+		Tooltip(this, "Weapons follow your gear",
+			"Each real weapon keeps its own morph and glow (a fishing pole shows itself).",
+			"New ones get the last look of their kind: two-hander, one-hand + shield, two one-handers.",
+			"Click: on / off. Right-click: forget every weapon's look.")
+	end)
+	ui.homeFollow:SetScript("OnLeave", HideTooltip)
+	Card("Extras", 340, -114, 282, 54)
+	ui.homeExtra = Row("DmorphOctoHomeExtra", 343, -136, 276, function()
+		ShowTab("extra")
+	end)
+	ui.homeExtra.left:SetText("Wearing")
+	ui.homeExtra.icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_08")
+	local outfits = Card("Loadouts", 340, -172, 282, 168)
+	ui.homeOutfits = {}
+	for i = 1, 8 do
+		local n = i
+		local row = Row("DmorphOctoHomeOutfit" .. i, 346 + math.mod(i - 1, 2) * 136, -196 - math.floor((i - 1) / 2) * 36, 134, function()
+			local name = ui.homeOutfitNames and ui.homeOutfitNames[n]
+			if name then
+				Morph(M.LoadOutfit, name)
+			end
+		end)
+		row:SetHeight(33)
+		Flat(row, C.btn, C.line)
+		row.icon:Hide()
+		row.right:ClearAllPoints()
+		row.right:SetPoint("LEFT", row, "LEFT", 6, 0)
+		row.right:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+		row.right:SetJustifyH("CENTER")
+		ui.homeOutfits[i] = row
+	end
+	ui.homeEmpty = Label(outfits, "Build a look, then save it here.", "GameFontDisableSmall", 14, -30)
+	Button(page, "Save this look", 134, 346, -346, function()
+		ShowTab("wardrobe")
+		ui.outfitName:SetFocus()
+	end, "DmorphOctoHomeSave")
+	Button(page, "All loadouts", 134, 486, -346, function()
+		ShowTab("wardrobe")
+	end, "DmorphOctoHomeAll")
+end
+
+function P.RefreshHome()
+	local state = M.GetState()
+	local function CopyIcon(row, slot)
+		local source = ui.slots[slot]
+		if source then
+			row.icon:SetTexture(source.iconPath)
+		end
+	end
+	for slot, row in pairs(ui.homeRows) do
+		local item = state.items[slot]
+		CopyIcon(row, slot)
+		row.icon:SetVertexColor(1, 1, 1)
+		if item == 0 then
+			row.right:SetText("Invisible")
+			row.right:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+		elseif item then
+			-- The plain name, in its quality's colour.
+			local name = string.gsub(M.DescribeItem(item, slot), "^%[(.*)%] %(%d+%)$", "%1")
+			row.right:SetText(name)
+			local col = C.text
+			if M.IsPortedItem(item) then
+				col = C.accent
+			else
+				local ok, _, _, quality = pcall(GetItemInfo, item)
+				local q = ok and quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+				if q then
+					col = { q.r, q.g, q.b }
+				end
+			end
+			row.right:SetTextColor(col[1], col[2], col[3])
+		else
+			row.icon:SetVertexColor(0.45, 0.45, 0.45)
+			row.right:SetText("Your own")
+			row.right:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+		end
+	end
+	for _, slot in ipairs({ 16, 17 }) do
+		local picked = M.GetGlow(slot)
+		local row = ui["homeGlow" .. slot]
+		CopyIcon(row, slot)
+		row.right:SetText(picked and (picked == 0 and "No glow" or M.DescribeGlow(picked)) or "Your own")
+	end
+	if M.GetWeaponFollow() then
+		ui.homeFollow.right:SetText("On: each weapon keeps its look")
+		ui.homeFollow.right:SetTextColor(C.text[1], C.text[2], C.text[3])
+	else
+		ui.homeFollow.right:SetText("Off")
+		ui.homeFollow.right:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+	end
+	local worn = M.GetExtraWear()
+	local names = {}
+	for i = 1, table.getn(worn) do
+		names[i] = M.DescribeExtra(worn[i])
+	end
+	ui.homeExtra.right:SetText(table.getn(names) > 0 and table.concat(names, ", ") or "Nothing")
+	ui.homeOutfitNames = M.GetOutfitNames()
+	for i = 1, 8 do
+		local name = ui.homeOutfitNames[i]
+		ui.homeOutfits[i].right:SetText(name or "")
+		ui.homeOutfits[i].right:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+		if name then
+			ui.homeOutfits[i]:Show()
+		else
+			ui.homeOutfits[i]:Hide()
+		end
+	end
+	if ui.homeOutfitNames[1] then
+		ui.homeEmpty:Hide()
+	else
+		ui.homeEmpty:Show()
+	end
+end
+
 -- Sets tab --------------------------------------------------------------------------
 
 local function FilterSets(keep)
 	local prefs = Prefs()
 	local count
-	ui.setResult, count = M.FilterCatalog(M.GetSetCatalog(), ui.setSearch:GetText(),
+	local catalog = M.GetSetCatalog()
+	ui.setResult, count = M.FilterCatalog(catalog, ui.setSearch:GetText(),
 		M.SET_FILTERS[prefs.setFilter], M.QUALITY_FILTERS[prefs.setQuality].quality, prefs.sortSets, prefs.setType)
+	-- 3.0: one row per set, its colours ("Name (Mythic)") under the row's base name; only the picked expansion.
+	local byName = {}
+	for k = 1, count do
+		byName[catalog.names[ui.setResult[k]]] = ui.setResult[k]
+	end
+	ui.setColours = {}
+	ui.setBaseOf = {}
+	ui.setLabel = {}
+	local kept, n = {}, 0
+	for k = 1, count do
+		local i = ui.setResult[k]
+		local _, _, base, label = strfind(catalog.names[i], "^(.+) %(([^()]+)%)$")
+		local baseIndex = base and byName[base]
+		if (not prefs.setExpansion or catalog.expansion[i] == prefs.setExpansion) then
+			if baseIndex then
+				ui.setColours[baseIndex] = ui.setColours[baseIndex] or {}
+				table.insert(ui.setColours[baseIndex], i)
+				ui.setBaseOf[i] = baseIndex
+				ui.setLabel[i] = label
+			else
+				n = n + 1
+				kept[n] = i
+			end
+		end
+	end
+	ui.setBaseRows, ui.setBaseCount = kept, n
 	ui.setTypeButton:SetText(TypeText(prefs.setType))
 	ui.setQualityButton:SetText(QualityText(prefs.setQuality))
 	ui.setSourceButton:SetText(M.SET_FILTERS[prefs.setFilter].text)
-	ui.setCount:SetText(Count(count, "set"))
-	ui.setList.SetCount(count, keep)
+	ui.setBody = P.BodyKey()
+	ui.setCount:SetText(Count(n, "set"))
+	P.ComposeSets(keep)
+end
+
+function P.FilterSetsNow()
+	FilterSets()
+end
+
+-- "Fits my race" depends on the body you show: the list is redone when it changed.
+function P.BodyKey()
+	local race, gender = M.GetBodyRace()
+	return (race or 0) .. ":" .. (gender or 0)
+end
+
+function P.SetsStale()
+	return ui.setResult and M.SET_FILTERS[Prefs().setFilter].fits and ui.setBody ~= P.BodyKey()
+end
+
+-- The rows: the sets, with the open set's colours under it (user: "a way to select the
+-- different options that is neat"). Clicking a set opens it, clicking it again closes it.
+function P.ComposeSets(keep)
+	local rows, n = {}, 0
+	for k = 1, ui.setBaseCount do
+		local i = ui.setBaseRows[k]
+		n = n + 1
+		rows[n] = i
+		if i == ui.setOpen and ui.setColours[i] then
+			for c = 1, table.getn(ui.setColours[i]) do
+				n = n + 1
+				rows[n] = ui.setColours[i][c]
+			end
+		end
+	end
+	ui.setResult = rows
+	ui.setList.SetCount(n, keep)
 end
 
 local function RefreshSetGear()
@@ -3164,6 +4213,9 @@ function P.RefreshSetBox()
 end
 
 local function RefreshSets()
+	if P.SetsStale() then
+		FilterSets(true)
+	end
 	RefreshSetGear()
 	ui.setList.Refresh()
 	P.RefreshSetBox()
@@ -3192,8 +4244,22 @@ local function SetTooltip(index, row)
 	P.ShowSet(i, " - click to wear them")
 end
 
-function P.WearSetAt(pos)
-	ui.selectedSet = ui.setResult[pos]
+function P.WearSetAt(pos, stepping)
+	local i = ui.setResult[pos]
+	-- A set with colours: its row opens them, a second click closes them again.
+	if ui.setColours[i] and not stepping then
+		if ui.setOpen == i then
+			ui.setOpen = nil
+		else
+			ui.setOpen = i
+		end
+	elseif ui.setBaseOf[i] then
+		ui.setOpen = ui.setBaseOf[i]
+	elseif not stepping then
+		ui.setOpen = nil
+	end
+	ui.selectedSet = i
+	P.ComposeSets(true)
 	ui.setList.Refresh()
 	Morph(M.WearSet, ui.selectedSet)
 	P.RefreshSetBox()
@@ -3210,7 +4276,7 @@ function P.StepSet(step)
 	if not pos then
 		return SetStatus(false, "No sets in the list: clear the search or pick other filters.")
 	end
-	P.WearSetAt(pos)
+	P.WearSetAt(pos, true)
 	ui.setList.Show(pos)
 end
 
@@ -3245,14 +4311,24 @@ local function BuildSetsPage(page)
 	ui.setList = List(page, "DmorphOctoSetList", 8, -62, 70, function(row, index)
 		local catalog = M.GetSetCatalog()
 		local i = ui.setResult[index]
-		row.text:SetText(catalog.names[i])
-		row.text:SetTextColor(QualityColor(catalog.quality[i]))
-		row.info:SetText(Count(table.getn(catalog.pieces[i]), "piece"))
+		local colours = ui.setColours and ui.setColours[i]
+		if ui.setBaseOf and ui.setBaseOf[i] then
+			-- One of the open set's colours, set in under it.
+			row.text:SetText("      " .. ui.setLabel[i])
+			row.text:SetTextColor(C.text[1], C.text[2], C.text[3])
+			row.info:SetText(Count(table.getn(catalog.pieces[i]), "piece"))
+		else
+			row.text:SetText(catalog.names[i])
+			row.text:SetTextColor(QualityColor(catalog.quality[i]))
+			row.info:SetText(colours and (table.getn(colours) + 1) .. " colours " .. (ui.setOpen == i and "-" or "+") or Count(table.getn(catalog.pieces[i]), "piece"))
+		end
 		if i == ui.selectedSet then
 			row:LockHighlight()
 			row.tick:Show()
 		end
-	end, P.WearSetAt, SetTooltip, LIST_W, 14)
+	end, function(pos)
+		P.WearSetAt(pos) -- not the mouse button as its second value
+	end, SetTooltip, LIST_W, 14)
 	ui.setList.leave = P.RefreshSetBox
 	ui.setBox = P.NewBox(page, "Sets", "dress", -62, 14, "Try on", P.StepSet)
 	ui.setCount = Label(page, "", "GameFontDisableSmall", 10, -322, "DmorphOctoSetCount")
@@ -3273,7 +4349,7 @@ local function BuildSetsPage(page)
 	end)
 	ui.setGearButton:SetScript("OnLeave", HideTooltip)
 	RefreshSetGear()
-	Label(page, "Click a set to wear every piece. Hover: the pieces.", "GameFontDisableSmall", 156, -351)
+	Label(page, "Click a set to wear it and open its colours. Hover to try on.", "GameFontDisableSmall", 156, -351)
 end
 
 -- Wardrobe tab ------------------------------------------------------------------------
@@ -3299,6 +4375,10 @@ function P.RefreshOutfitBox()
 		P.ShowOutfit(selectedOutfit, "")
 	else
 		P.BoxShowItems(ui.outfitBox, nil, "No outfit picked", C.dim, "Hover an outfit to try it on.")
+	end
+	P.RefreshOutfitIcon()
+	if ui.iconPicker and ui.iconPicker:IsShown() and ui.iconPicker.outfit ~= selectedOutfit then
+		ui.iconPicker:Hide()
 	end
 end
 
@@ -3399,7 +4479,179 @@ local function BuildWardrobePage(page)
 		pendingDelete = selectedOutfit
 		StaticPopup_Show("DMORPHOCTO_DELETE_OUTFIT", selectedOutfit)
 	end)
+	P.BuildOutfitIcon(page, y)
+	-- Rows drag too: an outfit straight from the list onto a bar.
+	for i = 1, table.getn(ui.outfitList.rows) do
+		local row = ui.outfitList.rows[i]
+		row:RegisterForDrag("LeftButton")
+		row:SetScript("OnDragStart", function()
+			local name = ui.outfitNames and ui.outfitNames[this.index]
+			if name then
+				SetStatus(M.PickupOutfit(name))
+			end
+		end)
+	end
 end
+
+-- Outfits on action bars (user, 15 Dec 2026): the picked outfit's icon, next
+-- to Load/Delete. Drag it onto a bar (a "/dmorph outfit <name>" macro);
+-- click it to choose another icon.
+do
+local ICON_COLS, ICON_ROWS, ICON_SIZE = 12, 7, 30
+
+function P.RefreshOutfitIcon()
+	local button = ui.outfitIcon
+	if not button then
+		return
+	end
+	if selectedOutfit and M.GetOutfit(selectedOutfit) then
+		button.icon:SetTexture(M.GetOutfitIcon(selectedOutfit))
+		button.icon:SetVertexColor(1, 1, 1)
+		button.hint:SetText("Drag to an action bar\nClick to change the icon")
+	else
+		button.icon:SetTexture(M.OUTFIT_ICON)
+		button.icon:SetVertexColor(0.4, 0.4, 0.4)
+		button.hint:SetText("Pick an outfit, then drag\nits icon to an action bar")
+	end
+end
+
+function P.BuildOutfitIcon(page, y)
+	local button = CreateFrame("Button", "DmorphOctoOutfitIcon", page)
+	button:SetWidth(28)
+	button:SetHeight(28)
+	button:SetPoint("TOPLEFT", page, "TOPLEFT", 204, y + 3)
+	Flat(button, C.field, C.line)
+	button.icon = button:CreateTexture(nil, "ARTWORK")
+	button.icon:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -2)
+	button.icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
+	button.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	Hover(button)
+	button.hint = Label(page, "", "GameFontDisableSmall", 238, y + 1)
+	button:RegisterForDrag("LeftButton")
+	button:SetScript("OnDragStart", function()
+		if not selectedOutfit then
+			return SetStatus(false, "Pick an outfit in the list first.")
+		end
+		SetStatus(M.PickupOutfit(selectedOutfit))
+	end)
+	button:SetScript("OnClick", function()
+		if not selectedOutfit then
+			return SetStatus(false, "Pick an outfit in the list first.")
+		end
+		P.ToggleIconPicker()
+	end)
+	button:SetScript("OnEnter", function()
+		if selectedOutfit then
+			Tooltip(this, selectedOutfit, "Drag onto an action bar to put this outfit on with one click.",
+				"Click: choose another icon.", M.OutfitMacroText(selectedOutfit))
+		else
+			Tooltip(this, "Outfit button", "Pick an outfit in the list, then drag this onto an action bar.")
+		end
+	end)
+	button:SetScript("OnLeave", HideTooltip)
+	ui.outfitIcon = button
+
+	-- The icon picker: over the outfit list, a page of the game's macro icons.
+	local picker = CreateFrame("Frame", "DmorphOctoIconPicker", page)
+	picker:SetWidth(LIST_W)
+	picker:SetHeight(LIST_ROWS * ROW_HEIGHT)
+	picker:SetPoint("TOPLEFT", page, "TOPLEFT", 8, -66)
+	picker:SetFrameLevel(page:GetFrameLevel() + 10)
+	Flat(picker, C.panel, C.lineHi)
+	picker:EnableMouse(true)
+	picker:Hide()
+	picker.title = Label(picker, "Choose an icon", "GameFontNormalSmall", 8, -6)
+	picker.buttons = {}
+	local gap = math.floor((LIST_W - 12 - ICON_COLS * ICON_SIZE) / (ICON_COLS - 1))
+	for i = 1, ICON_COLS * ICON_ROWS do
+		local col, rowN = math.mod(i - 1, ICON_COLS), math.floor((i - 1) / ICON_COLS)
+		local b = CreateFrame("Button", "DmorphOctoIconPick" .. i, picker)
+		b:SetWidth(ICON_SIZE)
+		b:SetHeight(ICON_SIZE)
+		b:SetPoint("TOPLEFT", picker, "TOPLEFT", 6 + col * (ICON_SIZE + gap), -22 - rowN * (ICON_SIZE + 4))
+		b:SetFrameLevel(picker:GetFrameLevel() + 1)
+		b.icon = b:CreateTexture(nil, "ARTWORK")
+		b.icon:SetAllPoints(b)
+		b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+		b:SetScript("OnClick", function()
+			if this.texture and selectedOutfit then
+				SetStatus(M.SetOutfitIcon(selectedOutfit, this.texture))
+				picker:Hide()
+				P.RefreshOutfitIcon()
+			end
+		end)
+		picker.buttons[i] = b
+	end
+	picker.pageText = Label(picker, "", "GameFontDisableSmall", 8, -(LIST_ROWS * ROW_HEIGHT) + 18)
+	local prev = Button(picker, "<", 28, LIST_W - 130, -(LIST_ROWS * ROW_HEIGHT) + 26, function()
+		P.IconPickerPage(picker.page - 1)
+	end)
+	local nextB = Button(picker, ">", 28, LIST_W - 98, -(LIST_ROWS * ROW_HEIGHT) + 26, function()
+		P.IconPickerPage(picker.page + 1)
+	end)
+	local close = Button(picker, "Close", 60, LIST_W - 66, -(LIST_ROWS * ROW_HEIGHT) + 26, function()
+		picker:Hide()
+	end)
+	prev:SetFrameLevel(picker:GetFrameLevel() + 1)
+	nextB:SetFrameLevel(picker:GetFrameLevel() + 1)
+	close:SetFrameLevel(picker:GetFrameLevel() + 1)
+	picker.page = 1
+	ui.iconPicker = picker
+	P.RefreshOutfitIcon()
+end
+
+function P.IconPickerPage(pageN)
+	local picker = ui.iconPicker
+	local icons = M.GetMacroIcons()
+	local perPage = ICON_COLS * ICON_ROWS
+	local pages = math.max(1, math.ceil(table.getn(icons) / perPage))
+	if pageN < 1 then
+		pageN = pages
+	elseif pageN > pages then
+		pageN = 1
+	end
+	picker.page = pageN
+	local current = strlower(M.GetOutfitIcon(selectedOutfit))
+	for i = 1, perPage do
+		local b = picker.buttons[i]
+		local texture = icons[(pageN - 1) * perPage + i]
+		b.texture = texture
+		if texture then
+			b.icon:SetTexture(texture)
+			if strlower(texture) == current then
+				b:LockHighlight()
+			else
+				b:UnlockHighlight()
+			end
+			b:Show()
+		else
+			b:Hide()
+		end
+	end
+	picker.pageText:SetText("Page " .. pageN .. " of " .. pages)
+end
+
+function P.ToggleIconPicker()
+	local picker = ui.iconPicker
+	if picker:IsShown() then
+		return picker:Hide()
+	end
+	-- Open on the page with the outfit's icon.
+	local icons = M.GetMacroIcons()
+	local current = strlower(M.GetOutfitIcon(selectedOutfit))
+	local pageN = 1
+	for i = 1, table.getn(icons) do
+		if strlower(icons[i]) == current then
+			pageN = math.floor((i - 1) / (ICON_COLS * ICON_ROWS)) + 1
+			break
+		end
+	end
+	picker.outfit = selectedOutfit
+	picker.title:SetText("Choose an icon for \"" .. selectedOutfit .. "\"")
+	P.IconPickerPage(pageN)
+	picker:Show()
+end
+end -- do (icon picker: no locals at file level, it is at the 200 cap)
 
 StaticPopupDialogs["DMORPHOCTO_DELETE_OUTFIT"] = {
 	text = "Delete the outfit \"%s\"?",
@@ -3474,7 +4726,7 @@ setupNag:SetScript("OnUpdate", function()
 	end
 	local problem = P.SetupProblem()
 	if problem then
-		StaticPopup_Show("DMORPHOCTO_SETUP", problem)
+		StaticPopup_Show("DMORPHOCTO_SETUP", DmorphOcto_T(problem))
 	end
 end)
 
@@ -3643,17 +4895,1012 @@ local function BuildWeatherPage(page)
 	Label(page, ".weather rain heavy and .time 22:00 in chat.", "GameFontDisableSmall", 258, -357)
 end
 
+-- PvP tab (3.3.0, PvP.lua) -----------------------------------------------------------------
+
+-- The rule list on the left, the picked rule's settings on the right. Rules wear gear on
+-- other players (enemies too) while a spell is on cooldown, an aura is on them, or after a cast.
+function P.PvPRule()
+	return P.pvpPick and M.PvP.GetRules()[P.pvpPick]
+end
+
+-- Where a rule index sits in a page's list (P.pvpMap / P.funMap: list position -> rule index).
+function P.MapPosition(map, index)
+	for k = 1, table.getn(map or {}) do
+		if map[k] == index then
+			return k
+		end
+	end
+end
+
+-- The next entry after `current` in a list of { key, text } (or plain strings), wrapping round.
+function P.Cycle(list, current, field)
+	local n = table.getn(list)
+	for i = 1, n do
+		local entry = list[i]
+		local key = type(entry) == "table" and entry[field or "key"] or entry
+		if key == current then
+			return list[math.mod(i, n) + 1]
+		end
+	end
+	return list[1]
+end
+
+-- Rule cards (user, 14 Dec 2026: "it shows me this name the spell and rule and the model in a box i can
+-- choose a diff model easy make this box bigger"): who + on/off, when, and the look as a button that
+-- opens the look menu for that rule. Four cards, the mouse wheel scrolls.
+P.CARD_H = 63
+-- opts: map() -> rule indexes in order, pick() -> the picked rule index, choose(index),
+-- look(anchor, index), lines(rule) -> who, when, look.
+function P.CardList(page, key, x, y, width, count, opts)
+	local list = { cards = {}, offset = 0, count = count }
+	local function Wheel()
+		list.Scroll(arg1 > 0 and -1 or 1)
+	end
+	local well = CreateFrame("Frame", "DmorphOcto" .. key .. "Cards", page)
+	well:SetPoint("TOPLEFT", page, "TOPLEFT", x, y)
+	well:SetWidth(width)
+	well:SetHeight(count * (P.CARD_H + 4) + 4)
+	Flat(well, C.field, C.line)
+	well:EnableMouseWheel(true)
+	well:SetScript("OnMouseWheel", Wheel)
+	for i = 1, count do
+		local card = CreateFrame("Button", "DmorphOcto" .. key .. "Card" .. i, well)
+		card:SetPoint("TOPLEFT", well, "TOPLEFT", 4, -4 - (i - 1) * (P.CARD_H + 4))
+		card:SetWidth(width - 8)
+		card:SetHeight(P.CARD_H)
+		Flat(card, C.card, C.line)
+		card:EnableMouseWheel(true)
+		card:SetScript("OnMouseWheel", Wheel)
+		card:SetScript("OnClick", function()
+			opts.choose(this.ruleIndex)
+		end)
+		card.who = Label(card, "", "GameFontNormal", 6, -5)
+		card.who:SetWidth(width - 50)
+		card.who:SetHeight(14)
+		card.who:SetJustifyH("LEFT")
+		card.state = Label(card, "", "GameFontNormalSmall", width - 38, -6)
+		card.when = Label(card, "", "GameFontNormalSmall", 6, -22)
+		card.when:SetWidth(width - 20)
+		card.when:SetHeight(12)
+		card.when:SetJustifyH("LEFT")
+		card.look = Button(card, "", width - 20, 6, -37, function()
+			opts.look(this, this:GetParent().ruleIndex)
+		end, "DmorphOcto" .. key .. "Card" .. i .. "Look")
+		card.look:SetHeight(20)
+		card.look:SetScript("OnEnter", function()
+			Tooltip(this, "Change the look", "Click to pick another look for this rule.")
+		end)
+		card.look:SetScript("OnLeave", HideTooltip)
+		card:Hide()
+		list.cards[i] = card
+	end
+	list.more = Label(well, "", "GameFontDisableSmall", width - 60, -(count * (P.CARD_H + 4)) - 6)
+
+	function list.Refresh()
+		local map, rules = opts.map(), M.PvP.GetRules()
+		local n = table.getn(map)
+		if list.offset > n - count then
+			list.offset = math.max(0, n - count)
+		end
+		for i = 1, count do
+			local card, index = list.cards[i], map[list.offset + i]
+			local rule = index and rules[index]
+			if rule then
+				card.ruleIndex = index
+				local who, when, look = opts.lines(rule)
+				card.who:SetText(who)
+				card.when:SetText(when)
+				card.look:SetText(look)
+				card.state:SetText(rule.on and "on" or "off")
+				local picked = index == opts.pick()
+				local col = picked and C.gold or C.line
+				card:SetBackdropBorderColor(col[1], col[2], col[3], 1)
+				if rule.on then
+					card.who:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+					card.state:SetTextColor(0.4, 1, 0.4)
+				else
+					card.who:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+					card.state:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+				end
+				card:Show()
+			else
+				card.ruleIndex = nil
+				card:Hide()
+			end
+		end
+		list.more:SetText(n > count and ((list.offset + 1) .. "-" .. math.min(n, list.offset + count) .. " of " .. n) or "")
+	end
+
+	function list.Scroll(step)
+		list.offset = math.max(0, list.offset + step)
+		list.Refresh()
+	end
+
+	-- Scrolls a rule's card into view.
+	function list.ShowIndex(index)
+		local pos = P.MapPosition(opts.map(), index)
+		if pos then
+			if pos <= list.offset then
+				list.offset = pos - 1
+			elseif pos > list.offset + count then
+				list.offset = pos - count
+			end
+		end
+		list.Refresh()
+	end
+	return list
+end
+
+-- What a PvP card says: "Goober Paladin", "Divine Shield, on cooldown", "Violet dildo".
+function P.PvPCardLines(rule)
+	local PV = M.PvP
+	local when
+	if rule.when == "always" then
+		when = "Always"
+	else
+		local how = rule.when == "aura" and "while up" or rule.when == "cast" and "after the cast" or "on cooldown"
+		when = (rule.spell or "No spell yet") .. ", " .. how
+	end
+	if rule.fun then
+		local mount = rule.mount and (M.GetDisplayName(rule.mount) or ("mount " .. rule.mount))
+		when = mount and ("Riding " .. mount) or "Always on"
+	end
+	local look = PV.LookName(rule)
+	if look then
+		local _, _, short = strfind(look, "^(.- dildo), ")
+		look = short or look
+	end
+	return PV.WhoText(rule), when, look or (rule.fun and "Their own look" or "Their own gear")
+end
+
+-- The PvP page (user, 14 Dec 2026: "clear and easy ... the best ever"): the rule as a sentence on
+-- top, Class / Who / Spell as drop-downs (a class's spells under it), When, players by name (kept
+-- in the rule), one-click looks, and colour + size for the dildo. Rules name themselves.
+P.PVP_CLASS_COORDS = {
+	WARRIOR = { 0, 0.25, 0, 0.25 }, MAGE = { 0.25, 0.5, 0, 0.25 }, ROGUE = { 0.5, 0.75, 0, 0.25 },
+	DRUID = { 0.75, 1, 0, 0.25 }, HUNTER = { 0, 0.25, 0.25, 0.5 }, SHAMAN = { 0.25, 0.5, 0.25, 0.5 },
+	PRIEST = { 0.5, 0.75, 0.25, 0.5 }, WARLOCK = { 0.75, 1, 0.25, 0.5 }, PALADIN = { 0, 0.25, 0.5, 0.75 },
+}
+
+-- "5 min", "30 s", "1 h".
+function P.PvPTime(seconds)
+	if not seconds or seconds <= 0 then
+		return nil
+	elseif seconds >= 3600 then
+		return (seconds / 3600) .. " h"
+	elseif seconds >= 60 then
+		return math.floor(seconds / 60 + 0.5) .. " min"
+	end
+	return seconds .. " s"
+end
+
+function P.RefreshPvP()
+	local PV = M.PvP
+	local rules = PV.GetRules()
+	P.pvpMap = PV.RuleIndexes(false)
+	if P.pvpPick and (not rules[P.pvpPick] or rules[P.pvpPick].fun) then
+		P.pvpPick = nil
+	end
+	-- Open on the first rule (user, 14 Dec: an empty editor looked like "nothing is there at all").
+	if not P.pvpPick and P.pvpMap[1] then
+		P.pvpPick = P.pvpMap[1]
+	end
+	ui.pvpList.ShowIndex(P.pvpPick)
+	ui.pvpOn:SetText(PV.IsOn() and "PvP morphs: on" or "PvP morphs: off")
+	Highlight(ui.pvpOn, PV.IsOn())
+	local ok, problem = PV.CanRun()
+	local rule = P.PvPRule()
+	for i = 1, table.getn(ui.pvpEdit) do
+		SetEnabled(ui.pvpEdit[i], rule ~= nil)
+	end
+	if not rule then
+		ui.pvpSummary:SetText("No rule yet: press New.")
+		rule = {}
+	else
+		ui.pvpSummary:SetText(PV.WhoText(rule) .. " = " .. (PV.LookName(rule) or "their own gear") .. " "
+			.. PV.WhenText(rule) .. (rule.on and "" or "  (off)"))
+	end
+	ui.pvpProblem:SetText(ok and "" or problem)
+	-- Class / who / spell.
+	ui.pvpClass:SetText(rule.class and PV.ClassText(rule.class) or "Any class")
+	local c = rule.class and P.PVP_CLASS_COORDS[rule.class]
+	if c then
+		ui.pvpClass.icon:SetTexture("Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes")
+		ui.pvpClass.icon:SetTexCoord(c[1], c[2], c[3], c[4])
+	else
+		ui.pvpClass.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+		ui.pvpClass.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	end
+	for i = 1, table.getn(PV.WHO) do
+		if PV.WHO[i].key == rule.who then
+			ui.pvpWho:SetText(PV.WHO[i].text)
+		end
+	end
+	local spellText = rule.spell or "Pick a spell ..."
+	if rule.when == "always" then
+		spellText = "No spell (Always)"
+	end
+	ui.pvpSpell:SetText(spellText)
+	SetEnabled(ui.pvpSpell, P.pvpPick ~= nil and rule.when ~= "always")
+	for i = 1, table.getn(ui.pvpWhenButtons) do
+		Highlight(ui.pvpWhenButtons[i], ui.pvpWhenButtons[i].key == rule.when)
+	end
+	-- Names (a rule with names counts only them).
+	local players = rule.players or {}
+	local n = table.getn(players)
+	for i = 1, 4 do
+		local chip = ui.pvpChips[i]
+		if i <= n then
+			chip.index = i
+			chip:SetText((i == 4 and n > 4) and ("+" .. (n - 3) .. " more") or players[i])
+			chip:Show()
+		else
+			chip:Hide()
+		end
+	end
+	ui.pvpNoNames:SetText(n == 0 and "No names: every player who fits counts." or "")
+	-- Looks: the one-click row, then colour + size for the dildo.
+	local _, nSize, nColour = PV.NoveltyParts(rule.display)
+	for k = 1, table.getn(ui.pvpQuick) do
+		local quick = PV.QUICK[k]
+		local on = false
+		if quick then
+			if quick[2] == "Dildo" then
+				on = nSize ~= nil
+			else
+				on = rule.lookName == quick[3] or (rule.display and PV.LookName(rule) == quick[3])
+			end
+		end
+		Highlight(ui.pvpQuick[k], on)
+	end
+	for i = 1, 16 do
+		local swatch = ui.pvpSwatches[i]
+		if nSize then
+			swatch:Show()
+			Highlight(swatch, i == nColour)
+			swatch:SetBackdropBorderColor(i == nColour and 1 or C.line[1], i == nColour and 1 or C.line[2], i == nColour and 1 or C.line[3], 1)
+		else
+			swatch:Hide()
+		end
+	end
+	for i = 1, 3 do
+		if nSize then
+			ui.pvpSizes[i]:Show()
+			Highlight(ui.pvpSizes[i], i == nSize)
+		else
+			ui.pvpSizes[i]:Hide()
+		end
+	end
+	ui.pvpLook:SetText(PV.LookName(rule) and ("Look: " .. PV.LookName(rule)) or "All looks ...")
+	ui.pvpRuleOn:SetText(rule.on and "Rule on" or "Rule off")
+	Highlight(ui.pvpRuleOn, rule.on)
+	-- Preview: a model rule shows the model, a gear rule your character wearing it.
+	local title = rule.name or "No rule"
+	if rule.display then
+		ui.pvpBox:Hide()
+		ui.pvpModelBox:Show()
+		P.BoxShowModel(ui.pvpModelBox, rule.display, title, C.gold, PV.LookName(rule))
+	else
+		ui.pvpModelBox:Hide()
+		ui.pvpBox:Show()
+		local items = {}
+		for _, id in pairs(PV.RuleItems(rule)) do
+			table.insert(items, id)
+		end
+		P.BoxShowItems(ui.pvpBox, items, title, C.gold, PV.LookName(rule) or "Their own gear")
+	end
+end
+
+-- Class drop-down: any class, then the nine.
+function P.PvPClassMenu(anchor)
+	local PV, rule = M.PvP, P.PvPRule()
+	if not rule then
+		return
+	end
+	local options = { { text = "Any class", checked = rule.class == nil, class = "ANY" } }
+	for i = 1, table.getn(PV.CLASSES) do
+		table.insert(options, { text = PV.ClassText(PV.CLASSES[i]), checked = rule.class == PV.CLASSES[i], class = PV.CLASSES[i] })
+	end
+	OpenMenu(anchor, options, function(option)
+		PV.SetClass(P.pvpPick, option.class ~= "ANY" and option.class or nil)
+		P.RefreshPvP()
+	end)
+end
+
+-- Spell drop-down: the class's spells with their cooldowns, then "Type another spell".
+function P.PvPSpellMenu(anchor)
+	local PV, rule = M.PvP, P.PvPRule()
+	if not rule then
+		return
+	end
+	local options = {}
+	local spells = rule.class and PV.CLASS_SPELLS[rule.class]
+	if spells then
+		table.insert(options, { text = PV.ClassText(rule.class) .. " spells", header = true })
+		for i = 1, table.getn(spells) do
+			local s = spells[i]
+			local info = s[3] == "aura" and "while up" or P.PvPTime(s[2])
+			table.insert(options, { text = s[1] .. (info and ("  (" .. info .. ")") or ""), spell = s,
+				checked = strlower(rule.spell or "") == strlower(s[1]) })
+		end
+	else
+		table.insert(options, { text = "Pick a class to see its spells", header = true })
+	end
+	table.insert(options, { text = "Type another spell ...", typed = true })
+	OpenMenu(anchor, options, function(option)
+		if option.typed then
+			ui.pvpSpellBox:SetText(rule.spell or "")
+			ui.pvpSpellBox:Show()
+			ui.pvpSpellBox:SetFocus()
+			return
+		end
+		SetStatus(PV.SetSpell(P.pvpPick, option.spell[1], option.spell[2], option.spell[3]))
+		P.RefreshPvP()
+	end)
+end
+
+function P.PvPWhoMenu(anchor)
+	local PV, rule = M.PvP, P.PvPRule()
+	if not rule then
+		return
+	end
+	local options = {}
+	for i = 1, table.getn(PV.WHO) do
+		table.insert(options, { text = PV.WHO[i].text, key = PV.WHO[i].key, checked = rule.who == PV.WHO[i].key })
+	end
+	OpenMenu(anchor, options, function(option)
+		PV.SetWho(P.pvpPick, option.key)
+		PV.AutoName(rule)
+		P.RefreshPvP()
+	end)
+end
+
+-- The Look menu: groups first (your look, outfits, the PvP pack's groups), then a group's entries.
+function P.OpenLooks(anchor, index, refresh)
+	P.lookPick, P.lookRefresh = index, refresh
+	P.PvPLookMenu(anchor)
+end
+
+-- Shared by the PvP and Fun pages: P.lookPick is the rule, P.lookRefresh redraws the page.
+function P.PvPLookMenu(anchor, group)
+	local PV = M.PvP
+	local rule = PV.GetRules()[P.lookPick or 0]
+	if not rule then
+		return
+	end
+	local options = {}
+	if not group then
+		table.insert(options, { text = "Their own gear", checked = not rule.outfit and not rule.display
+			and not next(rule.items or {}), key = "own" })
+		table.insert(options, { text = "My current look", key = "mine" })
+		if table.getn(M.GetOutfitNames()) > 0 then
+			table.insert(options, { text = "My outfits ...", checked = rule.outfit ~= nil, key = "outfits" })
+		end
+		for g = 1, table.getn(PV.PACK) do
+			table.insert(options, { text = PV.PACK[g].group .. " ...", key = g })
+		end
+	elseif group == "outfits" then
+		local names = M.GetOutfitNames()
+		for i = 1, math.min(table.getn(names), 19) do
+			table.insert(options, { text = names[i], checked = rule.outfit == names[i], outfit = names[i] })
+		end
+	else
+		local list = PV.PACK[group].sets or PV.PACK[group].models
+		for i = 1, table.getn(list) do
+			local model = PV.PACK[group].models and list[i][2]
+			table.insert(options, { text = list[i][1], g = group, i = i, checked = model and rule.display == model })
+		end
+	end
+	OpenMenu(anchor, options, function(option)
+		if option.key == "own" then
+			rule.outfit, rule.display, rule.items, rule.lookName, rule.note = nil, nil, {}, nil, nil
+			PV.AutoName(rule)
+		elseif option.key == "mine" then
+			SetStatus((rule.fun and PV.UseMe or PV.UseCurrentLook)(P.lookPick))
+		elseif option.key then
+			return P.PvPLookMenu(anchor, option.key)
+		elseif option.outfit then
+			rule.outfit, rule.display, rule.lookName = option.outfit, nil, nil
+			PV.AutoName(rule)
+		else
+			SetStatus(PV.UsePack(P.lookPick, option.g, option.i))
+		end
+		P.lookRefresh()
+	end)
+end
+
+function P.PvPAddName(name)
+	SetStatus(M.PvP.AddPlayer(P.pvpPick, name))
+	ui.pvpNameBox:SetText("")
+	ui.pvpNameBox:ClearFocus()
+	P.RefreshPvP()
+end
+
+function P.BuildPvPPage(page)
+	local PV = M.PvP
+	Label(page, "PvP morphs", "GameFontNormal", 10, -12)
+	Label(page, "Turn other players, enemies too, into a look. Only on your screen.", "GameFontDisableSmall", 96, -15)
+	ui.pvpOn = Button(page, "PvP morphs: on", 120, PAGE_W - 128, -8, function()
+		PV.SetOn(not PV.IsOn())
+		P.RefreshPvP()
+	end, "DmorphOctoPvPOn")
+
+	ui.pvpList = P.CardList(page, "PvP", 8, -40, 152, 4, {
+		map = function() return P.pvpMap or {} end,
+		pick = function() return P.pvpPick end,
+		choose = function(index)
+			P.pvpPick = index
+			P.RefreshPvP()
+		end,
+		look = function(anchor, index)
+			P.pvpPick = index
+			P.RefreshPvP()
+			P.OpenLooks(anchor, index, P.RefreshPvP)
+		end,
+		lines = P.PvPCardLines,
+	})
+	Button(page, "New", 46, 8, -318, function()
+		P.pvpPick = PV.NewRule()
+		P.RefreshPvP()
+		SetStatus(true, "New rule: pick a class, a spell and a look.")
+	end, "DmorphOctoPvPNew")
+	Button(page, "Delete", 50, 56, -318, function()
+		if not P.pvpPick then
+			return SetStatus(false, "Pick a rule first.")
+		end
+		PV.DeleteRule(P.pvpPick)
+		P.pvpPick = nil
+		P.RefreshPvP()
+	end, "DmorphOctoPvPDelete")
+	Button(page, "Presets", 50, 108, -318, function()
+		local added = PV.AddPresets()
+		P.RefreshPvP()
+		SetStatus(true, added > 0 and ("Added " .. added .. " preset rule(s).") or "The presets are already in your list.")
+	end, "DmorphOctoPvPPresets")
+
+	local x0, fx = 168, 208
+	ui.pvpEdit = {}
+	local function Edit(widget)
+		table.insert(ui.pvpEdit, widget)
+		return widget
+	end
+
+	-- The rule, as a sentence.
+	ui.pvpSummary = Label(page, "", "GameFontNormalSmall", x0, -40, "DmorphOctoPvPSummary")
+	ui.pvpSummary:SetWidth(268)
+	ui.pvpSummary:SetHeight(26)
+	ui.pvpSummary:SetJustifyV("TOP")
+	ui.pvpSummary:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+
+	-- Class + who, spell, when.
+	Label(page, "Class", "GameFontNormalSmall", x0, -76)
+	ui.pvpClass = Edit(Button(page, "", 108, fx, -72, function()
+		P.PvPClassMenu(this)
+	end, "DmorphOctoPvPClass"))
+	ui.pvpClass.icon = ui.pvpClass:CreateTexture(nil, "OVERLAY")
+	ui.pvpClass.icon:SetWidth(16)
+	ui.pvpClass.icon:SetHeight(16)
+	ui.pvpClass.icon:SetPoint("LEFT", ui.pvpClass, "LEFT", 4, 0)
+	ui.pvpClass.label:ClearAllPoints()
+	ui.pvpClass.label:SetPoint("LEFT", ui.pvpClass, "LEFT", 22, 0)
+	ui.pvpClass.label:SetPoint("RIGHT", ui.pvpClass, "RIGHT", -3, 0)
+	ui.pvpWho = Edit(Button(page, "", 112, fx + 116, -72, function()
+		P.PvPWhoMenu(this)
+	end, "DmorphOctoPvPWho"))
+	Label(page, "Spell", "GameFontNormalSmall", x0, -102)
+	ui.pvpSpell = Edit(Button(page, "", 228, fx, -98, function()
+		P.PvPSpellMenu(this)
+	end, "DmorphOctoPvPSpell"))
+	-- "Type another spell" opens this box over the drop-down.
+	ui.pvpSpellBox = EditBox(page, "DmorphOctoPvPSpellBox", 228, fx, -99, 40)
+	ui.pvpSpellBox:SetFrameLevel(ui.pvpSpell:GetFrameLevel() + 3)
+	ui.pvpSpellBox:Hide()
+	ui.pvpSpellBox:SetScript("OnEnterPressed", function()
+		this:Hide()
+		SetStatus(PV.SetSpell(P.pvpPick, this:GetText()))
+		P.RefreshPvP()
+	end)
+	ui.pvpSpellBox:SetScript("OnEscapePressed", function()
+		this:Hide()
+	end)
+	Label(page, "When", "GameFontNormalSmall", x0, -128)
+	ui.pvpWhenButtons = {}
+	local whenText = { "On cooldown", "While up", "Always" }
+	for i = 1, 3 do
+		local when = PV.WHEN[i]
+		local button = Edit(Button(page, whenText[i], i == 1 and 84 or 70, fx + (i == 1 and 0 or (i - 1) * 74 + 14), -124, function()
+			SetStatus(PV.SetWhen(P.pvpPick, this.key))
+			P.RefreshPvP()
+		end, "DmorphOctoPvPWhen" .. when.key))
+		button.key, button.when = when.key, i
+		button:SetScript("OnEnter", function()
+			Tooltip(this, this:GetText(), PV.WHEN[this.when].info)
+		end)
+		button:SetScript("OnLeave", HideTooltip)
+		table.insert(ui.pvpWhenButtons, button)
+	end
+
+	-- Players by name.
+	Label(page, "Names", "GameFontNormalSmall", x0, -154)
+	ui.pvpNameBox = EditBox(page, "DmorphOctoPvPNameBox", 98, fx, -150, 12)
+	ui.pvpNameBox:SetScript("OnEnterPressed", function()
+		P.PvPAddName(this:GetText())
+	end)
+	Edit(Button(page, "Add", 40, fx + 102, -150, function()
+		P.PvPAddName(ui.pvpNameBox:GetText())
+	end, "DmorphOctoPvPAddName"))
+	Edit(Button(page, "Add target", 82, fx + 146, -150, function()
+		if not UnitIsPlayer("target") or UnitIsUnit("target", "player") then
+			return SetStatus(false, "Target another player first.")
+		end
+		P.PvPAddName(UnitName("target"))
+	end, "DmorphOctoPvPAddTarget"))
+	ui.pvpChips = {}
+	for i = 1, 4 do
+		local chip = Button(page, "", 64, x0 + (i - 1) * 68, -175, function()
+			SetStatus(PV.RemovePlayer(P.pvpPick, this.index))
+			P.RefreshPvP()
+		end, "DmorphOctoPvPChip" .. i)
+		chip:SetHeight(18)
+		chip:SetScript("OnEnter", function()
+			Tooltip(this, "Click to take them off", "The rule then counts the rest of its list.")
+		end)
+		chip:SetScript("OnLeave", HideTooltip)
+		chip:Hide()
+		table.insert(ui.pvpChips, chip)
+	end
+	ui.pvpNoNames = Label(page, "", "GameFontDisableSmall", x0, -179)
+
+	-- Looks: one click, then colour + size for the dildo.
+	Label(page, "Turn into", "GameFontNormalSmall", x0, -202)
+	ui.pvpQuick = {}
+	for k = 1, 8 do
+		local col, row = math.mod(k - 1, 4), math.floor((k - 1) / 4)
+		local quick = PV.QUICK[k]
+		local button = Edit(Button(page, quick and quick[1] or "More ...", 65, x0 + col * 67.7, -216 - row * 24, function()
+			if not this.k then
+				return P.OpenLooks(this, P.pvpPick, P.RefreshPvP)
+			end
+			SetStatus(PV.UseQuick(P.pvpPick, this.k))
+			P.RefreshPvP()
+		end, "DmorphOctoPvPQuick" .. k))
+		button.k = quick and k or nil
+		table.insert(ui.pvpQuick, button)
+	end
+	ui.pvpSwatches = {}
+	for i = 1, 16 do
+		local colour = PV.NOVELTY.colours[i]
+		local swatch = Button(page, "", 15, x0 + (i - 1) * 16.8, -268, function()
+			SetStatus(PV.SetNovelty(P.pvpPick, nil, nil, this.colour))
+			P.RefreshPvP()
+		end, "DmorphOctoPvPSwatch" .. i)
+		swatch:SetHeight(15)
+		swatch.colour = i
+		swatch.fill = swatch:CreateTexture(nil, "OVERLAY")
+		swatch.fill:SetTexture(1, 1, 1)
+		swatch.fill:SetVertexColor(colour[2], colour[3], colour[4])
+		swatch.fill:SetPoint("TOPLEFT", swatch, "TOPLEFT", 2, -2)
+		swatch.fill:SetPoint("BOTTOMRIGHT", swatch, "BOTTOMRIGHT", -2, 2)
+		swatch:SetScript("OnEnter", function()
+			Tooltip(this, PV.NOVELTY.colours[this.colour][1])
+		end)
+		swatch:SetScript("OnLeave", HideTooltip)
+		table.insert(ui.pvpSwatches, swatch)
+	end
+	ui.pvpSizes = {}
+	for i = 1, 3 do
+		local size = Button(page, PV.NOVELTY.sizes[i] .. " size", 87, x0 + (i - 1) * 90.5, -288, function()
+			SetStatus(PV.SetNovelty(P.pvpPick, nil, this.size, nil))
+			P.RefreshPvP()
+		end, "DmorphOctoPvPSize" .. i)
+		size.size = i
+		table.insert(ui.pvpSizes, size)
+	end
+	ui.pvpProblem = Label(page, "", "GameFontRedSmall", x0, -314, "DmorphOctoPvPProblem")
+	ui.pvpProblem:SetWidth(268)
+
+	-- The whole menu, test, on/off.
+	ui.pvpLook = Edit(Button(page, "", 172, x0, -332, function()
+		P.OpenLooks(this, P.pvpPick, P.RefreshPvP)
+	end, "DmorphOctoPvPLook"))
+	ui.pvpLook:SetScript("OnEnter", function()
+		Tooltip(this, "All looks", "Tier sets, small models, the dildo, your outfits or your current look.")
+	end)
+	ui.pvpLook:SetScript("OnLeave", HideTooltip)
+	Edit(Button(page, "Test (10 s)", 92, x0 + 176, -332, function()
+		SetStatus(PV.TestOnTarget(P.pvpPick))
+	end, "DmorphOctoPvPTest"))
+	ui.pvpRuleOn = Edit(Button(page, "Rule on", 268, x0, -358, function()
+		local rule = P.PvPRule()
+		rule.on = not rule.on
+		P.RefreshPvP()
+	end, "DmorphOctoPvPRuleOn"))
+
+	local function Step(step)
+		local n = table.getn(P.pvpMap)
+		if n == 0 then
+			return SetStatus(false, "No rules yet: press New.")
+		end
+		local pos = P.StepPosition(P.MapPosition(P.pvpMap, P.pvpPick), step, n)
+		P.pvpPick = P.pvpMap[pos]
+		P.RefreshPvP()
+	end
+	ui.pvpBox = P.NewBox(page, "PvP", "dress", -40, 18, "Look", Step)
+	ui.pvpModelBox = P.NewBox(page, "PvPModel", "model", -40, 18, "Look", Step)
+	ui.pvpModelBox:Hide()
+end
+
+-- The Fun page (user, 14 Dec 2026: "change our whole raid to a model or of me or a dildo or anything
+-- i choose, can change friends mounts"): always-on rules for your group, names or everyone, with a
+-- look and a mount skin. Same engine as PvP morphs, own switch.
+P.FUN_WHO = { { "group", "My group" }, { "friend", "Friendly" }, { "any", "Everyone" } }
+-- One-click looks: "me", then PV.QUICK entries by index, then More.
+P.FUN_QUICK = { "me", 1, 2, 3, 4, 5, 6 }
+
+function P.FunRule()
+	return P.funPick and M.PvP.GetRules()[P.funPick]
+end
+
+function P.RefreshFun()
+	local PV = M.PvP
+	local rules = PV.GetRules()
+	P.funMap = PV.RuleIndexes(true)
+	if P.funPick and (not rules[P.funPick] or not rules[P.funPick].fun) then
+		P.funPick = nil
+	end
+	if not P.funPick and P.funMap[1] then
+		P.funPick = P.funMap[1]
+	end
+	ui.funList.ShowIndex(P.funPick)
+	ui.funOn:SetText(PV.IsFunOn() and "Fun: on" or "Fun: off")
+	Highlight(ui.funOn, PV.IsFunOn())
+	local ok, problem = PV.CanRun()
+	ui.funProblem:SetText(ok and "" or problem)
+	local rule = P.FunRule()
+	for i = 1, table.getn(ui.funEdit) do
+		SetEnabled(ui.funEdit[i], rule ~= nil)
+	end
+	if not rule then
+		ui.funSummary:SetText("Press New: then pick who, and what they turn into.")
+		rule = {}
+	else
+		ui.funSummary:SetText((rule.name or "?") .. (rule.on and "" or "  (off)"))
+	end
+	for i = 1, table.getn(ui.funWho) do
+		local hasNames = rule.players and table.getn(rule.players) > 0
+		Highlight(ui.funWho[i], not hasNames and rule.who == ui.funWho[i].key)
+	end
+	local players = rule.players or {}
+	local n = table.getn(players)
+	for i = 1, 4 do
+		local chip = ui.funChips[i]
+		if i <= n then
+			chip.index = i
+			chip:SetText((i == 4 and n > 4) and ("+" .. (n - 3) .. " more") or players[i])
+			chip:Show()
+		else
+			chip:Hide()
+		end
+	end
+	ui.funNoNames:SetText(n == 0 and "Or add names: then only they change." or "")
+	local _, nSize, nColour = PV.NoveltyParts(rule.display)
+	for k = 1, table.getn(ui.funQuick) do
+		local key, on = ui.funQuick[k].k, false
+		if key == "me" then
+			on = rule.lookName == "me"
+		elseif key == 1 then
+			on = nSize ~= nil
+		elseif key then
+			on = rule.display ~= nil and PV.LookName(rule) == PV.QUICK[key][3]
+		end
+		Highlight(ui.funQuick[k], on)
+	end
+	for i = 1, 16 do
+		local swatch = ui.funSwatches[i]
+		if nSize then
+			swatch:Show()
+			swatch:SetBackdropBorderColor(i == nColour and 1 or C.line[1], i == nColour and 1 or C.line[2], i == nColour and 1 or C.line[3], 1)
+		else
+			swatch:Hide()
+		end
+	end
+	for i = 1, 3 do
+		if nSize then
+			ui.funSizes[i]:Show()
+			Highlight(ui.funSizes[i], i == nSize)
+		else
+			ui.funSizes[i]:Hide()
+		end
+	end
+	ui.funLook:SetText(PV.LookName(rule) and ("Look: " .. PV.LookName(rule)) or "All looks ...")
+	ui.funMount:SetText(rule.mount and ("Mount: " .. (M.GetDisplayName(rule.mount) or rule.mount)) or "Mount: their own")
+	ui.funRuleOn:SetText(rule.on and "Rule on" or "Rule off")
+	Highlight(ui.funRuleOn, rule.on)
+	local title = rule.name or "No rule"
+	if rule.display then
+		ui.funBox:Hide()
+		ui.funModelBox:Show()
+		P.BoxShowModel(ui.funModelBox, rule.display, title, C.gold, PV.LookName(rule))
+	else
+		ui.funModelBox:Hide()
+		ui.funBox:Show()
+		local items = {}
+		for _, id in pairs(PV.RuleItems(rule)) do
+			table.insert(items, id)
+		end
+		P.BoxShowItems(ui.funBox, items, title, C.gold, PV.LookName(rule) or "Their own look")
+	end
+end
+
+-- Mount menu: their own, your mount skin, your starred mounts, then search.
+function P.FunMountMenu(anchor, matches)
+	local PV, rule = M.PvP, P.FunRule()
+	if not rule then
+		return
+	end
+	local options = {}
+	if matches then
+		for k = 1, table.getn(matches) do
+			table.insert(options, { text = matches[k][2], mount = matches[k][1], checked = rule.mount == matches[k][1] })
+		end
+	else
+		table.insert(options, { text = "Their own mount", own = true, checked = rule.mount == nil })
+		local mine = M.GetMountSkin()
+		if mine then
+			table.insert(options, { text = "My mount skin: " .. (M.GetDisplayName(mine) or mine), mount = mine, checked = rule.mount == mine })
+		end
+		local favourites = M.GetFavourites()
+		for i = 1, table.getn(favourites) do
+			if favourites[i].mount and table.getn(options) < 16 then
+				local id = favourites[i].id
+				table.insert(options, { text = M.GetDisplayName(id) or ("Mount " .. id), mount = id, checked = rule.mount == id })
+			end
+		end
+		table.insert(options, { text = "Search all mounts ...", search = true })
+	end
+	OpenMenu(anchor, options, function(option)
+		if option.search then
+			ui.funMountBox:Show()
+			ui.funMountBox:SetFocus()
+			return
+		end
+		SetStatus(PV.SetMount(P.funPick, option.mount))
+		P.RefreshFun()
+	end)
+end
+
+-- The mount search: up to 18 mount models whose name has the text.
+function P.FunMountSearch(text)
+	local catalog = M.GetCreatureCatalog()
+	local result, count = M.FilterCatalog(catalog, text or "", { tag = "mount" })
+	if count == 0 then
+		return SetStatus(false, "No mount models called \"" .. (text or "") .. "\".")
+	end
+	local matches = {}
+	for k = 1, math.min(count, 18) do
+		local i = result[k]
+		table.insert(matches, { catalog.ids[i], catalog.names[i] })
+	end
+	P.FunMountMenu(ui.funMount, matches)
+end
+
+function P.FunAddName(name)
+	SetStatus(M.PvP.AddPlayer(P.funPick, name))
+	ui.funNameBox:SetText("")
+	ui.funNameBox:ClearFocus()
+	P.RefreshFun()
+end
+
+function P.BuildFunPage(page)
+	local PV = M.PvP
+	Label(page, "Fun", "GameFontNormal", 10, -12)
+	Label(page, "Turn your group, friends or anyone into a look, give them mounts. Only on your screen.", "GameFontDisableSmall", 44, -15)
+	ui.funOn = Button(page, "Fun: on", 120, PAGE_W - 128, -8, function()
+		PV.SetFunOn(not PV.IsFunOn())
+		P.RefreshFun()
+	end, "DmorphOctoFunOn")
+
+	ui.funList = P.CardList(page, "Fun", 8, -40, 152, 4, {
+		map = function() return P.funMap or {} end,
+		pick = function() return P.funPick end,
+		choose = function(index)
+			P.funPick = index
+			P.RefreshFun()
+		end,
+		look = function(anchor, index)
+			P.funPick = index
+			P.RefreshFun()
+			P.OpenLooks(anchor, index, P.RefreshFun)
+		end,
+		lines = P.PvPCardLines,
+	})
+	Button(page, "New", 72, 8, -318, function()
+		P.funPick = PV.NewFunRule()
+		P.RefreshFun()
+		SetStatus(true, "New: your whole group. Now pick what they turn into.")
+	end, "DmorphOctoFunNew")
+	Button(page, "Delete", 74, 84, -318, function()
+		if not P.funPick then
+			return SetStatus(false, "Pick one first.")
+		end
+		PV.DeleteRule(P.funPick)
+		P.funPick = nil
+		P.RefreshFun()
+	end, "DmorphOctoFunDelete")
+
+	local x0, fx = 168, 208
+	ui.funEdit = {}
+	local function Edit(widget)
+		table.insert(ui.funEdit, widget)
+		return widget
+	end
+	ui.funSummary = Label(page, "", "GameFontNormalSmall", x0, -40, "DmorphOctoFunSummary")
+	ui.funSummary:SetWidth(268)
+	ui.funSummary:SetHeight(26)
+	ui.funSummary:SetJustifyV("TOP")
+	ui.funSummary:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+
+	-- Who.
+	Label(page, "Who", "GameFontNormalSmall", x0, -76)
+	ui.funWho = {}
+	for i = 1, 3 do
+		local button = Edit(Button(page, P.FUN_WHO[i][2], 74, fx + (i - 1) * 77, -72, function()
+			local rule = P.FunRule()
+			rule.players = nil
+			PV.SetWho(P.funPick, this.key)
+			PV.AutoName(rule)
+			P.RefreshFun()
+		end, "DmorphOctoFunWho" .. P.FUN_WHO[i][1]))
+		button.key = P.FUN_WHO[i][1]
+		table.insert(ui.funWho, button)
+	end
+	Label(page, "Names", "GameFontNormalSmall", x0, -102)
+	ui.funNameBox = EditBox(page, "DmorphOctoFunNameBox", 98, fx, -98, 12)
+	ui.funNameBox:SetScript("OnEnterPressed", function()
+		P.FunAddName(this:GetText())
+	end)
+	Edit(Button(page, "Add", 40, fx + 102, -98, function()
+		P.FunAddName(ui.funNameBox:GetText())
+	end, "DmorphOctoFunAddName"))
+	Edit(Button(page, "Add target", 82, fx + 146, -98, function()
+		if not UnitIsPlayer("target") or UnitIsUnit("target", "player") then
+			return SetStatus(false, "Target another player first.")
+		end
+		P.FunAddName(UnitName("target"))
+	end, "DmorphOctoFunAddTarget"))
+	ui.funChips = {}
+	for i = 1, 4 do
+		local chip = Button(page, "", 64, x0 + (i - 1) * 68, -123, function()
+			SetStatus(PV.RemovePlayer(P.funPick, this.index))
+			P.RefreshFun()
+		end, "DmorphOctoFunChip" .. i)
+		chip:SetHeight(18)
+		chip:SetScript("OnEnter", function()
+			Tooltip(this, "Click to take them off")
+		end)
+		chip:SetScript("OnLeave", HideTooltip)
+		chip:Hide()
+		table.insert(ui.funChips, chip)
+	end
+	ui.funNoNames = Label(page, "", "GameFontDisableSmall", x0, -127)
+
+	-- Turn into.
+	Label(page, "Turn into", "GameFontNormalSmall", x0, -150)
+	ui.funQuick = {}
+	for k = 1, 8 do
+		local col, row = math.mod(k - 1, 4), math.floor((k - 1) / 4)
+		local key = P.FUN_QUICK[k]
+		local text = key == "me" and "Me" or (key and PV.QUICK[key][1]) or "More ..."
+		local button = Edit(Button(page, text, 65, x0 + col * 67.7, -164 - row * 24, function()
+			local k2 = this.k
+			if not k2 then
+				return P.OpenLooks(this, P.funPick, P.RefreshFun)
+			elseif k2 == "me" then
+				SetStatus(PV.UseMe(P.funPick))
+			else
+				SetStatus(PV.UseQuick(P.funPick, k2))
+			end
+			P.RefreshFun()
+		end, "DmorphOctoFunQuick" .. k))
+		button.k = key
+		table.insert(ui.funQuick, button)
+	end
+	ui.funSwatches = {}
+	for i = 1, 16 do
+		local colour = PV.NOVELTY.colours[i]
+		local swatch = Button(page, "", 15, x0 + (i - 1) * 16.8, -216, function()
+			SetStatus(PV.SetNovelty(P.funPick, nil, nil, this.colour))
+			P.RefreshFun()
+		end, "DmorphOctoFunSwatch" .. i)
+		swatch:SetHeight(15)
+		swatch.colour = i
+		swatch.fill = swatch:CreateTexture(nil, "OVERLAY")
+		swatch.fill:SetTexture(1, 1, 1)
+		swatch.fill:SetVertexColor(colour[2], colour[3], colour[4])
+		swatch.fill:SetPoint("TOPLEFT", swatch, "TOPLEFT", 2, -2)
+		swatch.fill:SetPoint("BOTTOMRIGHT", swatch, "BOTTOMRIGHT", -2, 2)
+		swatch:SetScript("OnEnter", function()
+			Tooltip(this, PV.NOVELTY.colours[this.colour][1])
+		end)
+		swatch:SetScript("OnLeave", HideTooltip)
+		table.insert(ui.funSwatches, swatch)
+	end
+	ui.funSizes = {}
+	for i = 1, 3 do
+		local size = Button(page, PV.NOVELTY.sizes[i] .. " size", 87, x0 + (i - 1) * 90.5, -236, function()
+			SetStatus(PV.SetNovelty(P.funPick, nil, this.size, nil))
+			P.RefreshFun()
+		end, "DmorphOctoFunSize" .. i)
+		size.size = i
+		table.insert(ui.funSizes, size)
+	end
+
+	-- Mount.
+	Label(page, "Mount", "GameFontNormalSmall", x0, -266)
+	ui.funMount = Edit(Button(page, "", 228, fx, -262, function()
+		P.FunMountMenu(this)
+	end, "DmorphOctoFunMount"))
+	ui.funMount:SetScript("OnEnter", function()
+		Tooltip(this, "Their mount", "Friendly players only: the game lets DMorph change mounts of players you can help.")
+	end)
+	ui.funMount:SetScript("OnLeave", HideTooltip)
+	ui.funMountBox = EditBox(page, "DmorphOctoFunMountBox", 228, fx, -263, 40)
+	ui.funMountBox:SetFrameLevel(ui.funMount:GetFrameLevel() + 3)
+	ui.funMountBox:Hide()
+	ui.funMountBox:SetScript("OnEnterPressed", function()
+		this:Hide()
+		P.FunMountSearch(this:GetText())
+	end)
+	ui.funMountBox:SetScript("OnEscapePressed", function()
+		this:Hide()
+	end)
+	ui.funProblem = Label(page, "", "GameFontRedSmall", x0, -290, "DmorphOctoFunProblem")
+	ui.funProblem:SetWidth(268)
+
+	ui.funLook = Edit(Button(page, "", 172, x0, -332, function()
+		P.OpenLooks(this, P.funPick, P.RefreshFun)
+	end, "DmorphOctoFunLook"))
+	Edit(Button(page, "Test (10 s)", 92, x0 + 176, -332, function()
+		SetStatus(PV.TestOnTarget(P.funPick))
+	end, "DmorphOctoFunTest"))
+	ui.funRuleOn = Edit(Button(page, "Rule on", 268, x0, -358, function()
+		local rule = P.FunRule()
+		rule.on = not rule.on
+		P.RefreshFun()
+	end, "DmorphOctoFunRuleOn"))
+
+	local function Step(step)
+		local n = table.getn(P.funMap)
+		if n == 0 then
+			return SetStatus(false, "Nothing yet: press New.")
+		end
+		local pos = P.StepPosition(P.MapPosition(P.funMap, P.funPick), step, n)
+		P.funPick = P.funMap[pos]
+		P.RefreshFun()
+	end
+	ui.funBox = P.NewBox(page, "Fun", "dress", -40, 18, "Look", Step)
+	ui.funModelBox = P.NewBox(page, "FunModel", "model", -40, 18, "Look", Step)
+	ui.funModelBox:Hide()
+end
+
 local REFRESH = {
+	pvp = function() P.RefreshPvP() end,
+	fun = function() P.RefreshFun() end,
 	weather = RefreshWeather,
 	models = RefreshModels,
+	specials = function() P.RefreshSpecials() end,
 	mounts = RefreshMounts,
 	favourites = RefreshFavourites,
 	races = RefreshRaces,
 	glows = RefreshGlows,
 	items = RefreshItems,
 	slutmog = RefreshSlutmog,
+	extra = function() P.RefreshExtra() end,
+	home = function() P.RefreshHome() end,
 	sets = RefreshSets,
 	wardrobe = RefreshWardrobe,
+	tricks = function() P.RefreshTricks() end,
+	triggers = function() P.RefreshTriggers() end,
 }
 
 local function RefreshAll()
@@ -3698,12 +5945,15 @@ local function TabLook(tab, active)
 	if active then
 		tab:SetBackdropColor(C.deep[1], C.deep[2], C.deep[3], 1)
 		tab:SetBackdropBorderColor(C.accent[1], C.accent[2], C.accent[3], 1)
-		tab.label:SetTextColor(1, 1, 1)
+		tab.label:SetTextColor(1, 0.93, 0.78)
 	else
 		tab:SetBackdropColor(C.btn[1], C.btn[2], C.btn[3], 1)
 		tab:SetBackdropBorderColor(C.line[1], C.line[2], C.line[3], 1)
-		tab.label:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+		tab.label:SetTextColor(C.cream[1], C.cream[2], C.cream[3])
 	end
+	-- The skin's painted tab: purple while open.
+	P.ShowNine(tab.skinOn, active)
+	P.ShowNine(tab.skinOff, not active)
 end
 
 ShowTab = function(key)
@@ -3712,6 +5962,14 @@ ShowTab = function(key)
 	end
 	currentTab = key
 	ui.menu:Hide()
+	-- The group open: a tab's parent, or the tab itself.
+	local open = key
+	for i = 1, table.getn(TABS) do
+		if TABS[i].key == key and TABS[i].group then
+			open = TABS[i].group
+		end
+	end
+	local anySub = false
 	for i = 1, table.getn(TABS) do
 		local tab = TABS[i]
 		if tab.key == key then
@@ -3719,16 +5977,38 @@ ShowTab = function(key)
 		else
 			ui.pages[tab.key]:Hide()
 		end
-		TabLook(ui.tabs[tab.key], tab.key == key)
+		-- The small row: only the open group's, and the parent again as its first entry.
+		if tab.group then
+			TabLook(ui.tabs[tab.key], tab.key == key)
+			if tab.group == open then
+				ui.tabs[tab.key]:Show()
+				anySub = true
+			else
+				ui.tabs[tab.key]:Hide()
+			end
+		else
+			TabLook(ui.tabs[tab.key], tab.key == open)
+		end
 	end
+	for parent, button in pairs(ui.subParents) do
+		TabLook(button, parent == key)
+		if parent == open then
+			button:Show()
+		else
+			button:Hide()
+		end
+	end
+	P.ShowBanner(open, anySub)
 	if key == "models" and not ui.modelResult then
 		FilterModels()
 	elseif key == "items" then
 		FilterItems()
+	elseif key == "extra" then
+		P.FilterExtra(ui.extraResult ~= nil)
 	elseif key == "slutmog" then
 		FilterSlutmog(ui.slutResult ~= nil)
-	elseif key == "sets" and not ui.setResult then
-		FilterSets()
+	elseif key == "sets" and (not ui.setResult or P.SetsStale()) then
+		FilterSets(ui.setResult ~= nil)
 	elseif key == "glows" then
 		FilterGlows(ui.glowResult ~= nil)
 	elseif key == "favourites" then
@@ -3768,6 +6048,7 @@ local function BuildStage()
 	ui.art[2]:SetPoint("TOPLEFT", ui.art[1], "TOPRIGHT", 0, 0)
 	ui.art[3]:SetPoint("TOPLEFT", ui.art[1], "BOTTOMLEFT", 0, 0)
 	ui.art[4]:SetPoint("TOPLEFT", ui.art[1], "BOTTOMRIGHT", 0, 0)
+	P.BuildRunes(art)
 
 	local p = { models = {}, front = 1, rotation = 0.61, low = base + 1, high = base + 3, zoom = 0, panX = 0, panY = 0 }
 	for i = 1, 2 do
@@ -3883,17 +6164,53 @@ local function BuildStage()
 		thumb:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
 	end
 	size:SetMinMaxValues(0.25, 3)
-	size:SetValueStep(0.05)
+	-- 1% steps, and the mouse wheel for a single one (Khijazi: finer steps).
+	size:SetValueStep(0.01)
+	size:EnableMouseWheel(true)
+	size:SetScript("OnMouseWheel", function()
+		this:SetValue(math.max(0.25, math.min(3, this:GetValue() + (arg1 > 0 and 0.01 or -0.01))))
+	end)
 	ui.sizeLabel = Font(size:CreateFontString("DmorphOctoSizeLabel", "OVERLAY", "GameFontHighlightSmall"), 11)
-	ui.sizeLabel:SetPoint("RIGHT", size, "LEFT", -8, 0)
+	-- Khijazi: a box to write the exact percentage in; the slider stays for dragging.
+	-- The box goes further than the slider (10-1000%, what the size can be).
+	local sizeBox = EditBox(plate, "DmorphOctoSizeBox", 38, 0, 0, 4)
+	sizeBox:ClearAllPoints()
+	sizeBox:SetPoint("RIGHT", size, "LEFT", -6, 0)
+	sizeBox:SetHeight(18)
+	sizeBox:SetFrameLevel(base + 6)
+	sizeBox:SetText("100")
+	sizeBox:SetScript("OnEnterPressed", function()
+		local percent = tonumber(this:GetText())
+		this:ClearFocus()
+		if percent then
+			if math.abs(percent - 100) < 0.5 then
+				SetStatus(M.SetScale(nil))
+			else
+				SetStatus(M.SetScale(percent / 100))
+			end
+		else
+			SetStatus(false, "Write the size as a number, 100 is normal.")
+		end
+		UpdatePlate() -- shows the size you have, whatever was written
+	end)
+	sizeBox:SetScript("OnEscapePressed", function()
+		this:ClearFocus()
+		UpdatePlate()
+	end)
+	sizeBox:SetScript("OnEnter", function()
+		Tooltip(this, "Size in game, in percent", "Write a number from 10 to 1000 and press Enter. 100 is your own size.")
+	end)
+	sizeBox:SetScript("OnLeave", HideTooltip)
+	ui.sizeBox = sizeBox
+	ui.sizeLabel:SetPoint("RIGHT", sizeBox, "LEFT", -5, 0)
 	-- "in game": it changes your character in the world, not only here (user, 18 Oct).
-	ui.sizeLabel:SetText("Size in game 100%")
+	ui.sizeLabel:SetText("Size in game")
 	size:SetScript("OnValueChanged", function()
-		local value = math.floor(this:GetValue() * 20 + 0.5) / 20
-		ui.sizeLabel:SetText("Size in game " .. math.floor(value * 100 + 0.5) .. "%")
+		local value = math.floor(this:GetValue() * 100 + 0.5) / 100
 		if ui.sizeSync then
 			return
 		end
+		ui.sizeBox:SetText(math.floor(value * 100 + 0.5))
 		Debounce(ui.sizeTimer, 0.3, function()
 			if math.abs(value - 1) < 0.001 then
 				SetStatus(M.SetScale(nil))
@@ -3964,6 +6281,50 @@ local function BuildStage()
 	end
 	AddSlots(LEFT_SLOTS, 8)
 	AddSlots(RIGHT_SLOTS, ART_W - 44)
+	-- (4.4.3, user 16 Dec: "add a skin slot in the creator page where u can choose a skin") under the
+	-- right-hand slots: every skin colour of the race you show, shop ones marked; only the skin changes.
+	do
+		local skin = CreateFrame("Button", "DmorphOctoSlotSkin", stage)
+		skin:SetFrameLevel(base + 6)
+		skin:SetWidth(36)
+		skin:SetHeight(36)
+		skin:SetPoint("TOPLEFT", stage, "TOPLEFT", ART_W - 44, -10 - table.getn(RIGHT_SLOTS) * 46)
+		Flat(skin, C.field, C.line)
+		skin.icon = skin:CreateTexture(nil, "BORDER")
+		skin.icon:SetPoint("TOPLEFT", skin, "TOPLEFT", 2, -2)
+		skin.icon:SetPoint("BOTTOMRIGHT", skin, "BOTTOMRIGHT", -2, 2)
+		skin.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+		skin.icon:SetTexture("Interface\\Icons\\Ability_Rogue_Disguise")
+		skin.number = skin:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		skin.number:SetPoint("BOTTOMRIGHT", skin, "BOTTOMRIGHT", -3, 3)
+		Hover(skin, 0.3)
+		skin:SetScript("OnClick", function()
+			local race, gender, _, look = M.GetLookState()
+			local skins = M.Shop.SkinsFor(race, gender)
+			local options = { { text = M.DescribeBody(race, gender) .. " skins", header = true } }
+			for k = 1, table.getn(skins) do
+				table.insert(options, { text = skins[k].name .. (skins[k].shop and " |cffffd100shop|r" or ""),
+					skin = skins[k].skin, checked = look and look[1] == skins[k].skin })
+			end
+			if table.getn(options) == 1 then
+				SetStatus(false, "This race has no skin list here.")
+				return
+			end
+			OpenMenu(this, options, function(option)
+				if option.skin then
+					Morph(M.SetSkin, option.skin)
+				end
+			end)
+		end)
+		skin:SetScript("OnEnter", function()
+			Tooltip(this, "Skin", "Click: pick a skin colour for the race you show, shop skins included.",
+				"Only your skin changes: race, face and hair stay. Gear goes on over it.")
+		end)
+		skin:SetScript("OnLeave", HideTooltip)
+		ui.skinSlot = skin
+	end
+	P.BuildWeaponRow(stage, AddSlots)
+	P.BuildRaceStrip()
 
 	local border = Layer(stage, 7)
 	border:SetPoint("TOPLEFT", stage, "TOPLEFT", -1, 1)
@@ -3971,12 +6332,13 @@ local function BuildStage()
 	border:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
 	border:SetBackdropBorderColor(C.line[1], C.line[2], C.line[3], 1)
 
-	Button(frame, "Reset model", 156, 18, -436, function()
+	-- Below the three race rows (15 Dec 2026): a little shorter, the status line under them.
+	P.BigButton(Button(frame, "Reset Model", 156, 18, -567, function()
 		Morph(M.ResetModel)
-	end)
-	Button(frame, "Reset everything", 156, 180, -436, function()
+	end)):SetHeight(28)
+	P.BigButton(Button(frame, "Reset Everything", 156, 180, -567, function()
 		Morph(M.ResetAll)
-	end)
+	end)):SetHeight(28)
 end
 
 -- Scales the window, keeping its top-left corner where it is.
@@ -4042,23 +6404,599 @@ local function BuildGrip()
 	end)
 end
 
+-- The weapons under your character (3.0, user: "quick options next to the weapon to
+-- select glows"): each with a button saying what it has, one click from changing it.
+function P.BuildWeaponRow(stage, AddSlots)
+	local Y = -ART_H - 7
+	AddSlots({ 16, 17, 18 }, 0)
+	ui.quick = {}
+	for i, slot in ipairs({ 16, 17, 18 }) do
+		local s, x = slot, (i - 1) * 107
+		local icon = ui.slots[s]
+		icon:ClearAllPoints()
+		icon:SetPoint("TOPLEFT", stage, "TOPLEFT", x, Y)
+		local title = Label(frame, slot == 18 and "Arrows" or "Glow", "GameFontDisableSmall", 18 + x + 41, -44 + Y)
+		title:SetHeight(12)
+		local quick = Button(frame, "", 62, 18 + x + 40, -44 + Y - 14, function()
+			if arg1 == "RightButton" then
+				if s == 18 then
+					Morph(M.SetShot, 0)
+				else
+					Morph(M.SetGlow, s, nil)
+				end
+			elseif s == 18 then
+				P.extraCat = P.ARROW_CAT
+				P.PaintExtraCats()
+				ShowTab("extra")
+				P.FilterExtra()
+			else
+				P.ShowGlowSlot(s)
+			end
+		end, "DmorphOctoQuick" .. s)
+		quick:SetHeight(20)
+		quick:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		quick:SetScript("OnEnter", function()
+			Tooltip(this, M.SLOT_NAMES[s], s == 18 and "What your ranged weapon fires." or "The glow on this weapon.",
+				"Click to pick one, right-click for your own.")
+		end)
+		quick:SetScript("OnLeave", HideTooltip)
+		ui.quick[s] = quick
+	end
+end
+
+-- The fast race choice on the character panel (user: "should not be hidden"):
+-- every race, a button for the gender; the Races tab holds the rest. Since the
+-- twelve ported races (15 Dec 2026, user: "make 3 rows with them separated"):
+-- three labelled rows, the game's own races, ported Alliance, ported Horde
+-- (Pandaren, neutral, with them).
+-- One framed panel under the weapon row (y -476 to -562): a tinted band per row
+-- with its name in the row's colour, 24 px icons on one grid, and Male/Female as
+-- two stacked buttons at the right of the Alliance and Horde rows (the chosen one
+-- lit). User 15 Dec 2026: "THIS NEEDS SETTING UP ALOT BETTER".
+P.STRIP_ROWS = {
+	{ text = "Classic", colour = { 1, 0.82, 0.3 }, band = { 0.16, 0.15, 0.13 } },
+	{ text = "Alliance", colour = { 0.45, 0.65, 1 }, band = { 0.07, 0.11, 0.22 } },
+	{ text = "Horde", colour = { 1, 0.38, 0.32 }, band = { 0.22, 0.06, 0.06 } },
+}
+P.STRIP = { x = 18, top = -476, size = 24, step = 26, labelW = 52, pad = 3, genderW = 74 }
+function P.StripRow(race)
+	local r = M.RACES[race]
+	if not r.ported then
+		return 1
+	end
+	return r.faction == "Alliance" and 2 or 3
+end
+
+function P.BuildRaceStrip()
+	local S = P.STRIP
+	local count = table.getn(M.RACES)
+	ui.stripGender = 0
+	ui.raceStrip = {}
+	local panel = CreateFrame("Frame", "DmorphOctoStripPanel", frame)
+	panel:SetWidth(ART_W)
+	panel:SetHeight(3 * S.step + 2 * S.pad - 2)
+	panel:SetPoint("TOPLEFT", frame, "TOPLEFT", S.x, S.top)
+	Flat(panel, C.panel, C.line)
+	panel:SetFrameLevel(frame:GetFrameLevel() + 1)
+	ui.stripPanel = panel
+	local column = { 0, 0, 0 }
+	for row = 1, 3 do
+		local look = P.STRIP_ROWS[row]
+		local y = -S.pad - (row - 1) * S.step
+		local band = panel:CreateTexture(nil, "BORDER")
+		band:SetTexture(WHITE)
+		band:SetVertexColor(look.band[1], look.band[2], look.band[3], 1)
+		band:SetPoint("TOPLEFT", panel, "TOPLEFT", S.pad, y)
+		band:SetWidth(ART_W - 2 * S.pad - (row > 1 and S.genderW + S.pad or 0))
+		band:SetHeight(S.size)
+		local label = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		Font(label, 11, look.colour, true)
+		label:SetPoint("TOPLEFT", panel, "TOPLEFT", S.pad + 6, y - 6)
+		label:SetWidth(S.labelW - 8)
+		label:SetJustifyH("LEFT")
+		label:SetText(look.text)
+	end
+	for race = 1, count do
+		local row = P.StripRow(race)
+		local button = CreateFrame("Button", "DmorphOctoStripRace" .. race, panel)
+		button:SetWidth(S.size)
+		button:SetHeight(S.size)
+		button:SetPoint("TOPLEFT", panel, "TOPLEFT", S.pad + S.labelW + column[row] * S.step, -S.pad - (row - 1) * S.step)
+		button:SetFrameLevel(panel:GetFrameLevel() + 2)
+		column[row] = column[row] + 1
+		P.RaceIcon(button, race, 0)
+		button:SetScript("OnClick", function()
+			local c = ui.creator
+			if c then
+				c.race, c.gender, c.index = this.race, this.gender, nil
+			end
+			Morph(M.SetRace, this.race, this.gender)
+		end)
+		button:SetScript("OnEnter", function()
+			Tooltip(this, M.DescribeBody(this.race, this.gender), "Click to morph into this race.")
+		end)
+		button:SetScript("OnLeave", HideTooltip)
+		ui.raceStrip[race] = button
+	end
+	ui.stripGenderButtons = {}
+	for g = 0, 1 do
+		local gender = g
+		local b = Button(panel, g == 0 and "Male" or "Female", S.genderW, ART_W - S.pad - S.genderW, -S.pad - (g + 1) * S.step, function()
+			ui.stripGender = gender
+			local state = M.GetState()
+			if state.race and state.gender ~= gender then
+				Morph(M.SetRace, state.race, gender)
+			end
+			P.RefreshQuick()
+		end, "DmorphOctoStripGender" .. g)
+		b:SetHeight(S.size)
+		b:SetFrameLevel(panel:GetFrameLevel() + 2)
+		b:SetScript("OnEnter", function()
+			Tooltip(this, "Male or female", "Which the race icons pick. Changes your race morph at once.")
+		end)
+		b:SetScript("OnLeave", HideTooltip)
+		ui.stripGenderButtons[g] = b
+	end
+	ui.stripGenderButton = ui.stripGenderButtons[0]
+end
+
+function P.RefreshRaceStrip()
+	if not ui.raceStrip then
+		return
+	end
+	local state = M.GetState()
+	if state.race and state.gender then
+		ui.stripGender = state.gender
+	end
+	for g, b in pairs(ui.stripGenderButtons) do
+		if g == ui.stripGender then
+			b:LockHighlight()
+		else
+			b:UnlockHighlight()
+		end
+	end
+	for race, button in pairs(ui.raceStrip) do
+		button.gender = ui.stripGender
+		P.PaintRaceIcon(button, race, ui.stripGender)
+		if race == state.race then
+			button.ring:Show()
+		else
+			button.ring:Hide()
+		end
+	end
+end
+
+function P.RefreshQuick()
+	P.RefreshRaceStrip()
+	if not ui.quick then
+		return
+	end
+	local function Short(text)
+		if strlen(text) > 9 then
+			return strsub(text, 1, 8) .. ".."
+		end
+		return text
+	end
+	for _, slot in ipairs({ 16, 17 }) do
+		local picked = M.GetGlow(slot)
+		ui.quick[slot]:SetText(picked and (picked == 0 and "None" or Short(M.DescribeGlow(picked))) or "Own")
+	end
+	local shot = M.GetShot and M.GetShot()
+	ui.quick[18]:SetText(shot and shot ~= 0 and "Picked" or "Own")
+end
+
+-- DMorph's own banner and World of Morphcraft logo (tools\build_banner.ps1), over
+-- every page. The Sets page's expansion tiles use Retail's art from the ported
+-- pack (DMorph_Ported\Art, not in the public addon: without it they show names).
+P.OWN_ART = "Interface\\AddOns\\DmorphOcto\\media\\art\\"
+P.ART_PATH = "Interface\\AddOns\\DMorph_Ported\\Art\\"
+P.EXPANSIONS = {
+	{ id = 0, text = "Classic", art = "classic", short = "Cla" }, { id = 1, text = "The Burning Crusade", art = "tbc", short = "TBC" },
+	{ id = 2, text = "Wrath of the Lich King", art = "wrath", short = "WotLK" }, { id = 3, text = "Cataclysm", art = "cata", short = "Cata" },
+	{ id = 4, text = "Mists of Pandaria", art = "mop", short = "MoP" }, { id = 5, text = "Warlords of Draenor", art = "wod", short = "WoD" },
+	{ id = 6, text = "Legion", art = "legion", short = "Leg" }, { id = 7, text = "Battle for Azeroth", art = "bfa", short = "BfA" },
+	{ id = 8, text = "Shadowlands", art = "sl", short = "SL" }, { id = 9, text = "Dragonflight", art = "df", short = "DF" },
+	{ id = 10, text = "The War Within", art = "tww", short = "TWW" }, { id = 11, text = "Midnight", art = "mid", short = "Mid" },
+}
+P.TAB_TITLES = { home = "My look", sets = "Armour sets", items = "Items", extra = "Extras", glows = "Weapon glows", models = "Models", specials = "Upsi's Specials", races = "Races", mounts = "Mounts", wardrobe = "Loadouts", weather = "World", pvp = "PvP morphs", fun = "Fun" }
+
+function P.BuildBanner()
+	local banner = CreateFrame("Frame", "DmorphOctoBanner", frame)
+	banner:SetWidth(PAGE_W)
+	banner:SetHeight(156)
+	banner:SetPoint("TOPLEFT", frame, "TOPLEFT", PAGE_X, -72)
+	Flat(banner, C.deep, C.line)
+	ui.banner = banner
+	-- The user's mockup banner (tools\build_skin.ps1, 1.098 x the mockup): a 512 and a 128 wide texture, 628 x 154
+	-- shown. P.ShowBanner picks the version: My look as drawn, the other tabs without the heading (their own is
+	-- written over it), Sets without the logo too (the tiles sit there).
+	local left = banner:CreateTexture("DmorphOctoBannerArt", "BORDER")
+	left:SetPoint("TOPLEFT", banner, "TOPLEFT", 1, -1)
+	left:SetWidth(512)
+	left:SetHeight(154)
+	left:SetTexCoord(0, 1, 0, 154 / 256)
+	local right = banner:CreateTexture("DmorphOctoBannerArt2", "BORDER")
+	right:SetPoint("TOPLEFT", left, "TOPRIGHT", 0, 0)
+	right:SetWidth(116)
+	right:SetHeight(154)
+	right:SetTexCoord(0, 116 / 128, 0, 154 / 256)
+	ui.bannerArt = { left, right }
+	-- (the mockup's winged logo and plaque are in the banner picture; these stay hidden)
+	local logoFrame = CreateFrame("Frame", nil, banner)
+	logoFrame:SetAllPoints(banner)
+	ui.bannerLogo = logoFrame:CreateTexture("DmorphOctoBannerLogo", "OVERLAY")
+	ui.bannerLogo:SetWidth(236)
+	ui.bannerLogo:SetHeight(78)
+	ui.bannerLogo:SetPoint("TOPRIGHT", banner, "TOPRIGHT", -10, -3)
+	ui.bannerLogo:SetTexture(P.OWN_ART .. "logo")
+	ui.bannerLogo:SetTexCoord(0, 1, 0, 170 / 256)
+	ui.bannerLogo:Hide()
+	ui.bannerCredit = Font(logoFrame:CreateFontString("DmorphOctoBannerCredit", "OVERLAY", "GameFontNormalSmall"), 12, nil, true)
+	ui.bannerCredit:SetPoint("TOP", ui.bannerLogo, "BOTTOM", 0, -2)
+	ui.bannerCredit:SetText("DMorph - Created by Upsilon-Keenhoof-Rag")
+	ui.bannerCredit:Hide()
+	-- The heading where the mockup's "MY LOOK" is, its gold swirl after it, the hint under it in two lines.
+	ui.bannerTitle = Font(logoFrame:CreateFontString("DmorphOctoBannerTitle", "OVERLAY", "GameFontNormal"), 16)
+	ui.bannerTitle:SetFont(FONTS.title, 30, "")
+	ui.bannerTitle:SetPoint("TOPLEFT", banner, "TOPLEFT", 28, -34)
+	ui.bannerTitle:SetTextColor(0.93, 0.78, 0.5)
+	ui.bannerSwirl = logoFrame:CreateTexture("DmorphOctoBannerSwirl", "OVERLAY")
+	ui.bannerSwirl:SetTexture(P.OWN_ART .. "banner_swirl")
+	ui.bannerSwirl:SetTexCoord(0, 76 / 128, 0, 31 / 32)
+	ui.bannerSwirl:SetWidth(83)
+	ui.bannerSwirl:SetHeight(34)
+	ui.bannerSwirl:SetPoint("LEFT", ui.bannerTitle, "RIGHT", 6, -1)
+	ui.subHint = Font(logoFrame:CreateFontString("DmorphOctoSubHint", "OVERLAY", "GameFontNormalSmall"), 13)
+	ui.subHint:SetPoint("TOPLEFT", banner, "TOPLEFT", 28, -84)
+	ui.subHint:SetWidth(240)
+	ui.subHint:SetJustifyH("LEFT")
+	ui.subHint:SetTextColor(0.86, 0.85, 0.88)
+	local level = banner:GetFrameLevel() + 2
+	for i = 1, table.getn(TABS) do
+		if TABS[i].group then
+			ui.tabs[TABS[i].key]:SetFrameLevel(level)
+		end
+	end
+	for _, button in pairs(ui.subParents) do
+		button:SetFrameLevel(level)
+	end
+	-- Sets: one matching tile per expansion, in order, All first: that expansion's
+	-- painting with its own logo. Without the pack's art a tile shows its name.
+	ui.expButtons = {}
+	local function ExpButton(index)
+		local info = P.EXPANSIONS[index]
+		-- The user's Sets mockup at 1:1 (media\art\exp_tiles, cut by tools\build_skin.ps1): 72 x 57 tiles with
+		-- their painting and name, 7 a row, 79 / 64 px apart, centred; the gold ring when picked is the mockup's too.
+		local button = Button(banner, "", 72, 42 + math.mod(index, 7) * 79, -32 - math.floor(index / 7) * 64, function()
+			Prefs().setExpansion = P.EXPANSIONS[index] and P.EXPANSIONS[index].id or nil
+			P.PaintExpansions()
+			P.FilterSetsNow()
+			P.ShowBanner("sets")
+		end, "DmorphOctoExp" .. index)
+		button:SetHeight(57)
+		button:SetFrameLevel(level)
+		button:SetBackdrop(nil)
+		P.ShowNine(button.skin, false)
+		local col, row = math.mod(index, 7), math.floor(index / 7)
+		button.art = button:CreateTexture(nil, "ARTWORK")
+		button.art:SetAllPoints(button)
+		button.art:SetTexture(P.OWN_ART .. "exp_tiles")
+		button.art:SetTexCoord(col * 73 / 512, (col * 73 + 72) / 512, row * 58 / 256, (row * 58 + 57) / 256)
+		button:SetText(info and info.short or "All")
+		button.label:Hide()
+		button:SetScript("OnEnter", function()
+			Tooltip(this, info and info.text or "All expansions")
+		end)
+		button:SetScript("OnLeave", HideTooltip)
+		button.pick = CreateFrame("Frame", nil, button)
+		button.pick:SetFrameLevel(level + 1)
+		button.pick:SetAllPoints(button)
+		local ring = button.pick:CreateTexture(nil, "OVERLAY")
+		ring:SetAllPoints(button.pick)
+		ring:SetTexture(P.OWN_ART .. "exp_tiles")
+		ring:SetTexCoord(0, 72 / 512, 116 / 256, 173 / 256)
+		ui.expButtons[index] = button
+	end
+	for i = 0, table.getn(P.EXPANSIONS) do
+		ExpButton(i)
+	end
+end
+
+function P.PaintExpansions()
+	local picked = Prefs().setExpansion
+	for i = 0, table.getn(P.EXPANSIONS) do
+		local mine = P.EXPANSIONS[i] and P.EXPANSIONS[i].id
+		local button = ui.expButtons[i]
+		if mine == picked then
+			button.pick:Show()
+			if button.art then
+				button.art:SetVertexColor(1, 1, 1)
+			end
+		else
+			button.pick:Hide()
+			if button.art then
+				button.art:SetVertexColor(1, 1, 1)
+			end
+		end
+	end
+end
+
+function P.ShowBanner(open, anySub)
+	local title = P.TAB_TITLES[open] or ""
+	local hint = P.TAB_HINTS[open] or ""
+	if open == "sets" then
+		local picked, chosen = Prefs().setExpansion, nil
+		for i = 1, table.getn(P.EXPANSIONS) do
+			if P.EXPANSIONS[i].id == picked then
+				chosen = P.EXPANSIONS[i]
+			end
+		end
+		title = chosen and chosen.text or "Armour sets"
+		hint = ""
+	end
+	ui.bannerTitle:SetText(title)
+	ui.subHint:SetText(hint)
+	-- My look: the mockup's banner as drawn (its own heading, hint and logo). Sets: no logo, a smaller heading
+	-- above the tiles. The rest: the heading and hint written where the mockup has them.
+	local version = open == "home" and "banner_home" or (open == "sets" and "banner_sets" or "banner_page")
+	ui.bannerArt[1]:SetTexture(P.OWN_ART .. version .. "_a")
+	ui.bannerArt[2]:SetTexture(P.OWN_ART .. version .. "_b")
+	ui.bannerTitle:ClearAllPoints()
+	if open == "home" then
+		ui.bannerTitle:Hide()
+		ui.subHint:Hide()
+		ui.bannerSwirl:Hide()
+	elseif open == "sets" then
+		ui.bannerTitle:SetFont(FONTS.title, 22, "")
+		ui.bannerTitle:SetPoint("TOPLEFT", ui.banner, "TOPLEFT", 42, -5)
+		ui.bannerTitle:Show()
+		ui.bannerSwirl:Show()
+		ui.subHint:Hide()
+	else
+		ui.bannerTitle:SetFont(FONTS.title, 30, "")
+		ui.bannerTitle:SetPoint("TOPLEFT", ui.banner, "TOPLEFT", 28, -34)
+		ui.bannerTitle:Show()
+		ui.bannerSwirl:Show()
+		ui.subHint:Show()
+	end
+	for i = 0, table.getn(P.EXPANSIONS) do
+		if open == "sets" then
+			ui.expButtons[i]:Show()
+		else
+			ui.expButtons[i]:Hide()
+		end
+	end
+	if open == "sets" then
+		P.PaintExpansions()
+	end
+end
+
+-- What each top tab without a smaller row is for, in that row's place.
+P.TAB_HINTS = {
+	home = "What you have on. Click anything to change it.",
+	sets = "Whole armour sets, one click to wear.",
+	extra = "Wings, bags, trails and more, on top of your look.",
+	glows = "Weapon enchant effects.",
+	races = "Any race, with your own face or an NPC's.",
+	items = "Any item, in any slot.",
+	models = "Become any creature in the game.",
+	specials = "Our own hand-made models. Click one to become it.",
+	mounts = "A new look for whatever you ride.",
+	wardrobe = "Your saved looks, on all your characters.",
+	weather = "Weather and time of day, on your screen only.",
+	pvp = "Turn other players, enemies too, into sets or models while a spell or aura lasts.",
+	fun = "Turn your whole group, friends or anyone into you, a dildo or any model, and change their mounts.",
+}
+
+-- The skin (14 Dec 2026, user's mockup docs\src\skin-mock.png, "carry the theme onto all our pages", built the way
+-- pfUI's Xmas skin is: the picture cut into pieces). tools\build_skin.ps1 cuts the pieces at 1:1 into
+-- media\art\skin.blp and writes their places to SkinData.lua (DmorphOctoSkin). Ends and corners are drawn at their
+-- own size; only the 4 px middles are stretched, and those are single columns/rows, so nothing blurs.
+P.SKIN_TEX = "Interface\\AddOns\\DmorphOcto\\media\\art\\skin"
+
+-- A texture showing part of a piece: x0..x1, y0..y1 in the piece's own pixels (default all of it).
+function P.Part(parent, key, layer, x0, x1, y0, y1)
+	local s, size = DmorphOctoSkin[key], DmorphOctoSkin.size
+	local t = parent:CreateTexture(nil, layer or "BORDER")
+	t:SetTexture(P.SKIN_TEX)
+	x0, x1, y0, y1 = x0 or 0, x1 or s[3], y0 or 0, y1 or s[4]
+	t:SetTexCoord((s[1] + x0) / size, (s[1] + x1) / size, (s[2] + y0) / size, (s[2] + y1) / size)
+	return t
+end
+
+-- A stretched middle: the inside 2 px of a 4 px wide (or high) piece, all one colour along the stretch.
+function P.Stretch(parent, key, layer, across)
+	local s = DmorphOctoSkin[key]
+	if across then
+		return P.Part(parent, key, layer, 1, 3, 0, s[4])
+	end
+	return P.Part(parent, key, layer, 0, s[3], 1, 3)
+end
+
+-- A 9-slice of a button or tab piece on frame f (its BACKGROUND layer, over the flat backdrop and under the label
+-- and the hover wash): corners c x c at their own size, the 4 px middle columns stretched across.
+function P.Nine(f, key, c)
+	local s = DmorphOctoSkin[key]
+	local w, h = s[3], s[4]
+	local xs = { { 0, c }, { c + 1, c + 3 }, { w - c, w } }
+	local ys = { { 0, c }, { c, h - c }, { h - c, h } }
+	local parts = {}
+	for row = 1, 3 do
+		for col = 1, 3 do
+			local t = P.Part(f, key, "BACKGROUND", xs[col][1], xs[col][2], ys[row][1], ys[row][2])
+			-- Corners and edges: fixed size on their own side; the middles stretch between the corners.
+			if col ~= 2 then
+				t:SetWidth(c)
+			end
+			if row ~= 2 then
+				t:SetHeight(c)
+			end
+			local v = row == 1 and "TOP" or (row == 3 and "BOTTOM" or "")
+			local hz = col == 1 and "LEFT" or (col == 3 and "RIGHT" or "")
+			if row == 2 and col == 2 then
+				t:SetPoint("TOPLEFT", f, "TOPLEFT", c, -c)
+				t:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -c, c)
+			elseif row == 2 then
+				t:SetPoint("TOP" .. hz, f, "TOP" .. hz, 0, -c)
+				t:SetPoint("BOTTOM" .. hz, f, "BOTTOM" .. hz, 0, c)
+			elseif col == 2 then
+				t:SetPoint(v .. "LEFT", f, v .. "LEFT", c, 0)
+				t:SetPoint(v .. "RIGHT", f, v .. "RIGHT", -c, 0)
+			else
+				t:SetPoint(v .. hz, f, v .. hz, 0, 0)
+			end
+			table.insert(parts, t)
+		end
+	end
+	return parts
+end
+
+function P.ShowNine(parts, on)
+	if not parts then
+		return
+	end
+	for i = 1, table.getn(parts) do
+		if on then
+			parts[i]:Show()
+		else
+			parts[i]:Hide()
+		end
+	end
+end
+
+-- The window: background, title bar (38 high), borders, corner filigree, the emblem over the top-left corner and
+-- the ribbon the notice sits on. Returns the notice's font string. Places are the mockup's, measured from its
+-- window corner (x 24, y 112; the title bar's rows 132-145 are left out, so lower pieces move up 14).
+function P.SkinWindow(f)
+	local bg = f:CreateTexture(nil, "BACKGROUND")
+	bg:SetTexture(WHITE)
+	bg:SetVertexColor(C.bg[1], C.bg[2], C.bg[3], 1)
+	bg:SetAllPoints(f)
+	local function Put(t, point, x, y, w, h)
+		t:SetPoint(point, f, point, x, y)
+		t:SetWidth(w)
+		t:SetHeight(h)
+		return t
+	end
+	-- title bar: ends at their own size, the middle stretched
+	local tl = Put(P.Part(f, "titleL"), "TOPLEFT", 0, 0, 53, 38)
+	local tr = Put(P.Part(f, "titleR"), "TOPRIGHT", 0, 0, 100, 38)
+	local tm = P.Stretch(f, "titleM", "BORDER", true)
+	tm:SetPoint("TOPLEFT", tl, "TOPRIGHT", 0, 0)
+	tm:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT", 0, 0)
+	-- borders between the title bar and the bottom border
+	local el = P.Stretch(f, "edgeL", "BORDER")
+	el:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -38)
+	el:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 14)
+	el:SetWidth(13)
+	local er = P.Stretch(f, "edgeR", "BORDER")
+	er:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, -38)
+	er:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 14)
+	er:SetWidth(13)
+	local eb = P.Stretch(f, "edgeB", "BORDER", true)
+	eb:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
+	eb:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+	eb:SetHeight(14)
+	-- the corner filigree over the borders
+	Put(P.Part(f, "filTL", "ARTWORK"), "TOPLEFT", 0, -46, 15, 29)
+	Put(P.Part(f, "filTR", "ARTWORK"), "TOPRIGHT", 0, -38, 15, 37)
+	Put(P.Part(f, "filBL", "ARTWORK"), "BOTTOMLEFT", 0, 0, 20, 80)
+	Put(P.Part(f, "filBLb", "ARTWORK"), "BOTTOMLEFT", 20, 0, 52, 18)
+	Put(P.Part(f, "filBR", "ARTWORK"), "BOTTOMRIGHT", 0, 0, 25, 80)
+	Put(P.Part(f, "filBRb", "ARTWORK"), "BOTTOMRIGHT", -25, 0, 45, 18)
+	-- the ribbon (its own frame so it sits over the title bar), sized to the notice by P.FitRibbon
+	local ribbon = CreateFrame("Frame", "DmorphOctoRibbon", f)
+	ribbon:SetHeight(28)
+	ribbon:SetPoint("TOP", f, "TOP", 0, -5)
+	local rl = P.Part(ribbon, "ribbonL", "BORDER")
+	rl:SetWidth(41)
+	rl:SetHeight(28)
+	rl:SetPoint("LEFT", ribbon, "LEFT", 0, 0)
+	local rr = P.Part(ribbon, "ribbonR", "BORDER")
+	rr:SetWidth(41)
+	rr:SetHeight(28)
+	rr:SetPoint("RIGHT", ribbon, "RIGHT", 0, 0)
+	local rm = P.Stretch(ribbon, "ribbonM", "BORDER", true)
+	rm:SetPoint("TOPLEFT", rl, "TOPRIGHT", 0, 0)
+	rm:SetPoint("BOTTOMRIGHT", rr, "BOTTOMLEFT", 0, 0)
+	local notice = Font(ribbon:CreateFontString("DmorphOctoTesting", "OVERLAY", "GameFontNormal"), 12, C.cream)
+	notice:SetPoint("CENTER", ribbon, "CENTER", 1, 0)
+	ui.ribbon = ribbon
+	ui.notice = notice
+	-- the emblem: over everything at the top-left corner, as in the mockup (centre 25, -19)
+	local holder = CreateFrame("Frame", "DmorphOctoEmblem", f)
+	holder:SetFrameLevel(f:GetFrameLevel() + 30)
+	holder:SetWidth(67)
+	holder:SetHeight(67)
+	holder:SetPoint("CENTER", f, "TOPLEFT", 25, -19)
+	P.Part(holder, "emblem", "ARTWORK"):SetAllPoints(holder)
+	return notice
+end
+
+-- The mockup's big purple button (ornamented ends at their own size, 39 high), over a plain one.
+function P.BigButton(b)
+	P.ShowNine(b.skin, false)
+	b:SetHeight(39)
+	local l = P.Part(b, "bigL", "BACKGROUND")
+	l:SetWidth(19)
+	l:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+	l:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 0)
+	local r = P.Part(b, "bigR", "BACKGROUND")
+	r:SetWidth(18)
+	r:SetPoint("TOPRIGHT", b, "TOPRIGHT", 0, 0)
+	r:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 0, 0)
+	local m = P.Stretch(b, "bigM", "BACKGROUND", true)
+	m:SetPoint("TOPLEFT", l, "TOPRIGHT", 0, 0)
+	m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT", 0, 0)
+	b.label:SetFont(FONTS.bold or FONTS.friz, 14, "")
+	b.label:SetTextColor(C.cream[1], C.cream[2], C.cream[3])
+	return b
+end
+
+-- The ribbon as wide as its notice: the ends hold the ornaments, the words sit on the middle.
+function P.FitRibbon()
+	ui.ribbon:SetWidth(math.floor(ui.notice:GetStringWidth() + 0.5) + 82 + 14)
+end
+
+function P.TabButton(name, text, size, key, parent)
+	local tab = CreateFrame("Button", name, parent)
+	Flat(tab, C.btn, C.line)
+	tab.skinOn = P.Nine(tab, "tabOn", 10)
+	tab.skinOff = P.Nine(tab, "tabOff", 10)
+	tab.label = Font(tab:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"), size, nil, true)
+	tab.label:SetPoint("CENTER", tab, "CENTER", 0, 0)
+	tab.label:SetText(text)
+	Hover(tab, 0.18)
+	tab.key = key
+	tab:SetScript("OnClick", function()
+		PlaySound("igCharacterInfoTab")
+		ShowTab(this.key)
+	end)
+	return tab
+end
+
+-- The Party tricks and Triggers pages live in TricksUI.lua (this file is at Lua's 200-locals cap):
+-- they get its helpers through DmorphOcto.UIP.
+P.Lib = { Button = Button, Label = Label, EditBox = EditBox, Tooltip = Tooltip, HideTooltip = HideTooltip,
+	Flat = Flat, Hover = Hover, Highlight = Highlight, OpenMenu = OpenMenu, SetStatus = SetStatus,
+	SetEnabled = SetEnabled, Font = Font, List = List, C = C, ui = ui, PAGE_W = PAGE_W, PAGE_H = PAGE_H,
+	ROW_HEIGHT = ROW_HEIGHT, WHITE = WHITE, NewView = NewView, LoadView = LoadView, TickView = TickView,
+	Morph = Morph, FONTS = FONTS }
+M.UIP = P
+
 local function BuildTabs()
+	ui.subParents = {}
+	local TOP_Y, SUB_Y = -42, -202
+	local top = {}
 	for i = 1, table.getn(TABS) do
 		local info = TABS[i]
-		local tab = CreateFrame("Button", "DmorphOctoTab" .. info.text, frame)
-		tab:SetHeight(26)
-		Flat(tab, C.btn, C.line)
-		tab.label = Font(tab:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"), 12)
-		tab.label:SetPoint("CENTER", tab, "CENTER", 0, 0)
-		tab.label:SetText(info.text)
-		Hover(tab, 0.18)
-		tab.key = info.key
-		tab:SetScript("OnClick", function()
-			PlaySound("igCharacterInfoTab")
-			ShowTab(this.key)
-		end)
+		local tab = P.TabButton("DmorphOctoTab" .. (info.name or info.text), info.text, info.group and 11 or 12, info.key, frame)
+		tab:SetHeight(info.group and 22 or 26)
 		ui.tabs[info.key] = tab
-		local page = CreateFrame("Frame", "DmorphOctoPage" .. info.text, frame)
+		if not info.group then
+			table.insert(top, tab)
+		end
+		local page = CreateFrame("Frame", "DmorphOctoPage" .. (info.name or info.text), frame)
 		page:SetPoint("TOPLEFT", frame, "TOPLEFT", PAGE_X, PAGE_Y)
 		page:SetWidth(PAGE_W)
 		page:SetHeight(PAGE_H)
@@ -4066,30 +7004,60 @@ local function BuildTabs()
 		page:Hide()
 		ui.pages[info.key] = page
 	end
-	-- Each tab as wide as its name, the room left shared out evenly.
-	local count, used = table.getn(TABS), 0
+	-- Each top tab as wide as its name, the room left shared out evenly.
+	local count, used = table.getn(top), 0
 	for i = 1, count do
-		used = used + ui.tabs[TABS[i].key].label:GetStringWidth()
+		used = used + top[i].label:GetStringWidth()
 	end
 	local pad = math.floor((PAGE_W - (count - 1) * TAB_GAP - used) / count)
 	local x = PAGE_X
 	for i = 1, count do
-		local tab = ui.tabs[TABS[i].key]
-		local width = math.floor(tab.label:GetStringWidth() + pad)
-		tab:SetWidth(width)
-		tab:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -42)
+		local width = math.floor(top[i].label:GetStringWidth() + pad)
+		top[i]:SetWidth(width)
+		top[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, TOP_Y)
 		x = x + width + TAB_GAP
 	end
+	-- The smaller row: the parent's own page first, then its group.
+	for parentIndex = 1, table.getn(TABS) do
+		local parent = TABS[parentIndex]
+		local kids = {}
+		for i = 1, table.getn(TABS) do
+			if TABS[i].group == parent.key then
+				table.insert(kids, ui.tabs[TABS[i].key])
+			end
+		end
+		if table.getn(kids) > 0 then
+			local own = P.TabButton("DmorphOctoSub" .. parent.text, parent.text, 11, parent.key, frame)
+			own:SetHeight(22)
+			ui.subParents[parent.key] = own
+			local sx = PAGE_X
+			table.insert(kids, 1, own)
+			for i = 1, table.getn(kids) do
+				local width = math.floor(kids[i].label:GetStringWidth() + 22)
+				kids[i]:SetWidth(width)
+				kids[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", sx, SUB_Y)
+				sx = sx + width + TAB_GAP
+			end
+		end
+	end
+	P.BuildBanner()
+	P.BuildHomePage(ui.pages.home)
 	BuildModelsPage(ui.pages.models)
+	P.BuildSpecialsPage(ui.pages.specials)
 	BuildMountsPage(ui.pages.mounts)
 	BuildFavouritesPage(ui.pages.favourites)
 	BuildRacesPage(ui.pages.races)
 	BuildGlowsPage(ui.pages.glows)
+	P.BuildExtraPage(ui.pages.extra)
 	BuildItemsPage(ui.pages.items)
 	BuildSlutmogPage(ui.pages.slutmog)
 	BuildSetsPage(ui.pages.sets)
 	BuildWardrobePage(ui.pages.wardrobe)
 	BuildWeatherPage(ui.pages.weather)
+	P.BuildPvPPage(ui.pages.pvp)
+	P.BuildFunPage(ui.pages.fun)
+	P.BuildTricksPage(ui.pages.tricks)
+	P.BuildTriggersPage(ui.pages.triggers)
 end
 
 -- Sharing (Share.lua): whether others see your morph and you see theirs.
@@ -4098,10 +7066,21 @@ local function ShareMenu()
 	local options = {
 		{ text = "Others see my morph", key = "share", checked = sharing },
 		{ text = "I see their morphs", key = "see", checked = seeing },
+		-- (4.1.0) user: "WE CAN PUT OPTIONS SHARE PARTY TRICKS SHARE PVP IN THE DROP DOWN"
+		{ text = "Share my party tricks", key = "tricks", checked = M.GetShareTricks and M.GetShareTricks() },
+		{ text = "Share my PvP + Fun rules", key = "rules", checked = M.GetShareRules and M.GetShareRules() },
+		-- (4.4.0) user: "can be turned off in share options"
+		{ text = "Share + see target morphs", key = "targets", checked = M.GetShareTargets and M.GetShareTargets() },
 	}
 	OpenMenu(this, options, function(option)
 		if option.key == "share" then
 			SetStatus(M.SetSharing(not sharing))
+		elseif option.key == "tricks" then
+			SetStatus(M.SetShareTricks(not M.GetShareTricks()))
+		elseif option.key == "rules" then
+			SetStatus(M.SetShareRules(not M.GetShareRules()))
+		elseif option.key == "targets" then
+			SetStatus(M.SetShareTargets(not M.GetShareTargets()))
 		else
 			SetStatus(M.SetSeeing(not seeing))
 		end
@@ -4152,6 +7131,11 @@ local function FillSetupPanel()
 		end
 	end
 	UpdateSetupButton()
+	P.PaintPopWatch()
+	if ui.popReport then
+		ui.popReport:Hide()
+		ui.popReportHint:Hide()
+	end
 end
 
 local function ShowSetupPanel()
@@ -4163,7 +7147,7 @@ local function BuildSetupPanel()
 	local panel = CreateFrame("Frame", "DmorphOctoSetup", frame)
 	panel:Hide()
 	panel:SetWidth(580)
-	panel:SetHeight(340)
+	panel:SetHeight(416)
 	panel:SetPoint("CENTER", frame, "CENTER", 0, 10)
 	panel:SetFrameLevel(frame:GetFrameLevel() + 30)
 	panel:EnableMouse(true)
@@ -4182,12 +7166,52 @@ local function BuildSetupPanel()
 		row.text:SetJustifyV("TOP")
 		ui.setupRows[i] = row
 	end
-	Button(panel, "Check again", 110, 16, -306, FillSetupPanel, "DmorphOctoSetupRecheck")
-	Label(panel, "/dmorph check prints this in chat.", "GameFontDisableSmall", 140, -311)
-	Button(panel, "Close", 80, 484, -306, function()
+	-- 3.2.3 (user: "the popwatcher easily enabled by anybody so they can send me reports"):
+	-- Pop watch names each whole-character pop in chat; Copy pop report puts the latest in a
+	-- selected text box (Ctrl+C) to paste into a message.
+	Label(panel, "Character popping?", "GameFontNormal", 16, -312)
+	ui.popWatchButton = Button(panel, "", 150, 160, -308, function()
+		SetStatus(M.SetPopWatch(not M.GetPopWatch())) -- not a morph: no click gate
+		P.PaintPopWatch()
+	end, "DmorphOctoSetupPopWatch")
+	ui.popWatchButton:SetScript("OnEnter", function()
+		Tooltip(this, "Pop watch", "Names every whole-character pop in chat as it happens, with what caused it.",
+			"Stays on until you turn it off.", "Then use Copy pop report and send the text.")
+	end)
+	ui.popWatchButton:SetScript("OnLeave", HideTooltip)
+	Button(panel, "Copy pop report", 130, 316, -308, function()
+		ui.popReport:SetText(M.GetPopReport())
+		ui.popReport:Show()
+		ui.popReport:SetFocus()
+		ui.popReport:HighlightText()
+		ui.popReportHint:Show()
+	end, "DmorphOctoSetupPopCopy")
+	ui.popReport = EditBox(panel, "DmorphOctoSetupPopReport", 548, 16, -336, 2000)
+	ui.popReport:SetScript("OnEditFocusGained", function()
+		this:HighlightText()
+	end)
+	ui.popReport:Hide()
+	ui.popReportHint = Label(panel, "Press Ctrl+C to copy, then paste it into your message.", "GameFontDisableSmall", 16, -360)
+	ui.popReportHint:Hide()
+	Button(panel, "Check again", 110, 16, -382, FillSetupPanel, "DmorphOctoSetupRecheck")
+	Label(panel, "/dmorph check prints this in chat.", "GameFontDisableSmall", 140, -387)
+	Button(panel, "Close", 80, 484, -382, function()
 		ui.setupPanel:Hide()
 	end, "DmorphOctoSetupClose")
 	ui.setupPanel = panel
+end
+
+function P.PaintPopWatch()
+	if not ui.popWatchButton then
+		return
+	end
+	if not M.HasPopLog() then
+		ui.popWatchButton:SetText("|cff999999Pop watch: needs v26|r")
+	elseif M.GetPopWatch() then
+		ui.popWatchButton:SetText("|cff33ff99Pop watch: on|r")
+	else
+		ui.popWatchButton:SetText("Pop watch: off")
+	end
 end
 
 -- The window closes. (Outside Build: Lua 5.0 allows 32 upvalues a function.)
@@ -4215,7 +7239,7 @@ local function Build()
 	frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
 	frame:SetFrameStrata("DIALOG")
 	frame:SetScale(Prefs().scale)
-	Flat(frame, C.bg, C.deep)
+	-- (the skin draws the window: P.SkinWindow)
 	frame:EnableMouse(true)
 	frame:SetMovable(true)
 	frame:SetClampedToScreen(true)
@@ -4257,27 +7281,19 @@ local function Build()
 	-- Escape closes the window.
 	table.insert(UISpecialFrames, "DmorphOctoFrame")
 
-	-- The title bar: a purple strip, the name, a flat close button.
-	local bar = frame:CreateTexture(nil, "BORDER")
-	bar:SetTexture(WHITE)
-	bar:SetGradientAlpha("HORIZONTAL", C.deep[1], C.deep[2], C.deep[3], 1, C.bg[1], C.bg[2], C.bg[3], 1)
-	bar:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
-	bar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
-	bar:SetHeight(32)
-	local line = frame:CreateTexture(nil, "ARTWORK")
-	line:SetTexture(WHITE)
-	line:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 0.8)
-	line:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, 0)
-	line:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, 0)
-	line:SetHeight(1)
-	local title = Font(frame:CreateFontString("DmorphOctoTitle", "OVERLAY", "GameFontNormal"), 16, C.text)
-	title:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -9)
-	title:SetText("|cffb46bffD|rMorph  |cff9b98a8for OctoWoW|r")
+	-- The frame, title bar, emblem, ribbon and close button: the skin (P.SkinWindow).
+	local testing = P.SkinWindow(frame)
+	local title = Font(frame:CreateFontString("DmorphOctoTitle", "OVERLAY", "GameFontNormal"), 16, C.cream, true)
+	title:SetPoint("LEFT", frame, "TOPLEFT", 62, -19)
+	title:SetText("DMorph for OctoWoW")
+	testing:SetText("Still being bug tested and tweaked. Extras mainly. Report broken textures to Upsilon")
+	P.FitRibbon()
 	local close = CreateFrame("Button", "DmorphOctoFrameClose", frame)
-	close:SetWidth(22)
-	close:SetHeight(22)
-	close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -6, -5)
-	FlatButton(close, "x", 13)
+	close:SetWidth(25)
+	close:SetHeight(26)
+	close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -13, -6)
+	P.Part(close, "close", "ARTWORK"):SetAllPoints(close)
+	Hover(close, 0.3)
 	close:SetScript("OnClick", function()
 		frame:Hide()
 	end)
@@ -4300,17 +7316,17 @@ local function Build()
 	BuildTabs()
 	BuildGrip()
 
-	ui.status = Label(frame, "", "GameFontHighlightSmall", 20, -466, "DmorphOctoFrameStatus")
-	ui.status:SetWidth(W - 40)
-	ui.status:SetHeight(26)
+	ui.status = Label(frame, "", "GameFontHighlightSmall", 20, -597, "DmorphOctoFrameStatus")
+	ui.status:SetWidth(320)
+	ui.status:SetHeight(20)
 	-- The footer: a thin line, setup, a hint, sharing, the version.
 	local foot = frame:CreateTexture(nil, "ARTWORK")
 	foot:SetTexture(WHITE)
 	foot:SetVertexColor(C.line[1], C.line[2], C.line[3], 1)
-	foot:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -494)
-	foot:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -494)
+	foot:SetPoint("TOPLEFT", frame, "TOPLEFT", 13, -618)
+	foot:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -13, -618)
 	foot:SetHeight(1)
-	ui.setupButton = Button(frame, "", 160, 18, -502, ShowSetupPanel, "DmorphOctoSetupButton")
+	ui.setupButton = Button(frame, "", 160, 18, -626, ShowSetupPanel, "DmorphOctoSetupButton")
 	ui.setupButton:SetScript("OnEnter", function()
 		local helper, wanted = M.GetHelperVersion()
 		local line = "DmorphHelper: not running (optional)."
@@ -4323,17 +7339,35 @@ local function Build()
 	ui.setupButton:SetScript("OnLeave", HideTooltip)
 	UpdateSetupButton()
 	Label(frame, "DMorph users see each other's morphs. /dmorph help: commands.",
-		"GameFontDisableSmall", 190, -508)
+		"GameFontDisableSmall", 190, -632)
 	BuildSetupPanel()
-	local share = Button(frame, "Sharing", 80, W - 200, -502, ShareMenu, "DmorphOctoShare")
+	local share = Button(frame, "Sharing", 80, W - 200, -626, ShareMenu, "DmorphOctoShare")
 	share:SetScript("OnEnter", function()
 		local _, _, known, morphed = M.GetShareStatus()
 		Tooltip(this, "Sharing with DMorph users", "Who sees whose morph. Only friendly players can be morphed.",
 			"DMorph users seen: " .. known .. " (" .. morphed .. " morphed).")
 	end)
 	share:SetScript("OnLeave", HideTooltip)
+	-- (4.5.0) Language (Locale.lua): the game's or a picked one; the window redraws after /reload.
+	local lang = Button(frame, "Language", 80, W - 286, -626, function()
+		local L = DmorphOcto_L
+		local options = {}
+		for i = 1, table.getn(L.NAMES) do
+			local code = L.NAMES[i][1]
+			if code == "auto" or code == "enUS" or DmorphOcto_L.available[code] then
+				table.insert(options, { text = L.NAMES[i][2], key = code, checked = L.GetSetting() == code })
+			end
+		end
+		OpenMenu(this, options, function(option)
+			SetStatus(L.Set(option.key))
+		end, true)
+	end, "DmorphOctoLanguage")
+	lang:SetScript("OnEnter", function()
+		Tooltip(this, "Language", "DMorph's language: the game's, or pick one.", "Type /reload after changing it.")
+	end)
+	lang:SetScript("OnLeave", HideTooltip)
 	local version = Font(frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"), 10, C.dim)
-	version:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -34, -508)
+	version:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -34, -632)
 	version:SetText("v" .. M.VERSION)
 end
 

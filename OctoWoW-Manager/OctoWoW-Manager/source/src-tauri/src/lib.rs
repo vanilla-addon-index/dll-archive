@@ -13,10 +13,8 @@ fn migrate_app_dirs(app: &tauri::AppHandle) {
     let dirs = [app.path().app_config_dir(), app.path().app_data_dir()];
     for new in dirs.into_iter().flatten() {
         let Some(old) = new.parent().map(|p| p.join(OLD_ID)) else { continue };
-        if old.is_dir() && !new.exists() {
-            if std::fs::rename(&old, &new).is_err() {
-                let _ = core::util::copy_dir(&old, &new);
-            }
+        if old.is_dir() && !new.exists() && std::fs::rename(&old, &new).is_err() {
+            let _ = core::util::copy_dir(&old, &new);
         }
     }
 }
@@ -38,24 +36,20 @@ pub fn run() {
             commands::get_platform,
             commands::get_plugin_catalog,
             commands::get_plugin_inventory,
+            commands::defender_removals,
             commands::check_plugin_updates,
             commands::get_mod_catalog,
             commands::check_mod_updates,
             commands::catalog_mod_install,
             commands::catalog_mod_toggle,
-            commands::get_plugin_latest_versions,
+            commands::apply_state,
+            commands::restore_apply,
             commands::scan_game_mods,
             commands::mpq_set_enabled,
             commands::mpq_delete,
             commands::mpq_install,
             commands::custom_dll_add,
             commands::custom_dll_remove,
-            commands::scan_addons,
-            commands::check_addon_updates,
-            commands::addon_install,
-            commands::addon_install_zip,
-            commands::addon_remove,
-            commands::addon_catalog,
             commands::client_status,
             commands::client_check,
             commands::client_verify,

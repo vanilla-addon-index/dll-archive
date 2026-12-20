@@ -9,7 +9,7 @@
     "url": "https://github.com/doitsujin/dxvk",
     "api": "https://api.github.com/repos/doitsujin/dxvk"
   },
-  "commit": "167f9de161a4f1b71a5e53f6202ac3d241952ae1",
+  "commit": "882df4655e72c71a1a3da22405c86104b0357878",
   "sourceFiles": {
     ".github/ISSUE_TEMPLATE/bug_report.yml": {
       "sha256": "454c3c31a5a1831fe2035e0873bd60393e097f3cad5843f06379abcf2595ce93",
@@ -2832,8 +2832,8 @@
       "bytes": 3824
     },
     "src/dxvk/dxvk_swapchain_blitter.cpp": {
-      "sha256": "18c9f795196bb2a75e111faba548150e9275697a2cf12fec18de92dae5fe27b5",
-      "bytes": 31981
+      "sha256": "52ea06f9632937f579d38c3f52fe9841f89df26089218af4415ae2112373c501",
+      "bytes": 31978
     },
     "src/dxvk/dxvk_swapchain_blitter.h": {
       "sha256": "0f43f1ddf310d89189d921a2560eb5179b3dff7ac3918ef1c92512934cf0bdba",

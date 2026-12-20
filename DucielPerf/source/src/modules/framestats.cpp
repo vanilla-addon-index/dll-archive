@@ -57,6 +57,7 @@
 #include "ftmerge_core.h"
 #include "gputimer.h"
 #include "packetstats_core.h"
+#include "crashsafe_text.h"
 #include "slowperiod.h"
 #include "slowperiod_core.h"
 #include "ftplace_core.h"
@@ -156,7 +157,8 @@ const char *const k_counter_names[COUNTER_COUNT] = {"fileRead",    "decompress",
                                                     "mwQuery",     "mwQObjects",   "mwQOther",
                                                     "mwFill",      "mwIndex",      "mwDraw",
                                                     "capiWalk",    "capiHits",     "capiMap",
-                                                    "capiGroups",  "eventCoalesced"};
+                                                    "capiGroups",  "eventCoalesced", "npPtrCheck",
+                                                    "npPtrFast"};
 
 Frame g_cur;
 
@@ -505,6 +507,21 @@ void hexBytes(char *out, const uint8_t *p, int n) {
     for (int i = 0; i < n; i++) snprintf(out + 3 * i, 4, i + 1 < n ? "%02X " : "%02X", p[i]);
 }
 
+// 1.2: " in X.dll+0x..." for an address in a loaded DLL (else ""), for a log line.
+const char *dllOf(uintptr_t a) {
+    static char out[MAX_PATH + 32];
+    HMODULE m = nullptr;
+    char path[MAX_PATH];
+    out[0] = 0;
+    if (a && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                (LPCSTR)a, &m) &&
+        GetModuleFileNameA(m, path, sizeof path)) {
+        const char *b = strrchr(path, '\\');
+        snprintf(out, sizeof out, " in %s+0x%X", b ? b + 1 : path, (unsigned)(a - (uintptr_t)m));
+    }
+    return out;
+}
+
 // Call-site hooks (callsite_core.h): redirect the one call to the function.
 bool setSiteHook(int i, bool on) {
     const OnDemand &h = k_hooks[i];
@@ -780,7 +797,7 @@ const WrSite k_wr[] = {
     {0x5DF103, 0x5FD9E0, AP_ITEM_RANGED, "ap_ItemRanged2"},
     {0x5DF119, 0x491A50, AP_ITEM_EVENT, "ap_ItemEvent"},
     {0x465D79, 0x614E90, AP_CREATE_OBJ, "ap_CreateObj"},
-    {0x465D8E, 0x465330, AP_CREATE_REFRESH, "ap_CreateRefresh"},
+    {0x465D8E, 0x465330, AP_CREATE_REFRESH, "ap_CreateRefresh", false, true}, // 1.3: areacb redirects it too
     {0x465DBC, 0x5DEBE0, AP_CREATE_PLAYER, "ap_CreatePlayer"},
     {0x465DD7, 0x5FB880, AP_CREATE_UNIT, "ap_CreateUnit"},
     {0x465E1F, 0x5F7C40, AP_CREATE_OTHER, "ap_CreateGo"},
@@ -927,6 +944,7 @@ bool setWrSite(int i, bool on) {
     char name[48];
     snprintf(name, sizeof name, "wr%s", w.name);
     if (on && g_wr_failed[i]) return false; // logged when it failed
+    if (on && sitetimer::cut(i)) return true; // 1.2: never chained again after a cycle (logged then)
     uint8_t *code = siteCode(w.site);
     if (!code) { // DP_TEST without fake bytes
         g_wr_on[i] = on;
@@ -943,6 +961,7 @@ bool setWrSite(int i, bool on) {
         return false;
     }
     if (on && dptracy::on()) sitetimer::setName(i, wrZoneName(i)); // Tracy zone name
+    if (on && w.chain) sitetimer::setSite(i, code, w.site, w.target); // 1.2: cycle guard (sitetimer.h)
     // The thunk's target must be valid before the call points to it.
     if (on && code[0] == 0xE8 && callsite::callTarget(code, w.site) != thunk)
         sitetimer::setTarget(i, callsite::callTarget(code, w.site));
@@ -1285,15 +1304,49 @@ void updateCombat() {
     }
 }
 
+gc::CollectFn o_collect;
+#ifdef DP_TEST
+} // namespace
+gc::CollectFn g_test_collect; // stands in for the client's luaC_collectgarbage (no hook in the tests)
+namespace {
+gc::CollectFn clientCollect() { return g_test_collect; }
+#else
+gc::CollectFn clientCollect() { return o_collect; }
+#endif
+int g_collect_depth;   // > 0 while a collection runs (gc::collect)
+bool g_load_final_now; // the load's final collection ran in endLoading, before the first world frame showed
+
+// 1.2: the load's final collection at once, from the first in-world frame's end (SceneEnd,
+// before that frame is presented: the loading screen still shows). Before, endLoading set the
+// threshold to 0 and the collection came at the next allocation check, in the world: a
+// separate ~200 ms hitch 0-1 s after "UI load" (43 in the week of 7-13 Dec 2026).
+// Only when it is the safe point the client's own checks use: the client's state, of this
+// load, no collection running (no reentry), no Lua function on its stack (L->ci == base_ci:
+// SceneEnd is reached from the main loop, not from a script), the GC enabled (L+0x60).
+// Otherwise false, and the next check collects as before.
+bool collectLoadNow(uint32_t g) {
+    uint32_t L = gameLuaState();
+    gc::CollectFn fn = clientCollect();
+    if (!fn || !L || g_collect_depth) return false;
+    if (*(uint32_t *)(uintptr_t)(L + 0x10) != g || *(uint32_t *)(uintptr_t)(L + 0x60) == 0) return false;
+    if (*(uint32_t *)(uintptr_t)(L + 0x14) != *(uint32_t *)(uintptr_t)(L + 0x28)) return false; // ci != base_ci
+    g_load_final_now = true;
+    gc::collect(L, fn); // in a fight (a /reload in combat), gcdefer may defer it, as it did the next check
+    if (g_load_log_pending) g_load_final_now = false; // deferred: it comes later, at a check
+    return true;
+}
+
 // Loading is over (first in-world frame, timeout or switched off): when
-// collections were skipped, make the next allocation collect once.
-void endLoading(const char *why) {
+// collections were skipped, collect once: at once when `now` and it is safe
+// (collectLoadNow), otherwise at the next allocation check.
+void endLoading(const char *why, bool now = false) {
     if (!g_loading) return;
     g_loading = false;
     uint32_t g = liveGlobal(g_load_g, "gcload");
     if (g_load_skipped && g) {
-        *(uint32_t *)(uintptr_t)(g + 0x24) = 0; // GCthreshold: collect at the next check
         g_load_log_pending = true;
+        if (!now || !collectLoadNow(g))
+            *(uint32_t *)(uintptr_t)(g + 0x24) = 0; // GCthreshold: collect at the next check
     } else if (!g_load_skipped) {
         LOG("gcload: no collection skipped (%s)", why);
     } // else: skipped in a state closed since (liveGlobal logged it)
@@ -1304,7 +1357,6 @@ void endLoading(const char *why) {
 uint32_t g_prev_g, g_prev_mem;
 uint64_t g_prev_freed;
 
-gc::CollectFn o_collect;
 void __fastcall collectDetour(uint32_t L) { gc::collect(L, o_collect); }
 
 bool gCounters(uint32_t g, uint32_t *mem, uint32_t *threshold) {
@@ -1409,6 +1461,13 @@ void onFrameEnd() {
         return;
     }
     if (timing::threadId() != g_main_tid) return;
+    // 1.2: the first in-world frame after a UI load: the load's final collection runs here,
+    // before this frame is presented (see collectLoadNow), and counts in this (loading) frame.
+    [[maybe_unused]] const bool was_loading = g_loading; // slowperiod (not in the tests)
+    if (g_loading && inWorld() && ms(t - g_load_start) < (double)loadTimeoutMs()) {
+        endLoading("loaded", true);
+        t = now();
+    }
     int64_t start = g_frame_start;
     g_cur.ticks = t - start;
     capianim::onFrameEnd(); // gauges of ClassicAPI's group map
@@ -1452,6 +1511,19 @@ void onFrameEnd() {
     }
     g_frame_note[0] = 0;
     if (g_frame_observer && g_counting) g_frame_observer(g_cur, g_cur_ops); // 0.9.65: benchmark spikes
+    static uint32_t s_cuts_logged;
+    if (sitetimer::cuts() != s_cuts_logged) { // 1.2: cycles cut by the site timer (sitetimer.h, setSite)
+        s_cuts_logged = sitetimer::cuts();
+        static bool cut_logged[WR_COUNT];
+        for (int i = 0; i < WR_COUNT; i++)
+            if (sitetimer::cut(i) && !cut_logged[i]) {
+                cut_logged[i] = true;
+                LOG("framestats: wr%s: call at 0x%08X taken back by another DLL (0x%08X%s) that now calls our timer: "
+                    "calling the client's 0x%08X after it (no loop)",
+                    k_wr[i].name, (unsigned)k_wr[i].site, (unsigned)sitetimer::cutFrom(i), dllOf(sitetimer::cutFrom(i)),
+                    (unsigned)k_wr[i].target);
+            }
+    }
     if (sitetimer::depth() != 0) { // a timed call never returned through the exit stub (should not happen)
         static bool logged;
         if (!logged) LOG("framestats: site timer depth %d at frame end", sitetimer::depth());
@@ -1480,7 +1552,7 @@ void onFrameEnd() {
             parts[slowperiod::UI_RENDER] = ms(g_cur.c[UI_RENDER].ticks);
             parts[slowperiod::GPU] = ms(g_cur.c[GPU_FRAME].ticks);
         }
-        slowperiod::onFrame(ms(g_cur.ticks), g_counting ? parts : nullptr, !g_loading && inWorld());
+        slowperiod::onFrame(ms(g_cur.ticks), g_counting ? parts : nullptr, !was_loading && inWorld());
         // gputimer's system context (other clients, foreground) is sampled when read (1.0).
     }
 #endif
@@ -1519,7 +1591,7 @@ void onFrameEnd() {
             g_load_timeouts++;
             endLoading("timeout");
         } else if (inWorld()) {
-            endLoading("loaded"); // first frame drawn in the world after the addons loaded
+            endLoading("loaded"); // (ended at the top of this function: kept as a fallback)
         }
     }
 }
@@ -1630,7 +1702,9 @@ void collect(uint32_t L, CollectFn original) {
     }
     int64_t t0 = now();
     int64_t ft = begin(GC); // per-frame GC counter (when counting)
+    g_collect_depth++;
     original(L);
+    g_collect_depth--;
     int64_t t = now() - t0;
     if (have) gCounters(g, &after, &threshold);
     // Stock Lua 5.0 sets the next threshold to twice the live heap: with 200+ MB live, the
@@ -1651,8 +1725,10 @@ void collect(uint32_t L, CollectFn original) {
     if (load_cap_hit) g_load_start_mem = after;
     if (g_load_log_pending && !g_loading) {
         g_load_log_pending = false;
-        LOG("gcload: %u collections skipped, +%.1f MB, final collection %.0f ms (%.1f MB freed)", g_load_skipped,
-            g_load_extra / 1048576.0, ms(t), freed / 1048576.0);
+        LOG("gcload: %u collections skipped, +%.1f MB, final collection %.0f ms %s (%.1f MB freed)", g_load_skipped,
+            g_load_extra / 1048576.0, ms(t), g_load_final_now ? "before the world showed" : "at the next check",
+            freed / 1048576.0);
+        g_load_final_now = false;
     }
 }
 
@@ -1836,9 +1912,9 @@ void applyConfig(bool counting, bool watchdog, uint32_t watchdog_ms) {
 namespace {
 void opLabel(char *out, size_t n, uint32_t op) {
     const char *nm = packetstats::name(op);
-    if (op == packetstats::OTHER) snprintf(out, n, "opcode >= 0x%X", op);
-    else if (nm) snprintf(out, n, "%s (0x%03X)", nm, op);
-    else snprintf(out, n, "0x%03X", op);
+    if (op == packetstats::OTHER) crashsafe::format(out, (uint32_t)n, "opcode >= 0x%X", op);
+    else if (nm) crashsafe::format(out, (uint32_t)n, "%s (0x%03X)", nm, op);
+    else crashsafe::format(out, (uint32_t)n, "0x%03X", op);
 }
 } // namespace
 
@@ -1873,21 +1949,25 @@ void uiClassTotals(int64_t ticks[UI_CLASSES], uint32_t calls[UI_CLASSES], int64_
     memcpy(script, g_cls_script, sizeof g_cls_script);
 }
 
+// No C library, lock or heap (1.2: also called while the main thread is stuck).
 void formatOps(const packetstats::FrameOps &f, char *out, size_t n, int max) {
-    out[0] = 0;
+    crashsafe::Text o(out, (uint32_t)n);
     if (!f.n) return;
     int idx[packetstats::FrameOps::N];
     int k = f.order(idx);
-    size_t len = 0;
     char label[64];
-    for (int i = 0; i < k && i < max && len + 96 < n; i++) {
+    for (int i = 0; i < k && i < max && o.n + 96 < n; i++) {
         opLabel(label, sizeof label, f.op[idx[i]]);
-        len += (size_t)snprintf(out + len, n - len, "%s%s %.1f ms/%u", i ? ", " : "", label, ms(f.ticks[idx[i]]),
-                                f.calls[idx[i]]);
+        o.f("%s%s %.1f ms/%u", i ? ", " : "", label, ms(f.ticks[idx[i]]), f.calls[idx[i]]);
     }
-    if (k > max && len + 32 < n) len += (size_t)snprintf(out + len, n - len, ", %d more", k - max);
-    if (f.more_calls && len + 48 < n)
-        snprintf(out + len, n - len, ", other opcodes %.1f ms/%u", ms(f.more_ticks), f.more_calls);
+    if (k > max && o.n + 32 < n) o.f(", %d more", k - max);
+    if (f.more_calls && o.n + 48 < n) o.f(", other opcodes %.1f ms/%u", ms(f.more_ticks), f.more_calls);
+}
+
+void currentFrame(Frame &f, packetstats::FrameOps &ops) {
+    f = g_cur;
+    ops = g_cur_ops;
+    if (ops.n > (uint32_t)packetstats::FrameOps::N) ops.n = packetstats::FrameOps::N;
 }
 
 bool install() {

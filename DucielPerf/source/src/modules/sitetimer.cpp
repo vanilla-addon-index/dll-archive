@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "../core/timing.h"
 #include "../core/dptracy.h"
+#include "callsite_core.h"
 
 namespace {
 
@@ -19,6 +20,24 @@ volatile int g_depth;
 volatile uint32_t g_tid;
 volatile bool g_on;
 sitetimer::DoneFn g_done;
+// 1.2: cycle guard (sitetimer.h, setSite).
+const uint8_t *g_code[sitetimer::SLOTS];
+uintptr_t g_site[sitetimer::SLOTS];
+uintptr_t g_client[sitetimer::SLOTS];
+uintptr_t g_cut_from[sitetimer::SLOTS];
+volatile uint32_t g_cuts;
+
+// The slot's target is another DLL's redirect and the site now calls that
+// redirect instead of our thunk: the DLL took the call back after we chained
+// through it, and its "next" is our thunk. Call the client's function instead.
+inline uint32_t cutCycle(uint32_t slot, uint32_t t) {
+    const uint8_t *code = g_code[slot];
+    if (!code || t == g_client[slot] || code[0] != 0xE8 || callsite::callTarget(code, g_site[slot]) != t) return t;
+    g_cut_from[slot] = t;
+    g_target[slot] = g_client[slot];
+    g_cuts = g_cuts + 1;
+    return (uint32_t)g_client[slot];
+}
 
 } // namespace
 
@@ -29,7 +48,7 @@ extern const uint32_t dp_st_thunks[sitetimer::SLOTS];
 // From the thunk: [ret_slot] is the return address the callee will use.
 // Returns the address the thunk jumps to.
 uint32_t __cdecl dp_st_enter(uint32_t slot, uint32_t *ret_slot) {
-    uint32_t t = slot < (uint32_t)sitetimer::SLOTS ? (uint32_t)g_target[slot] : 0;
+    uint32_t t = slot < (uint32_t)sitetimer::SLOTS ? cutCycle(slot, (uint32_t)g_target[slot]) : 0;
     if (!g_on || !t || g_depth >= sitetimer::DEPTH || timing::threadId() != g_tid) return t;
     Entry &e = g_stack[g_depth];
     e.ret = *ret_slot;
@@ -121,5 +140,14 @@ void setThread(uint32_t tid) { g_tid = tid; }
 void setTiming(bool on) { g_on = on; }
 void setDone(DoneFn f) { g_done = f; }
 int depth() { return g_depth; }
+void setSite(int slot, const uint8_t *code, uintptr_t site, uintptr_t client) {
+    if (slot < 0 || slot >= SLOTS) return;
+    g_site[slot] = site;
+    g_client[slot] = client;
+    g_code[slot] = code; // last: the thunk reads it first
+}
+bool cut(int slot) { return slot >= 0 && slot < SLOTS && g_cut_from[slot]; }
+uintptr_t cutFrom(int slot) { return slot >= 0 && slot < SLOTS ? g_cut_from[slot] : 0; }
+uint32_t cuts() { return g_cuts; }
 
 } // namespace sitetimer

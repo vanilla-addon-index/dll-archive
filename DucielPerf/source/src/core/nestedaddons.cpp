@@ -45,33 +45,6 @@ uintptr_t g_scan_original = FN_SCAN_DISK;
 typedef int(__fastcall *ResolveFn)(const char *, char *, uint32_t, uint32_t, void *, void *);
 ResolveFn o_resolve;
 
-// Interface\AddOns\<path>: subfolders and files.
-bool listFolder(const std::string &path, std::vector<std::string> &dirs, std::vector<std::string> &files) {
-    std::string pattern = std::string(ROOT) + path + (path.empty() ? "*" : "\\*");
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    do {
-        if (fd.cFileName[0] == '.') continue;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) dirs.push_back(fd.cFileName);
-        else files.push_back(fd.cFileName);
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
-    return true;
-}
-
-// Already in the client's list (an addon from the MPQs, or registered earlier)?
-bool listed(const char *name) {
-    uint32_t base = rd<uint32_t>(ADDON_LIST_BASE);
-    uint32_t node = rd<uint32_t>(ADDON_LIST_HEAD);
-    for (int guard = 0; node != 0 && (node & 1) == 0 && guard < 100000; guard++) {
-        const char *n = (const char *)(uintptr_t)rd<uint32_t>(node + 0x14);
-        if (n && equalsNoCase(n, name)) return true;
-        node = rd<uint32_t>(base + 4 + node);
-    }
-    return false;
-}
-
 void addPacks() {
     const int64_t t0 = timing::now();
     int listings = 0;
@@ -176,6 +149,31 @@ bool installHooks() {
 }
 
 } // namespace
+
+bool listed(const char *name) {
+    uint32_t base = rd<uint32_t>(ADDON_LIST_BASE);
+    uint32_t node = rd<uint32_t>(ADDON_LIST_HEAD);
+    for (int guard = 0; node != 0 && (node & 1) == 0 && guard < 100000; guard++) {
+        const char *n = (const char *)(uintptr_t)rd<uint32_t>(node + 0x14);
+        if (n && equalsNoCase(n, name)) return true;
+        node = rd<uint32_t>(base + 4 + node);
+    }
+    return false;
+}
+
+bool listFolder(const std::string &path, std::vector<std::string> &dirs, std::vector<std::string> &files) {
+    std::string pattern = std::string(ROOT) + path + (path.empty() ? "*" : "\\*");
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (fd.cFileName[0] == '.') continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) dirs.push_back(fd.cFileName);
+        else files.push_back(fd.cFileName);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return true;
+}
 
 bool install() {
     g_want = config_int("nestedaddons", 1) != 0;

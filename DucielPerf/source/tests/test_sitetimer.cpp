@@ -132,6 +132,99 @@ static uint32_t __cdecl recurse() {
     return ((uint32_t(__cdecl *)())g_rec.fn)() + 1;
 }
 
+// 1.2: another DLL that takes a call site back on every registration, as
+// ClassicAPI 1.25's TakeAfterUpdate does on 0x765799 (FrameTick.cpp): it keeps
+// what the call pointed to as "before", points the call at its hook, and the
+// hook runs its subscribers then jumps to "before". Taken back after the site
+// timer chained through it, its "before" is our thunk while our target is its
+// hook: thunk -> hook -> thunk -> ... forever (the freeze of 14 Dec 2026).
+// The hook here is `call subscriber; jmp eax`: subscriber() counts and returns
+// "before", or the client's function after 50 loops so a failing test ends.
+struct FakeDll {
+    uintptr_t before;
+    uintptr_t hook;
+    int subs;         // subscriber runs
+    bool escaped;     // looped 50 times
+};
+static FakeDll *g_fake;
+static int g_client_calls;
+static uint32_t __cdecl clientDrain() {
+    g_client_calls++;
+    return 0x77;
+}
+static uint32_t __cdecl fakeSubscriber() {
+    FakeDll &f = *g_fake;
+    if (++f.subs > 50) {
+        f.escaped = true;
+        return (uint32_t)(uintptr_t)&clientDrain;
+    }
+    return (uint32_t)f.before;
+}
+static uintptr_t makeFakeHook() {
+    uint8_t *start = emitBegin(), *p = start;
+    Site s{};
+    emitCall(p, s, (void *)&fakeSubscriber);
+    *p++ = 0xFF, *p++ = 0xE0; // jmp eax
+    emitDone(start, p, s);
+    return (uintptr_t)start;
+}
+static void fakeTake(FakeDll &f, const Site &site) { // TakeAfterUpdate
+    uintptr_t current = callsite::callTarget((const uint8_t *)site.at, site.at);
+    if (current == f.hook) return;
+    f.before = current;
+    int32_t rel = (int32_t)(f.hook - (site.at + 5));
+    memcpy((uint8_t *)site.at + 1, &rel, 4);
+}
+// framestats' setWrSite for a "timed through" site (chain = true).
+static void chainSite(const Site &site, int slot, uintptr_t client, bool guard) {
+    if (guard) sitetimer::setSite(slot, (const uint8_t *)site.at, site.at, client);
+    uintptr_t orig = 0;
+    sitetimer::setTarget(slot, callsite::callTarget((const uint8_t *)site.at, site.at));
+    callsite::set((uint8_t *)site.at, site.at, true, client, sitetimer::thunk(slot), &orig,
+                  [](uint8_t *p, const void *b, size_t n) { memcpy(p, b, n); });
+    sitetimer::setTarget(slot, orig);
+}
+// One call through the site: result, subscriber runs, client runs.
+static bool oneCall(FakeDll &f, const Site &site, int subs, int client) {
+    f.subs = 0, f.escaped = false, g_client_calls = 0;
+    uint32_t r = ((uint32_t(__cdecl *)())site.fn)();
+    return r == 0x77 && f.subs == subs && g_client_calls == client && !f.escaped && sitetimer::depth() == 0;
+}
+static void testRetakeCycle(int slot, bool timing_after) {
+    printf(" retake cycle, slot %d, timing %s after the take back\n", slot, timing_after ? "on" : "off");
+    FakeDll f{};
+    f.hook = makeFakeHook();
+    g_fake = &f;
+    Site site = makePlain((void *)&clientDrain);
+    const uint32_t cuts0 = sitetimer::cuts();
+    sitetimer::setTiming(true);
+    fakeTake(f, site); // glue screen: the DLL takes the call first
+    check("DLL first: hook then client, once each", oneCall(f, site, 1, 1));
+    chainSite(site, slot, (uintptr_t)&clientDrain, true); // second frame: we time through it
+    check("chained: site -> thunk, target = the DLL's hook",
+          callsite::callTarget((uint8_t *)site.at, site.at) == sitetimer::thunk(slot) && sitetimer::target(slot) == f.hook);
+    g_done_calls[slot] = 0;
+    check("chained: hook then client, once each, timed", oneCall(f, site, 1, 1) && g_done_calls[slot] == 1);
+    fakeTake(f, site); // world entry: the DLL takes it back, "before" = our thunk
+    check("taken back: site -> hook, its before = our thunk",
+          callsite::callTarget((uint8_t *)site.at, site.at) == f.hook && f.before == sitetimer::thunk(slot));
+    sitetimer::setTiming(timing_after);
+    check("taken back: no loop, hook then client once each", oneCall(f, site, 1, 1));
+    check("cut: target = the client, cutFrom = the hook, 1 cut",
+          sitetimer::cut(slot) && sitetimer::target(slot) == (uintptr_t)&clientDrain && sitetimer::cutFrom(slot) == f.hook &&
+              sitetimer::cuts() == cuts0 + 1);
+    g_done_calls[slot] = 0;
+    bool ok = true;
+    for (int i = 0; i < 100; i++) ok &= oneCall(f, site, 1, 1);
+    check("100 more calls: hook then client once each", ok && sitetimer::cuts() == cuts0 + 1);
+    check(timing_after ? "100 more calls: timed (the client's part)" : "100 more calls: not timed",
+          g_done_calls[slot] == (timing_after ? 100 : 0));
+    fakeTake(f, site); // another registration: the site is its hook already
+    check("another take: nothing changes", oneCall(f, site, 1, 1) && f.before == sitetimer::thunk(slot));
+    sitetimer::setSite(slot, nullptr, 0, 0);
+    sitetimer::setTiming(true);
+}
+
 static DWORD WINAPI otherThread(LPVOID p) {
     const Site *s = (const Site *)p;
     return ((uint32_t(__cdecl *)())s->fn)();
@@ -139,7 +232,7 @@ static DWORD WINAPI otherThread(LPVOID p) {
 
 int main() {
     printf("test_sitetimer\n");
-    g_code = (uint8_t *)VirtualAlloc(nullptr, 16384, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    g_code = (uint8_t *)VirtualAlloc(nullptr, 32768, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     check("code buffer", g_code != nullptr);
     if (!g_code) return 1;
 
@@ -199,6 +292,37 @@ int main() {
                   [](uint8_t *p, const void *b, size_t n) { memcpy(p, b, n); });
     check("off: call points to the callee again", callsite::callTarget((uint8_t *)st.at, st.at) == (uintptr_t)&sumStd);
     check("off: result, not timed", ((uint32_t(__cdecl *)())st.fn)() == 321 && g_done_calls[0] == before);
+
+    // 1.2: a DLL taking the call back after we chained through it.
+    {
+        printf(" retake cycle without the guard (the 1.1 freeze, cut after 50 loops)\n");
+        FakeDll f{};
+        f.hook = makeFakeHook();
+        g_fake = &f;
+        Site site = makePlain((void *)&clientDrain);
+        fakeTake(f, site);
+        chainSite(site, 9, (uintptr_t)&clientDrain, false);
+        fakeTake(f, site);
+        f.subs = 0, f.escaped = false;
+        ((uint32_t(__cdecl *)())site.fn)();
+        check("without the guard: thunk -> hook -> thunk loops", f.escaped && sitetimer::depth() == 0);
+    }
+    testRetakeCycle(10, true);
+    testRetakeCycle(11, false);
+    {
+        // A chained site whose DLL never takes it back is never cut.
+        FakeDll f{};
+        f.hook = makeFakeHook();
+        g_fake = &f;
+        Site site = makePlain((void *)&clientDrain);
+        fakeTake(f, site);
+        chainSite(site, 12, (uintptr_t)&clientDrain, true);
+        bool ok = true;
+        for (int i = 0; i < 10; i++) ok &= oneCall(f, site, 1, 1);
+        check("chained, never taken back: not cut, target stays the hook",
+              ok && !sitetimer::cut(12) && sitetimer::target(12) == f.hook);
+        sitetimer::setSite(12, nullptr, 0, 0);
+    }
 
     // Every slot (0.9.16 crash: thunks 8..39 pushed 10-17/20-27/30-37, so slot
     // 29 entered as 35, whose target was 0, and jumped to address 0). One site

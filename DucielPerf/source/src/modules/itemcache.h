@@ -1,4 +1,4 @@
-// DP_GetCachedItemIds (1.0.1): see itemcache.cpp and itemcache_core.h.
+// DP_GetCachedItemIds (1.0.1, paging 1.2): see itemcache.cpp, itemcache_lua.h and itemcache_core.h.
 #pragma once
 
 namespace itemcache {

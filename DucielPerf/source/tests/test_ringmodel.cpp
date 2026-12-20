@@ -698,8 +698,12 @@ static float bumpy(float x, float y) {
 }
 static void checkBumpyEdges() {
     using namespace ringmodel;
-    srand(11);
-    auto rnd = [] { return (float)rand() / (float)RAND_MAX; };
+    // Windows' rand() after srand(11), written out: the same ground on Linux (--native).
+    uint32_t seed = 11;
+    auto rnd = [&seed] {
+        seed = seed * 214013 + 2531011;
+        return (float)((seed >> 16) & 0x7fff) / 32767.0f;
+    };
     for (int i = 0; i < 400; i++) {
         Bump b;
         b.x = -40 + 80 * rnd(), b.y = -40 + 80 * rnd(), b.s = 0.5f + 0.8f * rnd();

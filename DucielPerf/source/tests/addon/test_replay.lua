@@ -141,6 +141,26 @@ poll(3)
 check(table.getn(cmds) == n, "notes written again")
 S.rec = "off"
 
+-- A recording started in a raid and ended outside: every zone is noted in order (the DLL
+-- lists the one it started in), never an empty one (not known yet).
+local zoneText = GetRealZoneText
+local zoneNow = ""
+function GetRealZoneText() return zoneNow end
+local mark = table.getn(cmds)
+S.rec, S.recSerial = "on", 2
+poll(3)
+zoneNow = "Blackwing Lair"; poll(3)
+zoneNow = ""; poll(3) -- a loading screen
+zoneNow = "Blackrock Mountain"; poll(3)
+local zones = {}
+for i = mark + 1, table.getn(cmds) do
+    local _, _, z = string.find(cmds[i], "^record note 2 ?(.*)")
+    if z then table.insert(zones, z) end
+end
+check(table.concat(zones, "|") == "Blackwing Lair|Blackrock Mountain", "zones noted: " .. table.concat(zones, "|"))
+GetRealZoneText = zoneText
+S.rec = "off"
+
 -- Raids and dungeons recorded by themselves; kept while dead or a ghost outside.
 local where, dead = nil, false
 function IsInInstance() if where then return 1, where end return nil, "none" end

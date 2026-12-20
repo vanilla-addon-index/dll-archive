@@ -9,7 +9,7 @@
     "url": "https://github.com/brues-code/ClassicAPI",
     "api": "https://api.github.com/repos/brues-code/ClassicAPI"
   },
-  "commit": "f09792985d3e28e7809f64bd614e4f3d6e3543b7",
+  "commit": "7114341e2fa0635871bf02aafd3f6f81bda3cab7",
   "sourceFiles": {
     ".claude/settings.json": {
       "sha256": "a884f03991f1b1cbee796af8189dd9a3ec29b8d54d66c8210f85c5c0ef3026fe",
@@ -138,10 +138,6 @@
     "compile_flags.txt": {
       "sha256": "9e779f83f1ad10fd549688084aa019e236a3bd511bb81b860bc746e4ae26e6b9",
       "bytes": 135
-    },
-    "docs/api/Account.md": {
-      "sha256": "7acab5fe659041db3a2671b8cec2206bc626873cacc891d1abd6f0e15367dc7c",
-      "bytes": 4629
     },
     "docs/api/Action.md": {
       "sha256": "67c23d07fdc5603f2ba97d12e3ee8a80c70d3fdaedfd9212b2b079620f7dbb50",
@@ -355,6 +351,10 @@
       "sha256": "174cda9eee17002eb87378234da3c266bbea15fea75946925e2717f71eaa659b",
       "bytes": 20574
     },
+    "docs/api/Login.md": {
+      "sha256": "3d08a5f2f5e316908cc03f037aaf76f7cad849a03e2f2af36ab50376d0f347bf",
+      "bytes": 4165
+    },
     "docs/api/Loot.md": {
       "sha256": "618b3ca09a15bdd8c5b51b95e37361da796ed4e4e1a26af70ef179763032b232",
       "bytes": 9009
@@ -372,8 +372,8 @@
       "bytes": 39636
     },
     "docs/api/Macros.md": {
-      "sha256": "0d0ce7d4a8c6a888e977e442ae24edff3629a30241639826ff7999cee5053670",
-      "bytes": 31968
+      "sha256": "f3fc24f1dbf96d8bef36708bc96db1f0782667fbddc75c7f019a63c495b7e02e",
+      "bytes": 32737
     },
     "docs/api/Mail.md": {
       "sha256": "70929e743549435b6edc02ef1694a83c51739af0fb56e91aff930beda45377f1",
@@ -396,8 +396,8 @@
       "bytes": 835
     },
     "docs/api/Model.md": {
-      "sha256": "e7c9492308bba81c810270280139586fb3a5253bfbdf5f2d4c9e934fe7c062da",
-      "bytes": 20247
+      "sha256": "575a4323da5cf5ff8acac0b62d7a030d16f36de1c7964532be7aad911dc82c75",
+      "bytes": 20852
     },
     "docs/api/ModelScene.md": {
       "sha256": "5e69cdc8d53d7b6293aa64f17e321b47b7e5e4216e90ae8bb5dfcce3de18abba",
@@ -448,8 +448,8 @@
       "bytes": 23359
     },
     "docs/api/README.md": {
-      "sha256": "d5aeb5ff7e6b8842f93398b022cb489c7877a45fb2b4409b2ae427d186f8263b",
-      "bytes": 145461
+      "sha256": "a70e4c2d5557c3e97baac4c191738cf0fe042e6135cd708614eb91ee030d6a7a",
+      "bytes": 145865
     },
     "docs/api/SettingsUtil.md": {
       "sha256": "2bb73e186154e907b6fd81e396e4b1fbef824014b68d32d0ae25b2bfd0db3ce0",
@@ -548,8 +548,8 @@
       "bytes": 63375
     },
     "docs/BlizzardScriptAPI.md": {
-      "sha256": "35a0ed3246349edd6685abe950460751f25804636d421e4fce07d41a621d5658",
-      "bytes": 41429
+      "sha256": "0ecce608b9e51c930da155b4ca1fd5e8e94fc443254164ddc38ef0f3d0102e54",
+      "bytes": 41478
     },
     "docs/DBCs.md": {
       "sha256": "24c41a6d42bcff24a7edcae754314efa1955a512c527e472d0eb57318e27aeaa",
@@ -600,8 +600,8 @@
       "bytes": 4054
     },
     "docs/TurtleScriptAPI.md": {
-      "sha256": "83e77958dc6130d27c872c59ac98b851124fb728963e57ba260dd5d70db4c951",
-      "bytes": 1723
+      "sha256": "ab159fb21cdfb83273ab0ac0c083c60f844fd337be4101ff00333973e756b43f",
+      "bytes": 1750
     },
     "external/GamepadMotionHelpers/.gitignore.upstream": {
       "sha256": "3ba2020da55f76620d61950cb88f0d6cc0d5852eae7b2c03f8487a64c87da959",
@@ -20460,12 +20460,12 @@
       "bytes": 35149
     },
     "README.md": {
-      "sha256": "b9246eb6c0e6c000c6ce993bed99fd3de0569ef9b4f2444260d1010e3c09648c",
-      "bytes": 82549
+      "sha256": "467159649ed41e8d7f218f0686dbbf9906900cc6022097f6c259d481f31333a7",
+      "bytes": 82496
     },
     "site/api.json": {
-      "sha256": "b62e08b485f9f3f44a620d232b30b015f664874dcce6477e9c5b88e6cda4031c",
-      "bytes": 1516094
+      "sha256": "15c2a63d8e8828bc55f48966fc590dc21eceec67452ccdf6caad33f22cc89302",
+      "bytes": 1516289
     },
     "site/app.js": {
       "sha256": "2b1e22f155561d80e7ab20d16c3db359b5ddf4733e6ce347de3e0abc5b21f9fa",
@@ -20478,6 +20478,10 @@
     "site/style.css": {
       "sha256": "8d66a926172592a56ad5fcad5e22c0734b34a8ece49dfc02239ad3e2f158dcd0",
       "bytes": 4183
+    },
+    "src/accountdata/Backup.cpp": {
+      "sha256": "182245a7618440aa59ac8b95a0f3fe3588590f932635984669d55765a42b3213",
+      "bytes": 4340
     },
     "src/action/Bar.cpp": {
       "sha256": "4f0d1c47875bb99d2207495a741de263ef152240688abcd2ea1d9970c31e1bf9",
@@ -21240,8 +21244,8 @@
       "bytes": 2194
     },
     "src/combatlog/Entry.cpp": {
-      "sha256": "53c008ec5903c8b77730e5257b0b2754f5be8261854ce27c5599775d0ccf7f64",
-      "bytes": 28850
+      "sha256": "d9646bfa6f6dca44ea36ebd93f95ff61af9ea968a3125cd9fcabf29395193b3e",
+      "bytes": 28846
     },
     "src/combatlog/Entry.h": {
       "sha256": "1b1fa8bf692f07fafbb095cc5d40f532e7d3ad264bf2301e4480f44253b32c13",
@@ -21324,12 +21328,12 @@
       "bytes": 25402
     },
     "src/Common.cpp": {
-      "sha256": "959dfc7cdfba5ab08a4ea097b2d8fd47280c8657f5bf3f49f5078d3b8c10592e",
-      "bytes": 4716
+      "sha256": "e70d6b8f6730d5c7e1933e7eb4909f3dc73772c21afd359c8ecdc0116365d126",
+      "bytes": 5158
     },
     "src/Common.h": {
-      "sha256": "366a26b7304ce38b28f11e28b6f325ee677149425972820074a7086b74fe6f98",
-      "bytes": 3182
+      "sha256": "e3bf3cb76e4c69fde5790fa8503d6a3ffa7bae7e39ec169c2905165f906798dd",
+      "bytes": 3538
     },
     "src/compat/WowTurbo.cpp": {
       "sha256": "17fa09c0322f0ebe9b180b0aaac1cbe5e62c78c3b60f29e86dbee7a4999e3628",
@@ -21672,8 +21676,8 @@
       "bytes": 15096
     },
     "src/DllMain.cpp": {
-      "sha256": "bfc61d6956ce447668e2d29d5222f37309c92d3d1cadf3fa18e34952f3fa7163",
-      "bytes": 14182
+      "sha256": "e3abfedcc9776a7453fe66dda0ba2e9cd525fe18423d3f1f96b90068759b5470",
+      "bytes": 14394
     },
     "src/duration/Object.cpp": {
       "sha256": "5c18c3c4a47dab87793541931969b9053a4f4ed06b7734a23c739651d884f720",
@@ -21696,8 +21700,8 @@
       "bytes": 1139
     },
     "src/editbox/CharClass.cpp": {
-      "sha256": "d1b9473ef8a19f5dd0d828497f741fe164717dd045b6c7ae9547323388df9af1",
-      "bytes": 4254
+      "sha256": "e97a6ae85021f736ef7b9068a3ee33d6010056eebc4db727d39381253fd523e2",
+      "bytes": 4252
     },
     "src/editbox/CountInvisibleLetters.cpp": {
       "sha256": "5d5b3aa554fcacaf9962c147944b3bd1ff52b2d1cfe42503de84efa025a25f88",
@@ -23272,20 +23276,28 @@
       "bytes": 1395
     },
     "src/event/Callback.cpp": {
-      "sha256": "ddbd3e3c2a99231b33182cc8693f8c69207547acf496c516e026348a33e7aa30",
-      "bytes": 18460
+      "sha256": "511a617cf8f1a0eeea5ef6332191b8892f31dc717c9a33bbf8252240cad7681c",
+      "bytes": 18434
     },
     "src/event/Callback.h": {
       "sha256": "26cce76ca3ba108c415caf895150128f8757db29e46338081c397417aec0cc36",
       "bytes": 1847
     },
     "src/event/Custom.cpp": {
-      "sha256": "15bb99a2edf14b6c7e2d1645780201baf1e6b4c2b1cd0b1c69550261d0086d94",
-      "bytes": 26316
+      "sha256": "f0251a17e32696588e37abedac862b30961eace792157ea62c56d78e421a7505",
+      "bytes": 26579
     },
     "src/event/Custom.h": {
       "sha256": "85d2d9abad6dcf7185d5d7756e59327bb8c661cfbe921a51f0a8aa3726f0b551",
       "bytes": 11060
+    },
+    "src/event/Dispatch.cpp": {
+      "sha256": "a4f084a607e6ccf2adde05e89b11ec6257b64b3156386115bfba54820a898fd6",
+      "bytes": 13440
+    },
+    "src/event/Dispatch.h": {
+      "sha256": "34b94d7fb843171821b34ee4b3f9b239636f195dffcd8bbf0c9ad8032151733b",
+      "bytes": 3768
     },
     "src/event/EnteringWorld.cpp": {
       "sha256": "20546f57f58f2e00dec38bfccae697c506f11ab55f42c9f0d5d1f060eaa4da45",
@@ -23304,8 +23316,8 @@
       "bytes": 2832
     },
     "src/event/MinimapPing.cpp": {
-      "sha256": "580fb88ba02bf2aaece114d13a8e36f70983f5b7b87dfb8830e137e885b90f3e",
-      "bytes": 2340
+      "sha256": "49e3308f44e05beefa5f81523a31d9e5cf15ddf7b132d81da3c4968f86d6f8f6",
+      "bytes": 2336
     },
     "src/event/Registered.cpp": {
       "sha256": "7fe35805cef6392989b4ec638382cd93ee67f1462c88f9219e037803397c3330",
@@ -23540,8 +23552,8 @@
       "bytes": 1389
     },
     "src/frame/GuidEvent.cpp": {
-      "sha256": "9ac77e9d52130c189858c9d3fcac498647ca928b94262196f43bee348949d975",
-      "bytes": 14261
+      "sha256": "f3c33970365e2b0e2ccd82362704a94d9c774fc4bd6d2e8e7e32f8a9ea7e80b8",
+      "bytes": 14257
     },
     "src/frame/GuidEvent.h": {
       "sha256": "f4ac9a06b4e5d99241de5fe0bdeea8991b70f592e643faaa9cd50415b0615f02",
@@ -23708,8 +23720,8 @@
       "bytes": 2796
     },
     "src/frame/ScriptArgs.cpp": {
-      "sha256": "b949f7d204cb2be4abde739886ca29271a3123814d3c5f1339612bce3fe828c6",
-      "bytes": 22683
+      "sha256": "fa387b16813408c78bc2030c39d55a496a213e56cd8713a68813f22ed11aabda",
+      "bytes": 22522
     },
     "src/frame/ScriptArgs.h": {
       "sha256": "9137470cdbb6e7bf466d1a6fb1a58a60441c81b58f69469a9f458f7b6b28b82b",
@@ -23768,8 +23780,8 @@
       "bytes": 9156
     },
     "src/frame/UnitEvent.cpp": {
-      "sha256": "48ed54599d292dba619daf03439f3b91e80fda3a9aba54b5cc6ad00ecc407633",
-      "bytes": 26694
+      "sha256": "e7a89b9132f90b658a72afb2dc36f13c2dff7c69d76463c3617d1f3e0aa7a9ae",
+      "bytes": 28276
     },
     "src/frame/UnitEvent.h": {
       "sha256": "e1177110f9b5ee70005724fda208c098ebd1c72b16b3289ff40c2c2484693a73",
@@ -23820,12 +23832,12 @@
       "bytes": 6352
     },
     "src/Game.cpp": {
-      "sha256": "08d75d27810c8ae523dad624d78029f8dfab829d05cf740f4cddf2ca1c8ff2f0",
-      "bytes": 30684
+      "sha256": "d989b1308f0ec006df696398a8849228f25beb8b3156df4c884c3f64dfafafe3",
+      "bytes": 31376
     },
     "src/Game.h": {
-      "sha256": "a4651e0db7045517199c73c445d491872dd9c6000b123cf265cffa4313d623bd",
-      "bytes": 46387
+      "sha256": "3c0ac3b947bd5e35dfea322cb1e2ea246799f16b51f35ea919d32e4432eb11fd",
+      "bytes": 46953
     },
     "src/gameobject/ClosestPosition.cpp": {
       "sha256": "6d393da5132e251db281eb9fc927f37663c4ead9e9f251d3071bd98ce97df325",
@@ -24475,6 +24487,18 @@
       "sha256": "ec6d91ac74f03a606b790ff1d640ccfc864f5b660fd88be6ef598831657773c3",
       "bytes": 1514
     },
+    "src/login/Credentials.cpp": {
+      "sha256": "5c139a65b5c8d512b8fff676d17d2b54850301e2dc5cfc9c96bcd3dfe35b2ec6",
+      "bytes": 13620
+    },
+    "src/login/Vault.cpp": {
+      "sha256": "f7dfdcca5a5e10c7c660bdb1b2102236e1c09deebb786412d1709ef447bfe867",
+      "bytes": 6831
+    },
+    "src/login/Vault.h": {
+      "sha256": "8e7defd1324797af5d1400978e8155e4fa9be75283b56d217dc15ef5f9baffd1",
+      "bytes": 3028
+    },
     "src/loot/AutoLoot.cpp": {
       "sha256": "9ffa6a104fe141b02fc867010b0f99b7535c8fa6d3d2bbaafcead10b2394f22d",
       "bytes": 16418
@@ -24620,8 +24644,8 @@
       "bytes": 8766
     },
     "src/macro/Execute.cpp": {
-      "sha256": "16c28e0ac271d267441a4afe5820d61f999fd96910202f8749b3419b6d024464",
-      "bytes": 3473
+      "sha256": "379e19f66169110f7acaab4daf9de58f4ead11cd37087a6b4425a011091ffd40",
+      "bytes": 4525
     },
     "src/macro/Execute.h": {
       "sha256": "81f0c29813e93fd433794a488df2fd010b2c78a4793f48619bc40500abdb67f7",
@@ -24638,6 +24662,10 @@
     "src/macro/Item.cpp": {
       "sha256": "53f7f8f824d4c3cba7f6bef12e7021da840c61b1fd45d283c88554d219d751dc",
       "bytes": 3487
+    },
+    "src/macro/LineBuffers.cpp": {
+      "sha256": "d826fae69f6a2ed7a9915a02c795846443a8de959cab90eace50a654f81baa63",
+      "bytes": 8639
     },
     "src/macro/RunBody.cpp": {
       "sha256": "977fd7646e891cf84e15c0da246220976bd0ce125591a27a8a071083a19220df",
@@ -24826,6 +24854,10 @@
     "src/model/Portrait.h": {
       "sha256": "2ed9f17dd8107ec0ddc1ef9fcc7722051e059a742200ae48d16b3436d6b35f87",
       "bytes": 1511
+    },
+    "src/model/PortraitClip.cpp": {
+      "sha256": "804d883c9767227a39c69cdfaa8cdcc93b02329dc3d3e3b0d5396ee25ffcac17",
+      "bytes": 5379
     },
     "src/model/Rotation.cpp": {
       "sha256": "fd3cd03648306bde95aae3cb8f3fa3fc9ba7402b0b8fd779527a275eedfbd775",
@@ -25044,16 +25076,16 @@
       "bytes": 5731
     },
     "src/Offsets.h": {
-      "sha256": "7ad82f2983696fc38277ad234880ff36da3fc46c298d06a33b1ec50f0ef05fa4",
-      "bytes": 1213032
+      "sha256": "ee40183b0f83b664a40d1848a84f3e607b52eccc8c2ce122841b80f6634e1186",
+      "bytes": 1222867
     },
     "src/os/File.cpp": {
-      "sha256": "7acca708cd372a8edba66c86ab38f70e71c1a8a52adfc70d29b7419db262ffcf",
-      "bytes": 4364
+      "sha256": "5ee47a4d2cde53eb54e663b9406a0e47a8d0981f6cf7f8f28d04cd6aa08cc89e",
+      "bytes": 4397
     },
     "src/os/File.h": {
-      "sha256": "09495fdcf782b0de5aefcf4475bb7f7cc9f702edf7674126520dedf9f71dce59",
-      "bytes": 1998
+      "sha256": "1f6b3a664f7afb5c8839ed9f014d884277bb486a28f966a458d9c65a0d8910ca",
+      "bytes": 2089
     },
     "src/paperdoll/SlotInfo.cpp": {
       "sha256": "a5ffe44d50edf9e5ce448bc631b41dbc8d45fe3a9bbc0b797fef99c17fc32f72",
@@ -25148,8 +25180,8 @@
       "bytes": 2334
     },
     "src/player/NameCache.cpp": {
-      "sha256": "1d340e29d0b54573e32daec30d85a26c092d1b8f94e2404acc0c7ea204098c3f",
-      "bytes": 31144
+      "sha256": "a7ebfb3cea7673031f150fe50fe6aa17c4744dd599323667e28007f4cc4f0610",
+      "bytes": 31137
     },
     "src/player/NameCache.h": {
       "sha256": "b7bad5412fec7f6aa7b3d48db9b6e52c11ec9df4acefe4481c66d796dc2928cb",
@@ -25188,8 +25220,8 @@
       "bytes": 3778
     },
     "src/profile/ScriptTime.cpp": {
-      "sha256": "096b867137bc902a8658a16d0b392d2e2f8b8bf038b104b8416c17d1836ec468",
-      "bytes": 5039
+      "sha256": "37b081b12682a0ff044ac63312f94e21da41108002021c662eac373f066c4e61",
+      "bytes": 4609
     },
     "src/profile/ScriptTime.h": {
       "sha256": "13820d817666d451a605ea553acf76225bc73e4c6cdfa03a70a017a734b260e9",
@@ -25394,18 +25426,6 @@
     "src/scrollingmessageframe/Scroll.cpp": {
       "sha256": "5b7551f1dd7b67ea77978297e1025c58b7c20c5b5d6a0ec82cbf89cda2aba4a8",
       "bytes": 6949
-    },
-    "src/security/Account.cpp": {
-      "sha256": "f517bd845116d1317767d65371e8f106bea8118d7b0c46205bc51d2884db2565",
-      "bytes": 8910
-    },
-    "src/security/CredStore.cpp": {
-      "sha256": "8870d75bb990f71edcb2143351f0296c3e8f9481877e4154f53cc58e9d74abc2",
-      "bytes": 8829
-    },
-    "src/security/CredStore.h": {
-      "sha256": "b71d0a30296f7146beafc70895c0161b1544a379b4e29cb90d621b5dc9d12a9d",
-      "bytes": 3299
     },
     "src/security/FrameXMLBypass.cpp": {
       "sha256": "9b136a3791c7143e116891d9d0581964119e788e59093f1752ba4284b7c9c2fb",
@@ -25668,8 +25688,8 @@
       "bytes": 9687
     },
     "src/spell/MacroPrimarySpell.cpp": {
-      "sha256": "f284ab24dfba505836bfae144dc796d0b9f1c8a2ccdecefe155a793810b7afb0",
-      "bytes": 6221
+      "sha256": "00d138685a7cff3ac59816f5dbd1116d3389f2e2da32eed10dcc21989bf1e15b",
+      "bytes": 5302
     },
     "src/spell/MacroPrimarySpell.h": {
       "sha256": "f058573efc1b181ac2b7b1f8b109600e2d8b83dae0267e14a832045e8e2de916",
@@ -26898,32 +26918,32 @@
   },
   "symlinks": {},
   "releases": {
-    "480208395": {
-      "tag": "v1.25.2",
-      "folder": "v1.25.2--480208395",
+    "484280094": {
+      "tag": "v1.26.0",
+      "folder": "v1.26.0--484280094",
       "assets": {
-        "873681259": {
-          "sha256": "459162ce6f0b7f48cfb21cd22d1ada062eb5f0576ddacba37c0dad55ea927d01",
-          "bytes": 13474999,
-          "id": "873681259",
-          "name": "Crash-Symbols-Use-For-Debugging-v1.25.2.zip",
-          "url": "https://github.com/brues-code/ClassicAPI/releases/download/v1.25.2/Crash-Symbols-Use-For-Debugging-v1.25.2.zip",
-          "path": "releases/v1.25.2--480208395/assets/Crash-Symbols-Use-For-Debugging-v1.25.2.zip"
+        "888712290": {
+          "sha256": "71300cbdce18e3cf0554559f32846de00a109288330c053f15b3b41a14eb83ce",
+          "bytes": 13536238,
+          "id": "888712290",
+          "name": "Crash-Symbols-Use-For-Debugging-v1.26.0.zip",
+          "url": "https://github.com/brues-code/ClassicAPI/releases/download/v1.26.0/Crash-Symbols-Use-For-Debugging-v1.26.0.zip",
+          "path": "releases/v1.26.0--484280094/assets/Crash-Symbols-Use-For-Debugging-v1.26.0.zip"
         },
-        "873681271": {
-          "sha256": "99da2cfee71267aa9604dc4f001afe6d265fce7d9e3570e13b006ee6bfd90e58",
-          "bytes": 4865536,
-          "id": "873681271",
+        "888712298": {
+          "sha256": "29af6ddef0ea86be1023c8f73752d413d5262a74ce6629de36d0dc06cb6f900b",
+          "bytes": 4874240,
+          "id": "888712298",
           "name": "ClassicAPI.dll",
-          "url": "https://github.com/brues-code/ClassicAPI/releases/download/v1.25.2/ClassicAPI.dll",
-          "path": "releases/v1.25.2--480208395/assets/ClassicAPI.dll"
+          "url": "https://github.com/brues-code/ClassicAPI/releases/download/v1.26.0/ClassicAPI.dll",
+          "path": "releases/v1.26.0--484280094/assets/ClassicAPI.dll"
         }
       },
       "source": {
-        "sha256": "afec81e7127925f34eaee285b0afc234b18179566457c44d4ad8d1cf2e5f07bc",
-        "bytes": 5262088,
-        "path": "releases/v1.25.2--480208395/upstream-source.tar.gz",
-        "url": "https://api.github.com/repos/brues-code/ClassicAPI/tarball/v1.25.2"
+        "sha256": "64073da54dac362f7d770b1e2cb0bfbc33ae2c03afa733b80cc9638c77dcf6af",
+        "bytes": 5269562,
+        "path": "releases/v1.26.0--484280094/upstream-source.tar.gz",
+        "url": "https://api.github.com/repos/brues-code/ClassicAPI/tarball/v1.26.0"
       }
     }
   }

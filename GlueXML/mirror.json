@@ -9,19 +9,19 @@
     "url": "https://octowow.st/git/paste/GlueXML",
     "api": "https://octowow.st/git/api/v1/repos/paste/GlueXML"
   },
-  "commit": "0c43fef63716513134f1a7dc82fed1f70f7bb50f",
+  "commit": "698992e51407784795f3ea5dddcafab7f8e395af",
   "sourceFiles": {
     ".gitea/workflows/release.yml": {
       "sha256": "7b8e76945699574e356db01d461b907b634c79837bb745462f238ed80f2c7443",
       "bytes": 2494
     },
     "AccountLogin.lua": {
-      "sha256": "1d010416dc997b586d0d78c80020310f50acedf000f956f8d632599c712bcc31",
-      "bytes": 16344
+      "sha256": "dd5669307d41190fda9f48a9b7c395e45296a801268c4075b621af1fd0cd5a7f",
+      "bytes": 11574
     },
     "AccountLogin.xml": {
-      "sha256": "b234812fd47f42968a80202eebcfcbb22743888896d96b85bf5632de72fd99b5",
-      "bytes": 36972
+      "sha256": "857b3bbc8beac126652e52c80ba8c4272759e23a965a8c905ebb4301b6ddc3bb",
+      "bytes": 35963
     },
     "Art/Glue-Char-Down-Glow.tga": {
       "sha256": "3005a1acc4eb26487432e6417f82a096e9da990998e589a97d27bc9d21c90d2c",
@@ -60,30 +60,30 @@
       "bytes": 460
     },
     "README.md": {
-      "sha256": "f305071ab3756048e2754facc650f08b874007675be34e5030f955050c8e0d39",
-      "bytes": 3585
+      "sha256": "862533bce86d0927307b225933e3d84cc1e0a9a1e12ab37bc8b03a1b60e2f47e",
+      "bytes": 3695
     }
   },
   "symlinks": {},
   "releases": {
-    "1022": {
-      "tag": "v0.0.5",
-      "folder": "v0.0.5--1022",
+    "1896": {
+      "tag": "v0.0.6",
+      "folder": "v0.0.6--1896",
       "assets": {
-        "174": {
-          "sha256": "84c5478a346a9852afc885682855e324437ba379bb261afc8f493c599d0adee8",
-          "bytes": 33150,
-          "id": "174",
+        "215": {
+          "sha256": "4b2e38ee33fdc52ebbda5282d8a557896d2638e09b10d26b53558c0b67e1255f",
+          "bytes": 31266,
+          "id": "215",
           "name": "patch-Z.mpq",
-          "url": "https://octowow.st/git/paste/GlueXML/releases/download/v0.0.5/patch-Z.mpq",
-          "path": "releases/v0.0.5--1022/assets/patch-Z.mpq"
+          "url": "https://octowow.st/git/paste/GlueXML/releases/download/v0.0.6/patch-Z.mpq",
+          "path": "releases/v0.0.6--1896/assets/patch-Z.mpq"
         }
       },
       "source": {
-        "sha256": "85656607e9faa72d7d3456b277f515b8721209be3db34c998751bedd35e91de7",
-        "bytes": 24805,
-        "path": "releases/v0.0.5--1022/upstream-source.tar.gz",
-        "url": "https://octowow.st/git/api/v1/repos/paste/GlueXML/archive/v0.0.5.tar.gz"
+        "sha256": "6171fd4004e665573039fe31dd60e0d01cf0aeb6eb2917bfb7a68d00ca35f1f1",
+        "bytes": 23068,
+        "path": "releases/v0.0.6--1896/upstream-source.tar.gz",
+        "url": "https://octowow.st/git/api/v1/repos/paste/GlueXML/archive/v0.0.6.tar.gz"
       }
     }
   }

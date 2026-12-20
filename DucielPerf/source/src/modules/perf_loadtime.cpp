@@ -29,6 +29,7 @@
 #include "../core/game.h"
 #include "../core/lua.h"
 #include "loadtime_core.h"
+#include "prologue_core.h"
 #include "scripttime_core.h"
 #include "luacache_core.h"
 #include "perf.h"
@@ -429,7 +430,14 @@ bool installLoadTime() {
     }
     // 0.9.51: optional finer split (left out if another DLL changed them).
     bool tc = memcmp((const void *)ADDR_TOC, k_toc, sizeof k_toc) == 0;
-    bool ex = memcmp((const void *)ADDR_EXISTS, k_exists, sizeof k_exists) == 0;
+    // 1.2: the file check is detoured by ClassicAPI, nampower 5 and UnitXP v94: timed through them.
+    const prologue::State exs = prologue::checkClient(ADDR_EXISTS, k_exists, sizeof k_exists);
+    bool ex = exs != prologue::CHANGED;
+    if (exs == prologue::OTHER_DLL) {
+        char d[MAX_PATH + 32];
+        LOG("perf: UI load timing: file check 0x648A30 already detoured by another DLL (jump to %s), timed through it",
+            prologue::describe(prologue::jmpTarget((const uint8_t *)ADDR_EXISTS, ADDR_EXISTS), d, sizeof d));
+    }
     if (!tc || !ex) LOG("perf: UI load timing: no%s%s split (unexpected bytes)", tc ? "" : " TOC loader", ex ? "" : " file check");
     g_t.e = (loadtime::Entry *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(loadtime::Entry) * loadtime::SLOTS);
     if (!g_t.e) return true;

@@ -1,0 +1,9 @@
+{
+  "id": "1896",
+  "tag": "v0.0.6",
+  "name": "v0.0.6",
+  "body": "# v0.0.6\r\nSaved logins now go through ClassicAPI's new C_Login. Your password is no longer stored.\r\n\r\n## Requirements\r\n\r\n- ClassicAPI v1.26.0 or later. With an older ClassicAPI, or with none, the saved-account list is hidden and you log in with your account name and password as usual.\r\n\r\n## Changes\r\n\r\n- A saved account stores only the login hash that the login server accepts, in the Windows Credential Manager. It never stores your password.\r\n- An account is saved only when you log in with a typed password and \"Remember account name\" is checked. A failed login saves nothing.\r\n- Each saved account shows its name and when it last logged in.\r\n- Removed the unused character line and the \"too many accounts\" warning from the account list.\r\n- Fixed: the Login button sits in the right place again when the password field comes back.\r\n\r\n## Upgrading\r\nClassicAPI v1.26.0 deletes the passwords that earlier versions saved, so your saved-account list will be empty after the update. To save an account again, check \"Remember account name\", type your password and log in once.\r\n\r\n## Install\r\nPut `patch-Z.mpq` in the `Data\\` folder of your Octo install. If you have a loose `Interface\\GlueXML\\` folder, remove or rename it, because the loose files load instead of the MPQ.",
+  "published": "2026-12-19T20:37:58Z",
+  "prerelease": false,
+  "url": "https://octowow.st/git/paste/GlueXML/releases/tag/v0.0.6"
+}

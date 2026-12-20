@@ -47,7 +47,7 @@ fn owner(path: &str) -> Owner {
     let p = path.to_ascii_lowercase();
     if p == "realmlist.wtf" {
         Owner::User
-    } else if !p.contains('/') && ((p.ends_with(".dll") && !RUNTIME_DLLS.contains(&p.as_str())) || p == "vanillafixes.exe") {
+    } else if !p.contains('/') && ((p.ends_with(".dll") && !RUNTIME_DLLS.contains(&p.as_str())) || matches!(p.as_str(), "vanillafixes.exe" | "dxvk.conf" | "dlls.txt" | "wow_tweaked.exe")) {
         Owner::Tweaks
     } else {
         Owner::Client
@@ -535,6 +535,8 @@ mod tests {
 
     #[test]
     fn ownership_rules() {
+        assert!(owner("dxvk.conf") == Owner::Tweaks);
+        assert!(owner("dlls.txt") == Owner::Tweaks);
         assert!(owner("nampower.dll") == Owner::Tweaks);
         assert!(owner("d3d9.dll") == Owner::Tweaks);
         assert!(owner("VanillaFixes.exe") == Owner::Tweaks);

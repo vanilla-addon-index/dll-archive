@@ -18,6 +18,7 @@
 #include "core.h"
 #include "infolog.h"
 #include "lua.h"
+#include "addoncase.h"
 #include "nestedaddons.h"
 
 namespace {
@@ -166,6 +167,13 @@ bool hitboxSet(int v) {
     return true;
 }
 
+int circleFacingGet() { return g_module_active[MOD_MODELS] && models::g_circle_facing; }
+bool circleFacingSet(int v) {
+    if (!g_module_active[MOD_MODELS]) return v == 0;
+    models::setCircleFacing(v != 0);
+    return true;
+}
+
 int soloMarkersGet() { return g_module_active[MOD_WORLDMARKERS] && worldmarkers::g_solo_markers; }
 bool soloMarkersSet(int v) {
     if (!g_module_active[MOD_WORLDMARKERS]) return v == 0;
@@ -259,6 +267,8 @@ int allocGet() { return alloctrack::isOn(); }
 bool allocSet(int v) { return alloctrack::setOn(v != 0); }
 int nestedGet() { return nested::wanted(); }
 bool nestedSet(int v) { return nested::setWanted(v != 0); }
+int addonCaseGet() { return addoncase::wanted(); }
+bool addonCaseSet(int v) { return addoncase::setWanted(v != 0); }
 int worldBossGet() { return worldboss::on(); }
 bool worldBossSet(int v) { return worldboss::setOn(v != 0); }
 
@@ -281,6 +291,13 @@ int g_uifixes = 1;
 int uiFixesGet() { return g_uifixes; }
 bool uiFixesSet(int v) {
     g_uifixes = v != 0;
+    return true;
+}
+// 1.2: Escape keeps resurrections and summons, applied by the DucielPerf addon (Lua) on each Escape.
+int g_esc_requests = 1;
+int escRequestsGet() { return g_esc_requests; }
+bool escRequestsSet(int v) {
+    g_esc_requests = v != 0;
     return true;
 }
 // 1.0: queued instance reset and the PvP entry of the player menu, applied by the DucielPerf addon (Lua).
@@ -331,6 +348,7 @@ using perf::g_sw_loadwait;
 using perf::g_sw_layoutqueue;
 using perf::g_sw_uimerge;
 using perf::g_sw_visibleitem;
+using perf::g_sw_ptrcheck;
 using perf::g_sw_heallog;
 using perf::g_sw_methodcache;
 using perf::g_sw_inflate;
@@ -458,6 +476,12 @@ constexpr Setting k_settings[] = {
      "other players only; their models, weapons and textures update as before. Default on. "
      "Live; visibleitem_skipui=-1 in ducielperf.cfg leaves the game's code alone.",
      true, 1, 0, 1, MOD_PERF, &swGet<g_sw_visibleitem>, &visibleItemSet, &swInstalled<g_sw_visibleitem>, BASIC, true},
+    {"np_ptrcheck", "raids", "Faster nampower pointer checks",
+     "nampower 5 checks two addresses each time an addon or the interface asks a frame's name, and Windows walks "
+     "a whole block of memory for each check: up to a third of the long frames where many units or gear slots "
+     "update at once. The same check is now made on one memory page, every time, nothing remembered. Only with "
+     "nampower 5.0.2. Default on. Live; np_ptrcheck=-1 in ducielperf.cfg leaves nampower alone.",
+     true, 1, 0, 1, MOD_PERF, &swGet<g_sw_ptrcheck>, &swSet<g_sw_ptrcheck>, &swInstalled<g_sw_ptrcheck>, BASIC, true},
     {"gcdefer", "raids", "Postpone garbage collection in combat",
      "Skips the 100+ ms Lua collections while you are in combat; collects when combat ends. Always off while "
      "weirdperformance.dll is loaded (its own garbage collector conflicts).",
@@ -618,6 +642,10 @@ constexpr Setting k_settings[] = {
      "Sizes the circle under your target to its hitbox. 1 = combat reach (what melee range uses, default), "
      "2 = bounding radius (body size), 0 = the game's circle (model size).",
      false, 1, 0, 2, MOD_MODELS, &hitboxGet, &hitboxSet, nullptr, BASIC, false},
+    {"circle_facing", "features", "Target circle shows the facing",
+     "The circle under your target points where it looks: a tip in front, the circle fading behind. Same colours, "
+     "glow and size as the game's circle. Off: the game's circle, turned to the camera.",
+     true, 1, 0, 1, MOD_MODELS, &circleFacingGet, &circleFacingSet, nullptr, BASIC, false},
     {"models_addon_cap", "features", "World models: most one addon may hold (%)",
      "Every addon shares one pool of 512 world models (boss area drawings, aggro rings, world markers...). No "
      "single addon may hold more than this percent of it, so a runaway one (rings on every mob of a big pack) "
@@ -634,6 +662,12 @@ constexpr Setting k_settings[] = {
      "top-level addon. A real top-level folder of the same name wins. Default on. Applies at the "
      "next login.",
      true, 1, 0, 1, -1, &nestedGet, &nestedSet, nullptr, BASIC, false},
+    {"addoncase", "features", "Addon folders with the wrong case",
+     "An addon whose folder is not written with the capitals its .toc file has (pfquest instead of pfQuest) gets "
+     "the .toc's name in the game: many addons compare their name exactly and don't start, or give errors, "
+     "otherwise. No file or folder is renamed; each corrected name is in Logs\\ducielperf.log. Default on. "
+     "Applies at the next login.",
+     true, 1, 0, 1, -1, &addonCaseGet, &addonCaseSet, nullptr, BASIC, false},
     {"worldboss", "features", "World boss lockouts in Raid Info",
      "The server locks you out of a world boss (Azuregos, Kazzak, the dragons, Dark Reaver, Concavius...) until "
      "the weekly reset, but only says so in the chat (\"You are now locked out of Emeriss until the next weekly "
@@ -656,6 +690,11 @@ constexpr Setting k_settings[] = {
      "more minutes: the entry then reads \"PvP: turning off...\" and clicking it keeps you flagged. Default on. "
      "Live.",
      true, 1, 0, 1, -1, &pvpMenuGet, &pvpMenuSet, nullptr, BASIC, false},
+    {"esc_requests", "features", "Escape keeps resurrections and summons",
+     "Escape no longer refuses or closes a resurrection or a summon by mistake: the request stays until you click "
+     "a button or its time runs out. Escape still does everything else meanwhile (windows, target, cast, game "
+     "menu), and still closes the other requests (group, trade, duel...). Default on. Live.",
+     true, 1, 0, 1, -1, &escRequestsGet, &escRequestsSet, nullptr, BASIC, false},
 
     // --- combattext: Damage numbers (page features)
     {"vamp_hide", "combattext", "Hide Vampirism heals",
@@ -934,6 +973,7 @@ void settings_init() {
     g_pfui_ab = g_saved[find("pfui_ab")];
     g_hidden_unit_events = g_saved[find("hiddenunitevents")];
     g_uifixes = g_saved[find("uifixes")];
+    g_esc_requests = g_saved[find("esc_requests")];
     g_reset_queue = g_saved[find("reset_queue")];
     g_pvp_menu = g_saved[find("pvp_menu")];
     worldboss::setOn(g_saved[find("worldboss")] != 0);
@@ -944,6 +984,7 @@ void settings_init() {
     if (g_module_active[MOD_FRAMESTATS] && g_saved[find("allocstats")]) allocstats::setOn(true); // 1.0.1
     if (g_module_active[MOD_CLICKTHROUGH]) clickthrough::g_on = true;
     if (g_module_active[MOD_MODELS]) models::g_hitbox_circle = g_saved[find("hitbox_circle")];
+    if (g_module_active[MOD_MODELS]) models::g_circle_facing = g_saved[find("circle_facing")] != 0;
     if (g_module_active[MOD_MODELS]) models::setAddonCap(g_saved[find("models_addon_cap")]);
     if (g_module_active[MOD_WORLDMARKERS]) worldmarkers::g_solo_markers = g_saved[find("solo_markers")] != 0;
     if (g_module_active[MOD_WORLDMARKERS]) worldmarkers::g_icons_through_walls = g_saved[find("raid_icons_walls")] != 0;

@@ -19,13 +19,6 @@ pub enum GpuType {
     Off,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum PluginSource {
-    #[default]
-    Recommended,
-    #[serde(alias = "Original")]
-    Latest,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -91,20 +84,16 @@ pub struct Settings {
     pub tweaks: Tweaks,
     /// DLL file name -> enabled. Missing entries fall back to the catalog default.
     pub plugins: BTreeMap<String, bool>,
-    pub plugin_sources: BTreeMap<String, PluginSource>,
     pub custom_plugins: BTreeMap<String, bool>,
     /// MPQ base name (without `.disabled`) -> user title/description.
     pub game_mods_meta: BTreeMap<String, GameModMeta>,
-    /// Git URLs of addons installed through the manager.
-    pub tracked_addons: Vec<String>,
-    /// Repo keys (normalised URLs) of addons whose updates the player chose to ignore.
-    pub ignored_addons: Vec<String>,
-    pub github_token: String,
     /// Linux/macOS: how to run Windows executables (e.g. `wine`, a Proton
     /// wrapper, or a CrossOver/Bottles command). Empty = `wine`.
     pub launch_command: String,
     /// Set when staged settings changed since the last successful Apply.
     pub pending_apply: bool,
+    pub reset_dxvk: bool,
+    pub update_plugins: Vec<String>,
 }
 
 impl Default for Settings {
@@ -116,14 +105,12 @@ impl Default for Settings {
             safety_override: false,
             tweaks: Tweaks::default(),
             plugins: BTreeMap::new(),
-            plugin_sources: BTreeMap::new(),
             custom_plugins: BTreeMap::new(),
             game_mods_meta: BTreeMap::new(),
-            tracked_addons: Vec::new(),
-            ignored_addons: Vec::new(),
-            github_token: String::new(),
             launch_command: String::new(),
             pending_apply: false,
+            reset_dxvk: false,
+            update_plugins: Vec::new(),
         }
     }
 }

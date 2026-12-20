@@ -30,6 +30,14 @@ constexpr uint16_t SMSG_LOGOUT_RESPONSE = 0x04C;
 constexpr uint16_t SMSG_LOGOUT_COMPLETE = 0x04D;
 constexpr uint16_t CMSG_LOGOUT_CANCEL = 0x04E;
 constexpr uint16_t SMSG_LOGOUT_CANCEL_ACK = 0x04F;
+constexpr uint16_t CMSG_CANCEL_TRADE = 0x11C;
+
+// 1.2: the 1.12 client sends CMSG_CANCEL_TRADE when it leaves the world, the game closing
+// included (quit, Alt-F4): every "disconnect?" of 7-13 Dec 2026 (10 in the journal, 45 in the
+// info log, each its process's end) had it as the last message, 10-240 ms before the end.
+// Without a logout request or SMSG_LOGOUT_COMPLETE, a last send of 0x11C at most this long
+// before the journal is written reads "game closed by this client (no logout)".
+constexpr int64_t CLOSE_WINDOW_MS = 1000;
 
 enum Flags : uint8_t {
     F_SEND = 1,    // sent by the client (else received)
@@ -60,6 +68,8 @@ struct Keys {
     int64_t cancel_late, cancel_ack; // cancel_ack: SMSG_LOGOUT_CANCEL_ACK received
     uint8_t resp[5]; // SMSG_LOGOUT_RESPONSE: reason (uint32), instant (uint8)
     uint8_t resp_n;
+    uint16_t last_send_op; // 1.2: the last message sent (game closed or disconnect, see CLOSE_WINDOW_MS)
+    int64_t last_send;
 };
 
 struct Ring {
@@ -84,6 +94,7 @@ struct Ring {
         if (flags & (F_NESTED | F_DROPPED)) return;
         bool send = flags & F_SEND;
         if (send) {
+            keys.last_send = t, keys.last_send_op = op;
             if (op == CMSG_PLAYER_LOGIN) keys.login = t;
             else if (op == CMSG_LOGOUT_REQUEST) keys.logout_req = t;
             else if (op == CMSG_LOGOUT_CANCEL) {
@@ -141,18 +152,87 @@ inline const char *opName(uint16_t o) {
     case 0x061: return "SMSG_CREATURE_QUERY_RESPONSE";
     case 0x07D: return "SMSG_GROUP_LIST";
     case 0x07E: return "SMSG_PARTY_MEMBER_STATS";
+    case 0x089: return "CMSG_GUILD_ROSTER";
     case 0x08A: return "SMSG_GUILD_ROSTER";
     case 0x095: return "CMSG_MESSAGECHAT";
     case 0x096: return "SMSG_MESSAGECHAT";
+    case 0x097: return "CMSG_JOIN_CHANNEL";
+    case 0x098: return "CMSG_LEAVE_CHANNEL";
+    case 0x099: return "SMSG_CHANNEL_NOTIFY";
     case 0x0A9: return "SMSG_UPDATE_OBJECT";
     case 0x0AA: return "SMSG_DESTROY_OBJECT";
     case 0x0AB: return "CMSG_USE_ITEM";
     case 0x0B1: return "CMSG_GAMEOBJ_USE";
+    case 0x0B5: return "MSG_MOVE_START_FORWARD";
+    case 0x0B6: return "MSG_MOVE_START_BACKWARD";
+    case 0x0B7: return "MSG_MOVE_STOP";
+    case 0x0B8: return "MSG_MOVE_START_STRAFE_LEFT";
+    case 0x0B9: return "MSG_MOVE_START_STRAFE_RIGHT";
+    case 0x0BA: return "MSG_MOVE_STOP_STRAFE";
+    case 0x0BB: return "MSG_MOVE_JUMP";
+    case 0x0BC: return "MSG_MOVE_START_TURN_LEFT";
+    case 0x0BD: return "MSG_MOVE_START_TURN_RIGHT";
+    case 0x0BE: return "MSG_MOVE_STOP_TURN";
+    case 0x0BF: return "MSG_MOVE_START_PITCH_UP";
+    case 0x0C0: return "MSG_MOVE_START_PITCH_DOWN";
+    case 0x0C1: return "MSG_MOVE_STOP_PITCH";
+    case 0x0C2: return "MSG_MOVE_SET_RUN_MODE";
+    case 0x0C3: return "MSG_MOVE_SET_WALK_MODE";
+    case 0x0C4: return "MSG_MOVE_TOGGLE_LOGGING";
+    case 0x0C5: return "MSG_MOVE_TELEPORT";
+    case 0x0C6: return "MSG_MOVE_TELEPORT_CHEAT";
+    case 0x0C7: return "MSG_MOVE_TELEPORT_ACK";
+    case 0x0C8: return "MSG_MOVE_TOGGLE_FALL_LOGGING";
+    case 0x0C9: return "MSG_MOVE_FALL_LAND";
+    case 0x0CA: return "MSG_MOVE_START_SWIM";
+    case 0x0CB: return "MSG_MOVE_STOP_SWIM";
+    case 0x0CC: return "MSG_MOVE_SET_RUN_SPEED_CHEAT";
+    case 0x0CD: return "MSG_MOVE_SET_RUN_SPEED";
+    case 0x0CE: return "MSG_MOVE_SET_RUN_BACK_SPEED_CHEAT";
+    case 0x0CF: return "MSG_MOVE_SET_RUN_BACK_SPEED";
+    case 0x0D0: return "MSG_MOVE_SET_WALK_SPEED_CHEAT";
+    case 0x0D1: return "MSG_MOVE_SET_WALK_SPEED";
+    case 0x0D2: return "MSG_MOVE_SET_SWIM_SPEED_CHEAT";
+    case 0x0D3: return "MSG_MOVE_SET_SWIM_SPEED";
+    case 0x0D4: return "MSG_MOVE_SET_SWIM_BACK_SPEED_CHEAT";
+    case 0x0D5: return "MSG_MOVE_SET_SWIM_BACK_SPEED";
+    case 0x0D6: return "MSG_MOVE_SET_ALL_SPEED_CHEAT";
+    case 0x0D7: return "MSG_MOVE_SET_TURN_RATE_CHEAT";
+    case 0x0D8: return "MSG_MOVE_SET_TURN_RATE";
+    case 0x0D9: return "MSG_MOVE_TOGGLE_COLLISION_CHEAT";
+    case 0x0DA: return "MSG_MOVE_SET_FACING";
+    case 0x0DB: return "MSG_MOVE_SET_PITCH";
     case 0x0DC: return "MSG_MOVE_WORLDPORT_ACK";
     case 0x0DD: return "SMSG_MONSTER_MOVE";
+    case 0x0DE: return "SMSG_MOVE_WATER_WALK";
+    case 0x0DF: return "SMSG_MOVE_LAND_WALK";
+    case 0x0E0: return "MSG_MOVE_SET_RAW_POSITION_ACK";
+    case 0x0E1: return "CMSG_MOVE_SET_RAW_POSITION";
+    case 0x0E2: return "SMSG_FORCE_RUN_SPEED_CHANGE";
+    case 0x0E3: return "CMSG_FORCE_RUN_SPEED_CHANGE_ACK";
+    case 0x0E4: return "SMSG_FORCE_RUN_BACK_SPEED_CHANGE";
+    case 0x0E5: return "CMSG_FORCE_RUN_BACK_SPEED_CHANGE_ACK";
+    case 0x0E6: return "SMSG_FORCE_SWIM_SPEED_CHANGE";
+    case 0x0E7: return "CMSG_FORCE_SWIM_SPEED_CHANGE_ACK";
+    case 0x0E8: return "SMSG_FORCE_MOVE_ROOT";
+    case 0x0E9: return "CMSG_FORCE_MOVE_ROOT_ACK";
+    case 0x0EA: return "SMSG_FORCE_MOVE_UNROOT";
+    case 0x0EB: return "CMSG_FORCE_MOVE_UNROOT_ACK";
+    case 0x0EC: return "MSG_MOVE_ROOT";
+    case 0x0ED: return "MSG_MOVE_UNROOT";
     case 0x0EE: return "MSG_MOVE_HEARTBEAT";
+    case 0x103: return "SMSG_EMOTE";
+    case 0x108: return "CMSG_AUTOSTORE_LOOT_ITEM";
+    case 0x116: return "CMSG_INITIATE_TRADE";
+    case 0x117: return "CMSG_BEGIN_TRADE";
+    case 0x11A: return "CMSG_ACCEPT_TRADE";
+    case 0x11B: return "CMSG_UNACCEPT_TRADE";
+    case 0x11C: return "CMSG_CANCEL_TRADE";
+    case 0x120: return "SMSG_TRADE_STATUS";
+    case 0x121: return "SMSG_TRADE_STATUS_EXTENDED";
     case 0x12E: return "CMSG_CAST_SPELL";
     case 0x12F: return "CMSG_CANCEL_CAST";
+    case 0x130: return "SMSG_CAST_RESULT";
     case 0x131: return "SMSG_SPELL_START";
     case 0x132: return "SMSG_SPELL_GO";
     case 0x134: return "SMSG_SPELL_COOLDOWN";
@@ -161,10 +241,18 @@ inline const char *opName(uint16_t o) {
     case 0x13D: return "CMSG_SET_SELECTION";
     case 0x141: return "CMSG_ATTACKSWING";
     case 0x142: return "CMSG_ATTACKSTOP";
+    case 0x143: return "SMSG_ATTACKSTART";
+    case 0x144: return "SMSG_ATTACKSTOP";
     case 0x14A: return "SMSG_ATTACKERSTATEUPDATE";
+    case 0x14E: return "SMSG_CANCEL_COMBAT";
     case 0x150: return "SMSG_SPELLHEALLOG";
     case 0x159: return "SMSG_CLIENT_CONTROL_UPDATE";
+    case 0x15D: return "CMSG_LOOT";
+    case 0x15F: return "CMSG_LOOT_RELEASE";
     case 0x160: return "SMSG_LOOT_RESPONSE";
+    case 0x161: return "SMSG_LOOT_RELEASE_RESPONSE";
+    case 0x162: return "SMSG_LOOT_REMOVED";
+    case 0x166: return "SMSG_ITEM_PUSH_RESULT";
     case 0x175: return "CMSG_PET_ACTION";
     case 0x179: return "SMSG_PET_SPELLS";
     case 0x1DC: return "CMSG_PING";
@@ -309,9 +397,17 @@ inline void formatVerdict(crashsafe::Text &t, const Keys &k, const Clock &c, con
     t.nl();
     if (comp && resp && k.logout_resp > k.logout_complete) t.s(indent), t.s("order: 0x04D came BEFORE 0x04C\n");
     else if (comp && resp) t.s(indent), t.s("order: 0x04C, then 0x04D\n");
+    // 1.2: no 0x04D: the last message sent tells the game closing from a disconnect.
+    bool sent_now = k.last_send && k.last_send <= c.now && (c.now - k.last_send) * 1000 <= CLOSE_WINDOW_MS * c.freq;
+    bool closed = !comp && !req && sent_now && k.last_send_op == CMSG_CANCEL_TRADE;
+    if (!comp && k.last_send) {
+        t.s(indent), t.s("last message sent: "), putOp(t, k.last_send_op), t.c(' ');
+        t.tenths(tenthsOf(c.now - k.last_send, c.freq)), t.s(" ms ago\n");
+    }
     t.s(indent), t.s("so: ");
     bool refused = has_reason && reason && k.logout_resp >= k.logout_req;
-    if (!comp) t.s("left the world without SMSG_LOGOUT_COMPLETE (disconnect?)");
+    if (closed) t.s("game closed by this client (no logout)");
+    else if (!comp) t.s("left the world without SMSG_LOGOUT_COMPLETE (disconnect?)");
     else if (!req) t.s("logged out by the server: this client did not ask (no CMSG_LOGOUT_REQUEST since the login)");
     else if (ack) t.s("logged out by the server: it acknowledged this client's CMSG_LOGOUT_CANCEL, then logged out anyway");
     else if (cancel) t.s("unclear: this client asked, then cancelled before 0x04D; the server did not acknowledge the cancel");

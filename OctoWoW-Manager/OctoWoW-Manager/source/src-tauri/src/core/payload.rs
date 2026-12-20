@@ -17,9 +17,6 @@ pub struct Unpacked {
     pub icon: PathBuf,
 }
 
-pub fn bundled_dll(file: &str) -> Option<&'static [u8]> {
-    PAYLOAD.get_file(file).map(|entry| entry.contents())
-}
 
 /// Content hash of the embedded files, so a new build never reuses stale files.
 fn fingerprint() -> &'static str {
@@ -83,6 +80,7 @@ mod tests {
             assert!(!u.payload.join("WeirdUtils").join(plugin.file).exists());
         }
         assert!(!u.payload.join("Interface/Addons/nampowersettings").exists());
+        assert!(!u.payload.join("Interface/Addons/UnitXP_SP3_Addon").exists());
         for dxvk in ["DXVK_Standard", "DXVK_AMD"] {
             let dll = std::fs::read(u.payload.join(dxvk).join("d3d9.dll")).expect("DXVK build bundled");
             let pe = u32::from_le_bytes(dll[0x3c..0x40].try_into().unwrap()) as usize;

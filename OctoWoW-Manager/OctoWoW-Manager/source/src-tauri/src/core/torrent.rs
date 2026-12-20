@@ -154,10 +154,11 @@ impl Torrent {
         let name = info.get("name").and_then(Value::str).unwrap_or_default();
         let piece_length = info.get("piece length").and_then(Value::int).filter(|&n| n > 0).ok_or("Invalid torrent: bad piece length")? as u64;
         let raw_pieces = info.get("pieces").and_then(Value::bytes).ok_or("Invalid torrent: no pieces")?;
-        if raw_pieces.len() % 20 != 0 {
+        let (hashes, remainder) = raw_pieces.as_chunks::<20>();
+        if !remainder.is_empty() {
             return Err("Invalid torrent: truncated piece hashes".into());
         }
-        let pieces = raw_pieces.chunks_exact(20).map(|c| c.try_into().unwrap()).collect();
+        let pieces = hashes.to_vec();
 
         let mut files = Vec::new();
         let mut offset = 0u64;

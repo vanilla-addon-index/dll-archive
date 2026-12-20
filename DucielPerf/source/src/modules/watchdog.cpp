@@ -15,6 +15,13 @@
 // the most sampled code addresses (EIP, then anything on the stack), and the
 // Lua functions that were running. Addresses in WoW.exe are virtual
 // addresses (base 0x400000), others are module+offset.
+//
+// 1.2: a frame that does not end is reported while it lasts (HANG_MS: after 4 s, 15 s and
+// 60 s, then no more), so a game that is killed leaves its report. "still frozen" in the
+// header; on top of the above, the main thread's stack at that moment, in order, and every other
+// thread's. The main thread may hold any lock then (heap, loader, C library, our logs), so from
+// the first sample to that report nothing takes one: text with crashsafe_text.h, threads and
+// modules from the kernel (NtGetNextThread, NtQueryVirtualMemory), files opened beforehand.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -25,6 +32,7 @@
 #include "../core/core.h"
 #include "../core/infolog.h"
 #include "allocstats.h"
+#include "crashsafe_text.h"
 #include "framestats.h"
 #include "../core/timing.h"
 
@@ -44,6 +52,16 @@ constexpr uint32_t MAX_RET = 48;       // stack candidates kept per sample
 constexpr uint32_t STACK_SCAN = 16384; // bytes scanned from ESP
 constexpr uint32_t SRC_LEN = 80;
 constexpr uint32_t MAX_MODULES = 256;
+// 1.2: when a frame that does not end is reported. Loading screens draw their own frames: of
+// 11,000 freezes in two months, the longest but one was 6.4 s, and 14 passed 5 s.
+#ifdef DP_TEST
+constexpr uint32_t HANG_MS[] = {1500, 2500, 3500};
+constexpr uint32_t HANG_MIN_SAMPLES = 10;
+#else
+constexpr uint32_t HANG_MS[] = {4000, 15000, 60000};
+constexpr uint32_t HANG_MIN_SAMPLES = 50; // the PC slept, or this thread had no time: not a frozen game
+#endif
+constexpr int HANG_REPORTS = sizeof HANG_MS / sizeof HANG_MS[0];
 #ifdef DP_TEST
 const uintptr_t LUA_STATE_PTR = (uintptr_t)&g_test_lua_state_ptr; // tests: stands in for the client global
 #else
@@ -92,6 +110,38 @@ bool safeRead(uint32_t addr, void *out, size_t n) {
 }
 bool rd32(uint32_t addr, uint32_t *v) { return safeRead(addr, v, 4); }
 
+// The kernel's own calls, found at the watchdog's start: no heap, loader lock or user32.
+typedef LONG(NTAPI *NtGetNextThreadFn)(HANDLE, HANDLE, ACCESS_MASK, ULONG, ULONG, PHANDLE);
+typedef LONG(NTAPI *NtQueryVirtualMemoryFn)(HANDLE, PVOID, ULONG, PVOID, ULONG_PTR, ULONG_PTR *);
+typedef LONG(NTAPI *NtQueryInformationThreadFn)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+typedef BOOL(WINAPI *IsHungAppWindowFn)(HWND);
+NtGetNextThreadFn g_next_thread;
+NtQueryVirtualMemoryFn g_query_vm;
+NtQueryInformationThreadFn g_query_thread;
+IsHungAppWindowFn g_is_hung;
+HANDLE g_file = INVALID_HANDLE_VALUE; // Logs\ducielperf_freezes.log, kept open
+char g_note[160];                     // setNote
+volatile HWND g_window;               // the game's window, last time it was in front
+
+void findKernelCalls() {
+    HMODULE nt = GetModuleHandleA("ntdll.dll"), user = GetModuleHandleA("user32.dll");
+    g_next_thread = (NtGetNextThreadFn)(void *)GetProcAddress(nt, "NtGetNextThread");
+    g_query_vm = (NtQueryVirtualMemoryFn)(void *)GetProcAddress(nt, "NtQueryVirtualMemory");
+    g_query_thread = (NtQueryInformationThreadFn)(void *)GetProcAddress(nt, "NtQueryInformationThread");
+    g_is_hung = user ? (IsHungAppWindowFn)(void *)GetProcAddress(user, "IsHungAppWindow") : nullptr;
+}
+
+void openReportFile() {
+    if (g_file != INVALID_HANDLE_VALUE) return;
+    char path[MAX_PATH];
+    DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
+    char *slash = n && n < MAX_PATH ? strrchr(path, '\\') : nullptr;
+    if (!slash || (size_t)(slash - path) + 32 >= MAX_PATH) return;
+    strcpy(slash + 1, "Logs\\ducielperf_freezes.log");
+    g_file = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                         OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
 // ASCII case-insensitive equality (module names).
 bool ieq(const char *a, const char *b) {
     for (;; a++, b++) {
@@ -101,6 +151,8 @@ bool ieq(const char *a, const char *b) {
         if (!x) return true;
     }
 }
+
+bool precededByCall(uint32_t ret);
 
 void refreshModules() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
@@ -166,6 +218,38 @@ void sampleLua(Sample &s) {
     }
 }
 
+// 1.2: the modules loaded since refreshModules, without the loader lock: the images mapped in the
+// address space (a few thousand regions, some ms).
+void addMappedModules() {
+    if (!g_query_vm) return;
+    static struct {
+        USHORT len, max;
+        WCHAR *text;
+        WCHAR room[MAX_PATH * 2];
+    } path;
+    MEMORY_BASIC_INFORMATION mi;
+    for (uint32_t a = 0x10000; a < 0xFFFE0000 && g_nmods < MAX_MODULES;) {
+        if (g_query_vm(GetCurrentProcess(), (PVOID)(uintptr_t)a, 0, &mi, sizeof mi, nullptr) < 0) break;
+        uint32_t base = (uint32_t)(uintptr_t)mi.BaseAddress, end = base + (uint32_t)mi.RegionSize;
+        if (mi.State == MEM_COMMIT && mi.Type == MEM_IMAGE && mi.AllocationBase == mi.BaseAddress && !moduleOf(base)) {
+            uint32_t lfanew, size;
+            if (rd32(base + 0x3C, &lfanew) && lfanew < 0x1000 && rd32(base + lfanew + 0x50, &size) &&
+                g_query_vm(GetCurrentProcess(), (PVOID)(uintptr_t)base, 2 /* MemoryMappedFilenameInformation */, &path,
+                           sizeof path, nullptr) >= 0) {
+                uint32_t n = path.len / 2, from = n;
+                while (from && path.text[from - 1] != '\\') from--;
+                Module &m = g_mods[g_nmods];
+                crashsafe::Text name(m.name, sizeof m.name);
+                for (uint32_t i = from; i < n; i++) name.c(path.text[i] < 127 ? (char)path.text[i] : '?');
+                m.base = base, m.end = base + size;
+                g_nmods++;
+            }
+        }
+        if (end <= a) break;
+        a = end;
+    }
+}
+
 bool takeSample(Sample &s) {
     if (SuspendThread(g_main) == (DWORD)-1) return false;
     CONTEXT ctx;
@@ -215,17 +299,63 @@ uint32_t g_nworkers;
 WSample *g_wsamples; // MAX_WORKER_SAMPLES
 uint32_t g_nws;
 
-typedef LONG(NTAPI *NtQueryInformationThreadFn)(HANDLE, ULONG, PVOID, ULONG, PULONG);
-NtQueryInformationThreadFn g_query_thread;
+constexpr DWORD THREAD_RIGHTS = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION;
+
+// The client's code, WoW.exe (tests: the test program).
+uint32_t exeBase() {
+    static uint32_t base = (uint32_t)(uintptr_t)GetModuleHandleA(nullptr);
+    return base;
+}
+
+DWORD threadIdOf(HANDLE h) {
+    struct {
+        LONG status;
+        PVOID teb;
+        HANDLE pid, tid;
+        ULONG_PTR affinity;
+        LONG priority, base_priority;
+    } b;
+    if (g_query_thread(h, 0 /* ThreadBasicInformation */, &b, sizeof b, nullptr) < 0) return 0;
+    return (DWORD)(uintptr_t)b.tid;
+}
+
+uint32_t threadStart(HANDLE h) {
+    uint32_t start = 0;
+    g_query_thread(h, 9 /* ThreadQuerySetWin32StartAddress */, &start, sizeof start, nullptr);
+    return start;
+}
+
+// Calls take(tid, handle, start address) for each other thread of the process but the main one;
+// take returns false to have the handle closed.
+template <typename Take> void eachThread(Take take) {
+    const DWORD self = GetCurrentThreadId();
+    HANDLE prev = nullptr, h = nullptr;
+    bool close_prev = false;
+    while (g_next_thread(GetCurrentProcess(), prev, THREAD_RIGHTS, 0, 0, &h) >= 0) {
+        if (close_prev) CloseHandle(prev);
+        DWORD tid = threadIdOf(h);
+        close_prev = !tid || tid == self || tid == g_main_tid || !take(tid, h, threadStart(h));
+        prev = h;
+    }
+    if (close_prev) CloseHandle(prev);
+}
+
+// A thread worth sampling all along a long frame: the game's own and DXVK's.
+bool addWorker(DWORD tid, HANDLE h, uint32_t start) {
+    const Module *m = moduleOf(start);
+    if (g_nworkers >= MAX_WORKERS || !m || (m->base != exeBase() && !ieq(m->name, "d3d9.dll"))) return false;
+    g_workers[g_nworkers++] = {tid, h, start};
+    return true;
+}
 
 void openWorkers() {
     g_nworkers = 0;
     g_nws = 0;
-    if (!g_query_thread)
-        g_query_thread = (NtQueryInformationThreadFn)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"),
-                                                                            "NtQueryInformationThread");
-    NtQueryInformationThreadFn query = g_query_thread;
-    if (!query || !g_wsamples) return;
+    if (!g_query_thread || !g_wsamples) return;
+    if (g_next_thread) {
+        eachThread(&addWorker);
+        return;
+    }
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snap == INVALID_HANDLE_VALUE) return;
     THREADENTRY32 te;
@@ -233,17 +363,8 @@ void openWorkers() {
     DWORD pid = GetCurrentProcessId(), self = GetCurrentThreadId();
     for (BOOL ok = Thread32First(snap, &te); ok && g_nworkers < MAX_WORKERS; ok = Thread32Next(snap, &te)) {
         if (te.th32OwnerProcessID != pid || te.th32ThreadID == self || te.th32ThreadID == g_main_tid) continue;
-        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
-                              te.th32ThreadID);
-        if (!h) continue;
-        uint32_t start = 0;
-        query(h, 9 /* ThreadQuerySetWin32StartAddress */, &start, sizeof start, nullptr);
-        const Module *m = moduleOf(start);
-        if (m && (m->base == (uint32_t)(uintptr_t)GetModuleHandleA(nullptr) || ieq(m->name, "d3d9.dll"))) {
-            g_workers[g_nworkers++] = {te.th32ThreadID, h, start};
-        } else {
-            CloseHandle(h);
-        }
+        HANDLE h = OpenThread(THREAD_RIGHTS, FALSE, te.th32ThreadID);
+        if (h && !addWorker(te.th32ThreadID, h, threadStart(h))) CloseHandle(h);
     }
     CloseHandle(snap);
 }
@@ -262,6 +383,65 @@ void sampleWorkers() {
 void closeWorkers() {
     for (uint32_t i = 0; i < g_nworkers; i++) CloseHandle(g_workers[i].h);
     g_nworkers = 0;
+}
+
+// --- One look at every thread (1.2, the reports written during a freeze) --------------------
+
+constexpr uint32_t MAX_TRACES = 192;
+constexpr uint32_t TRACE_RET = 64;       // stack candidates kept per thread, before the call check
+constexpr uint32_t TRACE_SHOWN = 14;     // shown for the other threads
+constexpr uint32_t TRACE_SHOWN_MAIN = 48;
+
+struct Trace {
+    DWORD tid;
+    uint32_t start;
+    uint32_t regs[8]; // eax ebx ecx edx esi edi ebp esp
+    uint32_t eip;
+    uint32_t n, ret[TRACE_RET];
+    bool shown;
+};
+packetstats::FrameOps g_hang_ops; // the stuck frame's messages (currentFrame)
+Trace g_traces[MAX_TRACES];
+uint32_t g_ntraces;
+
+// The thread's registers and the code addresses on its stack, newest first; it runs again
+// before they are checked.
+bool takeTrace(DWORD tid, HANDLE h, uint32_t start) {
+    if (g_ntraces >= MAX_TRACES) return false;
+    Trace &t = g_traces[g_ntraces];
+    t.tid = tid, t.start = start, t.n = 0, t.shown = false;
+    if (SuspendThread(h) == (DWORD)-1) return false;
+    CONTEXT ctx;
+    ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    bool ok = GetThreadContext(h, &ctx) != 0;
+    uint32_t got = 0;
+    if (ok) { // page by page: where this thread's stack ends is not known
+        const uint32_t esp = ctx.Esp & ~3u;
+        while (got < STACK_SCAN) {
+            uint32_t n = 4096 - ((esp + got) & 4095);
+            if (n > STACK_SCAN - got) n = STACK_SCAN - got;
+            if (!safeRead(esp + got, (uint8_t *)g_stack_copy + got, n)) break;
+            got += n;
+        }
+    }
+    ResumeThread(h);
+    if (!ok) return false;
+    const uint32_t regs[8] = {(uint32_t)ctx.Eax, (uint32_t)ctx.Ebx, (uint32_t)ctx.Ecx, (uint32_t)ctx.Edx,
+                              (uint32_t)ctx.Esi, (uint32_t)ctx.Edi, (uint32_t)ctx.Ebp, (uint32_t)ctx.Esp};
+    memcpy(t.regs, regs, sizeof regs);
+    t.eip = ctx.Eip;
+    for (uint32_t i = 0; i < got / 4 && t.n < TRACE_RET; i++)
+        if (const Module *m = moduleOf(g_stack_copy[i]))
+            if (g_stack_copy[i] - m->base >= 0x1000 /* not a module handle */ && precededByCall(g_stack_copy[i]))
+                t.ret[t.n++] = g_stack_copy[i];
+    g_ntraces++;
+    return false; // the handle is not kept
+}
+
+void takeTraces() {
+    g_ntraces = 0;
+    takeTrace(g_main_tid, g_main, 0);
+    if (g_next_thread && g_query_thread) eachThread(&takeTrace);
 }
 
 // --- Report (main thread running again) ------------------------------------------------
@@ -341,23 +521,23 @@ void formatAddr(char *out, size_t n, uint32_t a) {
         const Known *best = nullptr;
         for (const Known &k : k_known)
             if (k.va <= a && a - k.va < 0x800 && (!best || k.va > best->va)) best = &k;
-        if (best) snprintf(out, n, "WoW.exe 0x%06X  (%s+0x%X)", a, best->name, a - best->va);
-        else snprintf(out, n, "WoW.exe 0x%06X", a);
+        if (best) crashsafe::format(out, (uint32_t)n, "WoW.exe 0x%06X  (%s+0x%X)", a, best->name, a - best->va);
+        else crashsafe::format(out, (uint32_t)n, "WoW.exe 0x%06X", a);
     } else if (m && exportName(*m, a, &ename, &eoff)) {
-        snprintf(out, n, "%s+0x%X  (%.60s+0x%X)", m->name, a - m->base, ename, eoff);
+        crashsafe::format(out, (uint32_t)n, "%s+0x%X  (%.60s+0x%X)", m->name, a - m->base, ename, eoff);
     } else if (m) {
-        snprintf(out, n, "%s+0x%X", m->name, a - m->base);
+        crashsafe::format(out, (uint32_t)n, "%s+0x%X", m->name, a - m->base);
     } else {
-        snprintf(out, n, "0x%08X", a);
+        crashsafe::format(out, (uint32_t)n, "0x%08X", a);
     }
 }
 
 // Module name of an address, WoW.exe's Lua VM range apart (allocstats report).
 void moduleLabelOf(char *out, size_t n, uint32_t a) {
     const Module *m = moduleOf(a);
-    if (!m) snprintf(out, n, "?");
-    else if (m->base == 0x400000 && a >= 0x6F0000 && a < 0x704000) snprintf(out, n, "WoW.exe (Lua)");
-    else snprintf(out, n, "%s", m->name);
+    if (!m) crashsafe::format(out, (uint32_t)n, "?");
+    else if (m->base == 0x400000 && a >= 0x6F0000 && a < 0x704000) crashsafe::format(out, (uint32_t)n, "WoW.exe (Lua)");
+    else crashsafe::format(out, (uint32_t)n, "%s", m->name);
 }
 
 // --- Categories: where a thread's time went, from one EIP ----------------------------
@@ -468,12 +648,13 @@ struct Out {
     char *buf;
     size_t len, cap;
     void put(const char *fmt, ...) {
-        if (len >= cap) return;
+        if (len + 1 >= cap) return;
+        crashsafe::Text t(buf + len, (uint32_t)(cap - len));
         va_list ap;
         va_start(ap, fmt);
-        int w = vsnprintf(buf + len, cap - len, fmt, ap);
+        t.vf(fmt, ap);
         va_end(ap);
-        if (w > 0) len += (size_t)w < cap - len ? (size_t)w : cap - len - 1;
+        len += t.n;
     }
 };
 
@@ -537,7 +718,7 @@ void putWorkers(Out &o) {
     for (uint32_t k = 0; k < nb && k < 8; k++) {
         const Worker &w = g_workers[busy[k].worker];
         formatAddr(a, sizeof a, w.start);
-        snprintf(title, sizeof title, "  thread %lu (started at %s), busy %u%% of %u samples", w.tid, a,
+        crashsafe::format(title, sizeof title, "  thread %lu (started at %s), busy %u%% of %u samples", w.tid, a,
                  busy[k].busy * 100 / busy[k].total, busy[k].total);
         static CatSummary s;
         memset(&s, 0, sizeof s);
@@ -556,9 +737,46 @@ void putWorkers(Out &o) {
     }
 }
 
-void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Frame &frame, double sampled_from_ms,
-                 int64_t frame_start) {
-    static char buf[64 * 1024];
+bool sameTrace(const Trace &a, const Trace &b) {
+    uint32_t na = a.n < TRACE_SHOWN ? a.n : TRACE_SHOWN, nb = b.n < TRACE_SHOWN ? b.n : TRACE_SHOWN;
+    return a.start == b.start && a.eip == b.eip && na == nb && memcmp(a.ret, b.ret, na * 4) == 0;
+}
+
+// Every thread's stack at this moment (takeTraces): the main one first, then the others, the
+// ones at the same place together.
+void putTraces(Out &o) {
+    char a[160];
+    for (uint32_t i = 0; i < g_ntraces; i++) {
+        Trace &t = g_traces[i];
+        if (t.shown) continue;
+        const bool main = i == 0 && t.tid == g_main_tid;
+        if (main) {
+            o.put("main thread now, newest first (code addresses on its stack, some may be old):\n");
+            o.put("  eax %08X ebx %08X ecx %08X edx %08X esi %08X edi %08X ebp %08X esp %08X\n", t.regs[0], t.regs[1],
+                  t.regs[2], t.regs[3], t.regs[4], t.regs[5], t.regs[6], t.regs[7]);
+        } else {
+            if (i <= 1) o.put("all other threads now (%u), newest first:\n", g_ntraces - i);
+            formatAddr(a, sizeof a, t.start);
+            o.put("  thread %lu", t.tid);
+            for (uint32_t k = i + 1; k < g_ntraces; k++)
+                if (sameTrace(t, g_traces[k])) o.put(", %lu", g_traces[k].tid), g_traces[k].shown = true;
+            o.put(" (started at %s):\n", a);
+        }
+        formatAddr(a, sizeof a, t.eip);
+        o.put("      at %s\n", a);
+        for (uint32_t k = 0; k < t.n && k < (main ? TRACE_SHOWN_MAIN : TRACE_SHOWN); k++) {
+            formatAddr(a, sizeof a, t.ret[k]);
+            o.put("         %s\n", a);
+        }
+    }
+}
+
+// Samples first .. first + nsamples - 1. hang: 0 the frame ended; 1.. it is still running (the
+// hang-th report of it): nothing here may wait for the main thread.
+void writeReport(uint32_t first, uint32_t nsamples, double freeze_ms, bool have_frame, const Frame &frame,
+                 double sampled_from_ms, int64_t frame_start, int hang) {
+    static char buf[192 * 1024];
+    const Sample *const samples = g_samples + first;
     static Count eip_c[4096], stack_c[8192], lua_c[1024];
     Out o{buf, 0, sizeof buf};
     Counts eips{eip_c, 0, 4096}, stacks{stack_c, 0, 8192}, luas{lua_c, 0, 1024};
@@ -567,15 +785,18 @@ void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Fra
     GetLocalTime(&st);
     // 0.9.38: process id and character, so reports from several clients sharing the file can be told apart.
     const char *who = infolog::characterName();
-    o.put("=== %04u-%02u-%02u %02u:%02u:%02u  frame %.0f ms  (%u samples every %u ms from %.0f ms; threshold %u ms)  "
+    char still[64] = "";
+    if (hang) crashsafe::format(still, sizeof still, "still frozen, report %d of %d; ", hang, HANG_REPORTS);
+    o.put("=== %04u-%02u-%02u %02u:%02u:%02u  frame %.0f ms  (%s%u samples every %u ms from %.0f ms; threshold %u ms)  "
           "pid %lu%s%s\n",
-          st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, freeze_ms, nsamples,
+          st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, freeze_ms, still, nsamples,
           g_bench_ms ? g_bench_sample_ms : SAMPLE_MS, sampled_from_ms, threshold_now(),
           (unsigned long)GetCurrentProcessId(), who[0] ? "  " : "", who);
-    if (have_frame && g_slow_note[0]) o.put("%s\n", g_slow_note); // 0.9.65: e.g. the benchmark's replay time
+    if (!hang && have_frame && g_slow_note[0]) o.put("%s\n", g_slow_note); // 0.9.65: e.g. the benchmark's replay time
+    if (hang && g_note[0]) o.put("last replay step: %s\n", g_note);
 
     if (have_frame && g_counting) {
-        o.put("frame counters (inclusive):");
+        o.put(hang ? "frame counters (inclusive, calls that ended):" : "frame counters (inclusive):");
         bool any = false;
         for (int i = 0; i < COUNTER_COUNT; i++) {
             const Slot &s = frame.c[i];
@@ -587,7 +808,8 @@ void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Fra
         o.put(any ? "\n" : " none\n");
         if (frame.c[PACKET].calls) { // 0.9.48: which server messages
             char ops[1024];
-            formatSlowOps(ops, sizeof ops);
+            if (hang) formatOps(g_hang_ops, ops, sizeof ops, 8);
+            else formatSlowOps(ops, sizeof ops);
             if (ops[0]) o.put("server messages (by opcode): %s\n", ops);
         }
     } else {
@@ -596,7 +818,7 @@ void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Fra
 
     // Pack Lua function identity into a key: index of the first sample with the same text.
     for (uint32_t i = 0; i < nsamples; i++) {
-        const Sample &s = g_samples[i];
+        const Sample &s = samples[i];
         eips.add(s.eip);
         // count each stack address once per sample
         for (uint32_t r = 0; r < s.nret; r++) {
@@ -607,7 +829,7 @@ void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Fra
         }
         uint32_t key = i;
         for (uint32_t j = 0; j < i; j++) {
-            const Sample &p = g_samples[j];
+            const Sample &p = samples[j];
             if (p.defined == s.defined && p.line == s.line && p.cfunc == s.cfunc && strcmp(p.src, s.src) == 0) {
                 key = j;
                 break;
@@ -622,7 +844,7 @@ void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Fra
     char a[160];
     static CatSummary main_sum;
     memset(&main_sum, 0, sizeof main_sum);
-    for (uint32_t i = 0; i < nsamples; i++) main_sum.add(g_samples[i].eip);
+    for (uint32_t i = 0; i < nsamples; i++) main_sum.add(samples[i].eip);
     putSummary(o, "main thread time by category", main_sum, nsamples);
 
     o.put("main thread at (EIP):\n");
@@ -637,7 +859,7 @@ void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Fra
     }
     o.put("Lua:\n");
     for (uint32_t i = 0; i < luas.len && i < 12; i++) {
-        const Sample &s = g_samples[luas.c[i].key];
+        const Sample &s = samples[luas.c[i].key];
         o.put("  %5u %3u%%  ", luas.c[i].n, luas.c[i].n * 100 / nsamples);
         if (s.defined < 0) o.put("(no Lua function running)");
         else {
@@ -654,23 +876,25 @@ void writeReport(uint32_t nsamples, double freeze_ms, bool have_frame, const Fra
         o.put("\n");
     }
     putWorkers(o);
+    if (hang) putTraces(o);
     // 1.0.1: who allocated memory in this frame (setting allocstats)
-    if (allocstats::isOn() && o.len + 1 < o.cap)
+    if (!hang && allocstats::isOn() && o.len + 1 < o.cap)
         o.len += allocstats::formatFreeze(o.buf + o.len, o.cap - o.len, frame_start, freeze_ms, &moduleLabelOf,
                                           &formatAddr);
     o.put("\n");
 
-    char path[MAX_PATH];
-    DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
-    char *slash = n && n < MAX_PATH ? strrchr(path, '\\') : nullptr;
-    if (!slash || (size_t)(slash - path) + 32 >= MAX_PATH) return;
-    strcpy(slash + 1, "Logs\\ducielperf_freezes.log");
-    HANDLE f = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return;
+    if (g_file == INVALID_HANDLE_VALUE) return;
     DWORD written;
-    WriteFile(f, buf, (DWORD)o.len, &written, nullptr);
-    CloseHandle(f);
+    WriteFile(g_file, buf, (DWORD)o.len, &written, nullptr);
+    if (hang) { // the next thing may be a killed process, or the PC's reset button
+        FlushFileBuffers(g_file);
+        crashsafe::format(still, sizeof still, "%.0f s", freeze_ms / 1000);
+        crashsafe::format(buf, sizeof buf, "freeze: the game has been frozen for %s (report %d of %d in "
+                          "ducielperf_freezes.log)%s%s", still, hang, HANG_REPORTS,
+                          g_note[0] ? "; last replay step: " : "", g_note);
+        infolog::direct(buf);
+        return;
+    }
     g_reports = g_reports + 1;
     LOG("watchdog: frame of %.0f ms reported to ducielperf_freezes.log", freeze_ms);
     infolog::event("freeze: frame of %.0f ms (report in ducielperf_freezes.log)", freeze_ms);
@@ -690,31 +914,48 @@ bool openMainThread() {
     return true;
 }
 
-BOOL CALLBACK findMinimized(HWND w, LPARAM out) {
-    if (IsWindowVisible(w) && IsIconic(w)) {
-        *(bool *)out = true;
-        return FALSE;
-    }
-    return TRUE;
-}
-
 // A minimized client may stop rendering: its "frame" never ends. A client
 // that isn't the active window throttles itself to ~4 FPS (~260 ms frames),
 // which would be reported every frame with a low threshold: skip both.
 bool gameMinimized() {
-    bool minimized = false;
-    EnumThreadWindows(g_main_tid, &findMinimized, (LPARAM)&minimized);
-    if (minimized) return true;
-#ifndef DP_TEST // the test runs as a console program, never the active window
+#ifdef DP_TEST // the test is a console program: no window of its own
+    return false;
+#else // the windows are not enumerated: that takes the heap (1.2)
     DWORD pid = 0;
     HWND fg = GetForegroundWindow();
     if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return true;
+    g_window = fg;
+    return IsIconic(fg) != 0;
 #endif
-    return false;
+}
+
+// The client's window, when it was never in front (started minimized or behind another one).
+void findWindow() {
+    const wchar_t *const classes[] = {L"GxWindowClassD3d", L"GxWindowClassOpenGl"};
+    for (const wchar_t *cls : classes)
+        for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, cls, nullptr)) != nullptr;) {
+            DWORD pid = 0;
+            if (GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId()) {
+                g_window = w;
+                return;
+            }
+        }
+}
+
+// 1.2: is a frame of seconds a frozen game, the window in front or not (Windows puts its own
+// "not responding" window in front of a frozen one, and the player goes to the task manager)?
+// Not when the window is minimized and still answers: a client that stopped drawing.
+bool looksFrozen() {
+    HWND w = g_window;
+    return !w || !IsIconic(w) || (g_is_hung && g_is_hung(w));
 }
 
 DWORD WINAPI watchdogThread(void *param) {
     const uint32_t gen = (uint32_t)(uintptr_t)param;
+    findKernelCalls();
+    exeBase();
+    openReportFile();
+    infolog::openDirect();
     refreshModules();
     while (g_gen == gen) {
         const uint32_t bench = g_bench_ms;
@@ -726,24 +967,43 @@ DWORD WINAPI watchdogThread(void *param) {
         const uint32_t threshold = threshold_now(), sample_ms = bench ? g_bench_sample_ms : SAMPLE_MS;
         // 1.0.1: allocstats times the heap and SMemAlloc from a third of the threshold on.
         if (allocs && elapsed >= threshold / 3.0) allocstats::arm(start);
-        if (elapsed < threshold / 2.0 || gameMinimized()) continue;
+        if (elapsed < threshold / 2.0) continue;
+        // Not in front: its slow frames are not reported, but a frame of seconds is looked at.
+        const bool away = gameMinimized();
+        if (away && (bench || elapsed < HANG_MS[0] / 2.0)) continue;
+        if (!g_window) findWindow();
 
         // Long frame in progress: sample until it ends (or stop sampling when
         // the buffer is full or the window gets minimized).
         double sampled_from = elapsed;
-        uint32_t n = 0, tick = 0;
+        uint32_t n = 0, tick = 0, taken = 0;
         bool minimized = false;
+        int hang = 0;            // reports written while it lasts
+        uint32_t reported = 0;   // samples already in one
         openWorkers();
         while (g_gen == gen && frameStart() == start) {
-            bool sampling = n < MAX_SAMPLES && !minimized;
-            if (sampling && takeSample(g_samples[n])) n++;
+            const double so_far = ms(now() - start);
+            bool sampling = n < MAX_SAMPLES && (!minimized || so_far >= HANG_MS[0] / 2.0);
+            if (sampling && takeSample(g_samples[n])) n++, taken++;
             if (sampling && tick++ % WORKER_EVERY == 0) sampleWorkers();
-            if (n % 25 == 0 && gameMinimized()) minimized = true;
+            if (n % 25 == 0 && !away && gameMinimized()) minimized = true;
+            if (!bench && hang < HANG_REPORTS && so_far >= HANG_MS[hang] && taken >= HANG_MIN_SAMPLES && looksFrozen() &&
+                frameStart() == start) {
+                // The samples since the last report; all of them again once the buffer is full.
+                uint32_t from = n - reported >= HANG_MIN_SAMPLES ? reported : 0;
+                static Frame frame;
+                currentFrame(frame, g_hang_ops);
+                addMappedModules();
+                takeTraces();
+                writeReport(from, n - from, so_far, true, frame, sampled_from, start, ++hang);
+                reported = n;
+            }
             Sleep(sampling ? sample_ms : bench ? 1 : IDLE_POLL_MS);
         }
         int64_t end_t = frameStart();
         double frame_ms = ms(end_t - start);
-        if (g_gen != gen || minimized || frame_ms < threshold || n == 0) {
+        if (hang && g_gen == gen) infolog::event("freeze over: the game goes on after %.1f s", frame_ms / 1000);
+        if (g_gen != gen || ((away || minimized) && !hang) || frame_ms < threshold || n == 0) {
             closeWorkers();
             continue;
         }
@@ -751,7 +1011,7 @@ DWORD WINAPI watchdogThread(void *param) {
         // The SceneEnd hook copies the slow frame's counters before publishing the new frame start.
         bool have_frame = g_slow_frame_start == start;
         Frame frame = g_slow_frame;
-        writeReport(n, frame_ms, have_frame, frame, sampled_from, start);
+        writeReport(0, n, frame_ms, have_frame, frame, sampled_from, start, 0);
         closeWorkers();
         refreshModules(); // modules may have been loaded since
     }
@@ -806,6 +1066,12 @@ void setBench(uint32_t threshold_ms, uint32_t sample_ms) {
     g_bench_ms = threshold_ms;
     LOG("watchdog: benchmark mode %s (frames of %u ms or more, sampled every %u ms)", threshold_ms ? "on" : "off",
         threshold_ms, (unsigned)g_bench_sample_ms);
+}
+
+void setNote(const char *text) {
+    uint32_t i = 0;
+    for (; text[i] && i < sizeof g_note - 1; i++) g_note[i] = text[i];
+    g_note[i] = 0; // read while it is written: at worst a line half old, half new (the last byte stays 0)
 }
 
 bool enabled() { return g_on; }

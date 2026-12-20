@@ -20,6 +20,7 @@ constexpr int TSTRING = 4;
 constexpr int TTABLE = 5;
 constexpr int TFUNCTION = 6;
 constexpr int GLOBALSINDEX = -10001;
+constexpr int REGISTRYINDEX = -10000; // 1.3
 
 struct Reg {
     const char *name;
@@ -42,12 +43,36 @@ inline void pushstring(lua_State L, const char *s) { fn<void(__fastcall *)(lua_S
 // 0.9.64: lua_pushboolean (0x6F39F0, TValue tag 1, value != 0) and lua_next (0x6F4450:
 // luaH_next 0x6FA2A0, then top + 1 slot, or - 1 at the end). As stock Lua 5.0.
 inline void pushboolean(lua_State L, bool b) { fn<void(__fastcall *)(lua_State, int)>(0x6F39F0)(L, b ? 1 : 0); }
+// 1.3: lua_pushvalue (0x6F3350) and lua_pushcclosure (0x6F3920, __fastcall(L, f, n), ret 4) without upvalues.
+inline void pushvalue(lua_State L, int i) { fn<void(__fastcall *)(lua_State, int)>(0x6F3350)(L, i); }
+inline void pushcfunction(lua_State L, lua_CFunction f) {
+    fn<void(__fastcall *)(lua_State, lua_CFunction, int)>(0x6F3920)(L, f, 0);
+}
 inline int next(lua_State L, int i) { return fn<int(__fastcall *)(lua_State, int)>(0x6F4450)(L, i); }
 inline double tonumber(lua_State L, int i) { return fn<double(__fastcall *)(lua_State, int)>(0x6F3620)(L, i); }
 inline bool toboolean(lua_State L, int i) { return fn<int(__fastcall *)(lua_State, int)>(0x6F3660)(L, i) != 0; }
 inline const char *tostring(lua_State L, int i) { return fn<const char *(__fastcall *)(lua_State, int)>(0x6F3690)(L, i); }
 inline void newtable(lua_State L) { fn<void(__fastcall *)(lua_State)>(0x6F3C90)(L); }
 inline void settable(lua_State L, int i) { fn<void(__fastcall *)(lua_State, int)>(0x6F3E20)(L, i); }
+// 1.2: lua_rawseti (0x6F3F60, __fastcall(L, i, n), ret 4): t[n] = top, raw (no metamethod), pops
+// the value. luaH_setnum then a copy of the value with its taint, as lua_rawset.
+inline void rawseti(lua_State L, int i, int n) { fn<void(__fastcall *)(lua_State, int, int)>(0x6F3F60)(L, i, n); }
+// 1.2: lua_newtable with room for narray array items (Lua 5.1's lua_createtable(L, narray, 0)):
+// the client's lua_newtable (0x6F3C90) step by step with luaH_new(L, narray, 0) (0x6FA4F0,
+// __fastcall(L, narray, lnhash), ret 4) instead of (L, 0, 0). So t[1..narray] are set without a
+// table growth (each growth reallocates the array and rehashes every item). Callers check the
+// client's bytes first (itemcache::tableKnown).
+inline void createtable(lua_State L, int narray) {
+    uint8_t *l = (uint8_t *)L;
+    const uint8_t *g = *(uint8_t *const *)(l + 0x10);                                   // L->l_G
+    if (*(const uint32_t *)(g + 0x28) >= *(const uint32_t *)(g + 0x24))                 // luaC_checkGC
+        fn<void(__fastcall *)(lua_State)>(0x6F7340)(L);                                 // luaC_collectgarbage
+    uint32_t *top = *(uint32_t **)(l + 0x08);                                           // L->top
+    top[0] = TTABLE;
+    top[1] = *(const uint32_t *)0xCEEAC0;                                               // taint
+    top[2] = (uint32_t)(uintptr_t)fn<void *(__fastcall *)(lua_State, int, int)>(0x6FA4F0)(L, narray, 0);
+    *(uint32_t **)(l + 0x08) = top + 4;                                                 // 16-byte TObject
+}
 inline void gettable(lua_State L, int i) { fn<void(__fastcall *)(lua_State, int)>(0x6F3A40)(L, i); }
 inline void openlib(lua_State L, const char *lib, const Reg *funcs, int nup) {
     fn<void(__fastcall *)(lua_State, const char *, const Reg *, int)>(0x6F4DC0)(L, lib, funcs, nup);

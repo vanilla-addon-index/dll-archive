@@ -4,7 +4,6 @@ import { invoke } from '@tauri-apps/api/core';
 export type GpuType = 'Standard' | 'AMD' | 'Legacy' | 'Off';
 
 export type VulkanStatus = { checked: boolean; device: { name: string; vendorId: number; major: number; minor: number } | null };
-export type PluginSource = 'Recommended' | 'Latest';
 
 export type Tweaks = {
 	aspectRatio: string;
@@ -35,14 +34,12 @@ export type Settings = {
 	safetyOverride: boolean;
 	tweaks: Tweaks;
 	plugins: Record<string, boolean>;
-	pluginSources: Record<string, PluginSource>;
 	customPlugins: Record<string, boolean>;
 	gameModsMeta: Record<string, GameModMeta>;
-	trackedAddons: string[];
-	ignoredAddons: string[];
-	githubToken: string;
 	launchCommand: string;
 	pendingApply: boolean;
+	resetDxvk: boolean;
+	updatePlugins: string[];
 };
 
 export type ClientInfo = {
@@ -55,8 +52,8 @@ export type ClientInfo = {
 	message: string;
 };
 
-export type PluginInventory = { bundled: Record<string, string | null>; installed: Record<string, string | null> };
-export type PluginUpstreamCheck = { installed: Record<string, string>; updates: Record<string, string> };
+export type PluginInventory = { installed: Record<string, string | null> };
+export type PluginUpstreamCheck = { unknown: string[]; latest: Record<string, string>; installed: Record<string, string>; updates: Record<string, string> };
 
 export type PluginInfo = {
 	file: string;
@@ -74,34 +71,6 @@ export type MpqEntry = {
 	size: number;
 	title: string;
 	description: string;
-};
-
-export type AddonEntry = {
-	folder: string;
-	title: string;
-	version: string;
-	author: string;
-	notes: string;
-	url: string | null;
-	localSha: string | null;
-	remoteSha: string | null;
-	updateAvailable: boolean;
-	managed: boolean;
-	missing: boolean;
-	isGit: boolean;
-	branch: string | null;
-};
-
-export type CatalogEntry = {
-	name: string;
-	owner: string;
-	git: string;
-	title: string;
-	description: string;
-	version: string;
-	author: string;
-	lastUpdated: string | null;
-	stars: number | null;
 };
 
 export type AppUpdate = { current: string; latest: string; url: string; newer: boolean };
@@ -153,14 +122,15 @@ export const api = {
     checkModUpdates: (online = true) => invoke<ModStatus[]>('check_mod_updates', { online }),
     catalogModInstall: (id: string) => invoke<JobId>('catalog_mod_install', { id }),
     catalogModToggle: (id: string, enabled: boolean) => invoke<void>('catalog_mod_toggle', { id, enabled }),
-    checkPluginUpdates: () => invoke<PluginUpstreamCheck>('check_plugin_updates'),
+    checkPluginUpdates: (path: string, refresh = false) => invoke<PluginUpstreamCheck>('check_plugin_updates', { path, refresh }),
+	applyState: (path: string) => invoke<[Settings | null, boolean]>('apply_state', { path }),
+	restoreApply: () => invoke<Settings>('restore_apply'),
 	getSettings: () => invoke<Settings>('get_settings'),
 	saveSettings: (settings: Settings) => invoke<void>('save_settings', { settings }),
 	validateGameDir: (path: string) => invoke<ClientInfo>('validate_game_dir', { path }),
+	defenderRemovals: (path: string) => invoke<{ id: string; file: string }[]>('defender_removals', { path }),
 	getPluginInventory: () => invoke<PluginInventory>('get_plugin_inventory'),
 	getPluginCatalog: () => invoke<PluginInfo[]>('get_plugin_catalog'),
-	/** Newest GitHub release tag per plugin file (only plugins with a GitHub source; failed lookups are absent). */
-	getPluginLatestVersions: () => invoke<Record<string, string>>('get_plugin_latest_versions'),
 	scanGameMods: () => invoke<MpqEntry[]>('scan_game_mods'),
 	getPlatform: () => invoke<'windows' | 'linux' | 'macos'>('get_platform'),
 	mpqSetEnabled: (baseName: string, enabled: boolean) => invoke<void>('mpq_set_enabled', { baseName, enabled }),
@@ -168,12 +138,6 @@ export const api = {
 	mpqInstall: (path: string) => invoke<string>('mpq_install', { path }),
 	customDllAdd: (path: string) => invoke<string>('custom_dll_add', { path }),
 	customDllRemove: (file: string) => invoke<void>('custom_dll_remove', { file }),
-	scanAddons: () => invoke<AddonEntry[]>('scan_addons'),
-	checkAddonUpdates: () => invoke<JobId>('check_addon_updates'),
-	addonInstall: (url: string) => invoke<{ folders: string[]; url: string }>('addon_install', { url }),
-	addonInstallZip: (path: string) => invoke<string[]>('addon_install_zip', { path }),
-	addonRemove: (folder: string) => invoke<void>('addon_remove', { folder }),
-	addonCatalog: (refresh = false) => invoke<CatalogEntry[]>('addon_catalog', { refresh }),
 	checkAppUpdate: () => invoke<AppUpdate>('check_app_update'),
 	gpuInfo: () => invoke<VulkanStatus>('gpu_info'),
 	importLegacyConfig: (path: string) => invoke<{ settings: Settings; summary: string }>('import_legacy_config', { path }),
@@ -199,15 +163,3 @@ export const formatBytes = (n: number) => {
 	}
 	return u === 0 ? `${n} B` : `${v.toFixed(1)} ${UNITS[u]}`;
 };
-
-/** Same normalisation as the core's `url_key`, for matching repo URLs. */
-export const repoKey = (url: string) =>
-	url
-		.trim()
-		.replace(/[?#].*$/, '')
-		.replace(/\/(tree|-\/tree|src\/branch)\/.*$/, '')
-		.replace(/\/+$/, '')
-		.replace(/\.git$/, '')
-		.toLowerCase()
-		// Both OctoWoW git addresses name the same repos.
-		.replace(/^https:\/\/git\.octowow\.st\/git\//, 'https://octowow.st/git/');

@@ -6,11 +6,10 @@ use crate::core::torrent::Torrent;
 use crate::core::{platform, updater};
 use crate::jobs;
 use crate::state::AppState;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
-
 
 #[derive(Clone, Copy, PartialEq)]
 enum ClientOp {
@@ -32,7 +31,9 @@ fn client_log(app: &AppHandle, level: &'static str, text: String) {
 }
 
 fn start_client_op(app: AppHandle, state: &AppState, op: ClientOp) -> CmdResult<u64> {
+    let guard = state.reserve()?;
     let wow_dir = state.wow_dir()?;
+    let settings = state.snapshot();
     if state.updater.busy.swap(true, Ordering::SeqCst) {
         return Err("A client check or update is already running.".into());
     }
@@ -44,34 +45,60 @@ fn start_client_op(app: AppHandle, state: &AppState, op: ClientOp) -> CmdResult<
     };
     Ok(jobs::spawn(&app.clone(), label, move |ctx| async move {
         let _guard = BusyGuard(app.clone());
-        run_client_op(ctx, wow_dir, op).await
+        let _operation = guard;
+        run_client_op(ctx, wow_dir, op, settings).await
     }))
 }
 
 /// Fetches the release and builds a plan (hashing as needed) on a worker thread.
-async fn plan_for(ctx: &Arc<jobs::JobCtx>, wow_dir: &PathBuf, deep: bool) -> CmdResult<(updater::Plan, Torrent, Arc<Vec<u8>>)> {
+async fn plan_for(ctx: &Arc<jobs::JobCtx>, wow_dir: &Path, deep: bool) -> CmdResult<(updater::Plan, Torrent, Arc<Vec<u8>>)> {
     let app = ctx.app().clone();
     let up = &app.state::<AppState>().updater;
     ctx.progress(0, 0, "Fetching release info");
     let (bytes, published) = up.fetch_release().await?;
     let release = Torrent::parse(&bytes)?;
-    client_log(&app, "info", format!("Release {} · {} files · {}", &release.info_hash[..8], release.files.len(), updater::human(release.total_size)));
+    client_log(
+        &app,
+        "info",
+        format!(
+            "Release {} · {} files · {}",
+            &release.info_hash[..8],
+            release.files.len(),
+            updater::human(release.total_size)
+        ),
+    );
 
     let baseline = up.load_baseline(&wow_dir.to_string_lossy());
-    client_log(&app, "info", match &baseline {
-        Some((b, _)) if b.info_hash == release.info_hash => "Same release as your last sync".into(),
-        Some(_) => "A new release is out since your last sync".to_string(),
-        None => "No previous sync recorded; comparing by file size".into(),
-    });
+    client_log(
+        &app,
+        "info",
+        match &baseline {
+            Some((b, _)) if b.info_hash == release.info_hash => "Same release as your last sync".into(),
+            Some(_) => "A new release is out since your last sync".to_string(),
+            None => "No previous sync recorded; comparing by file size".into(),
+        },
+    );
 
-    let (ctx2, root, rel) = (ctx.clone(), wow_dir.clone(), release.clone());
+    let (ctx2, root, rel) = (ctx.clone(), wow_dir.to_path_buf(), release.clone());
     let cancel = up.cancel.clone();
     let plan = tauri::async_runtime::spawn_blocking(move || {
         let app = ctx2.app().clone();
         updater::analyze(
-            updater::AnalyzeInput { release: &rel, published, root: &root, baseline, deep },
+            updater::AnalyzeInput {
+                release: &rel,
+                published,
+                root: &root,
+                baseline,
+                deep,
+            },
             &|level, text| client_log(&app, level, text),
-            &|done, total| ctx2.progress(done, total, format!("Hash-checking files · {} of {}", updater::human(done), updater::human(total))),
+            &|done, total| {
+                ctx2.progress(
+                    done,
+                    total,
+                    format!("Hash-checking files · {} of {}", updater::human(done), updater::human(total)),
+                )
+            },
             &cancel,
         )
     })
@@ -85,7 +112,12 @@ fn publish_plan(ctx: &jobs::JobCtx, plan: updater::Plan) {
     ctx.changed("clientUpdate");
 }
 
-async fn run_client_op(ctx: Arc<jobs::JobCtx>, wow_dir: PathBuf, op: ClientOp) -> CmdResult<String> {
+async fn run_client_op(
+    ctx: Arc<jobs::JobCtx>,
+    wow_dir: PathBuf,
+    op: ClientOp,
+    settings: crate::config::Settings,
+) -> CmdResult<String> {
     let app = ctx.app().clone();
     if op == ClientOp::Update && platform::is_game_running() {
         return Err("Close all WoW windows before updating the client; the game locks its files while running.".into());
@@ -96,12 +128,20 @@ async fn run_client_op(ctx: Arc<jobs::JobCtx>, wow_dir: PathBuf, op: ClientOp) -
 
     // A clean result is a trustworthy baseline for future same-size change detection.
     if plan.status == updater::PlanStatus::UpToDate && (plan.deep_verified || plan.baseline.is_some()) {
-        let verified = plan.deep_verified || plan.baseline.as_ref().is_some_and(|b| b.verified && b.info_hash == release.info_hash);
+        let verified = plan.deep_verified
+            || plan
+                .baseline
+                .as_ref()
+                .is_some_and(|b| b.verified && b.info_hash == release.info_hash);
         up.save_baseline(&dir_str, &bytes, &release.info_hash, verified)?;
     }
     let summary = match plan.status {
         updater::PlanStatus::UpToDate => "Your client is up to date".to_string(),
-        _ => format!("{} file(s) to download · {}", plan.download_files, updater::human(plan.download_bytes)),
+        _ => format!(
+            "{} file(s) to download · {}",
+            plan.download_files,
+            updater::human(plan.download_bytes)
+        ),
     };
     client_log(&app, if plan.download_files > 0 { "warn" } else { "ok" }, summary.clone());
 
@@ -113,10 +153,19 @@ async fn run_client_op(ctx: Arc<jobs::JobCtx>, wow_dir: PathBuf, op: ClientOp) -
     let was_verified = plan.deep_verified;
     let ctx2 = ctx.clone();
     let fetched = updater::download(
-        updater::DownloadInput { updater: up, release: &release, root: &wow_dir, plan: &plan },
+        updater::DownloadInput {
+            updater: up,
+            release: &release,
+            root: &wow_dir,
+            plan: &plan,
+        },
         &|level, text| client_log(&app, level, text),
         &|p| {
-            ctx2.progress(p.bytes_done, p.bytes_total, format!("{} · {}/s", updater::human(p.bytes_done), updater::human(p.speed)));
+            ctx2.progress(
+                p.bytes_done,
+                p.bytes_total,
+                format!("{} · {}/s", updater::human(p.bytes_done), updater::human(p.speed)),
+            );
             let _ = ctx2.app().emit("client-progress", p);
         },
     )
@@ -135,9 +184,23 @@ async fn run_client_op(ctx: Arc<jobs::JobCtx>, wow_dir: PathBuf, op: ClientOp) -
     // Like v2.6: new client files mean WoW_Tweaked.exe and plugins need re-applying.
     if count > 0 && wow_dir.join("WoW.exe").is_file() {
         client_log(&app, "info", "Re-applying your tweaks and plugins…".into());
-        let settings = app.state::<AppState>().snapshot();
-        match run_apply(&app, &settings, &|_, m| ctx.progress(0, 0, m)).await {
-            Ok(warnings) => client_log(&app, "ok", format!("Tweaks re-applied{}", if warnings.is_empty() { String::new() } else { format!(" ({} warning(s))", warnings.len()) })),
+        let mut settings = crate::core::transaction::applied(&wow_dir).unwrap_or(settings);
+        settings.wow_dir = dir_str.clone();
+        settings.reset_dxvk = false;
+        settings.update_plugins.clear();
+        match run_apply(&app, &settings, &ctx).await {
+            Ok(warnings) => client_log(
+                &app,
+                "ok",
+                format!(
+                    "Tweaks re-applied{}",
+                    if warnings.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({} warning(s))", warnings.len())
+                    }
+                ),
+            ),
             Err(e) => {
                 client_log(&app, "warn", format!("Couldn't re-apply tweaks: {e}"));
                 msg = format!("{msg}; click Apply Changes to re-apply your tweaks");
@@ -145,6 +208,9 @@ async fn run_client_op(ctx: Arc<jobs::JobCtx>, wow_dir: PathBuf, op: ClientOp) -
         }
     }
 
+    for key in ["client", "applyState", "pluginInventory", "pluginUpdates"] {
+        ctx.changed(key);
+    }
     let (fresh, _, _) = plan_for(&ctx, &wow_dir, false).await?;
     publish_plan(&ctx, fresh);
     Ok(msg)
@@ -174,4 +240,3 @@ pub fn client_update(app: AppHandle, state: State<AppState>) -> CmdResult<u64> {
 pub fn client_cancel(state: State<AppState>) {
     state.updater.cancel.store(true, Ordering::SeqCst);
 }
-

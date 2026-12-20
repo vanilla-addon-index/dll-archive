@@ -22,10 +22,11 @@ namespace modelpool {
 
 constexpr int ADDONS = 64, NAME = 48;
 
-enum Reason { R_POOL_FULL, R_ADDON_CAP, R_NOT_IN_GAME, R_GROUND_FULL, R_BAD_SPEC, R_BAD_PATH, R_COUNT };
+enum Reason { R_POOL_FULL, R_ADDON_CAP, R_NOT_IN_GAME, R_GROUND_FULL, R_BAD_SPEC, R_BAD_PATH, R_NO_TEXTURE, R_COUNT };
 inline const char *reasonText(int r) {
     static const char *const k[R_COUNT] = {"pool full",          "addon cap", "not in game",
-                                           "ground shapes full", "bad spec",  "bad path"};
+                                           "ground shapes full", "bad spec",  "bad path",
+                                           "no texture"};
     return r >= 0 && r < R_COUNT ? k[r] : "?";
 }
 

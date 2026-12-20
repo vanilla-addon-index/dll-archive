@@ -4,7 +4,7 @@
     By allfox, and the thankful community
 ]] --
 UnitXP_SP3_Addon = nil; -- The SavedVariable of versions before the UXP_ CVars, read once to move its settings into them
-UnitXP_SP3_Icon = nil; -- The minimap button's LibDBIcon state, a SavedVariable
+UnitXP_SP3_Icon = nil; -- The minimap button's hide flag and position, a SavedVariable
 
 local function UnitXP_SP3_Print(msg)
     if not DEFAULT_CHAT_FRAME then
@@ -40,8 +40,6 @@ BINDING_NAME_UNITXPSP3TOGGLEPRIORITIZEMARKEDNAMEPLATE = T["Toggle Prioritize Mar
 
 local UNITXPSP3TOOLTIP = T["UnitXP SP3 is running"];
 
-local libIcon = LibStub("LibDBIcon-1.0");
-local libData = LibStub("LibDataBroker-1.1");
 local original_CombatText_AddMessage = nil;
 
 local function cvarOn(name)
@@ -227,7 +225,7 @@ local sections = {{
         end,
         set = function(on)
             UnitXP_SP3_Icon.hide = not on;
-            libIcon:Refresh("UnitXP SP3 icon", UnitXP_SP3_Icon);
+            UnitXP_SP3_RefreshMinimapButton();
         end
     }, {
         kind = "slider", key = "FPScap", cvar = "UXP_FPSCap", min = 0, max = 500, decimals = 0,
@@ -369,6 +367,10 @@ local sections = {{
         tip = T["The name of a Windows font"],
         detail = T["Press Enter to set it"]
     }, {
+        kind = "check", key = "spellIcons", cvar = "UXP_CombatTextSpellIcons", shown = combatTextShown,
+        label = T["Spell Icons"],
+        tip = T["Show the icon of the spell left of its damage"]
+    }, {
         kind = "check", key = "wowStyleCrit", cvar = "UXP_WowStyleCrit", shown = combatTextShown,
         label = T["WoW-style Crits"],
         tip = T["Crits grow, settle, and then float away"],
@@ -388,6 +390,11 @@ local sections = {{
         step = 10, shown = wowStyleCritShown,
         label = T["Crit Grow Time (ms)"],
         tip = T["How long a crit takes to grow"]
+    }, {
+        kind = "check", key = "schoolColors", cvar = "UXP_CombatTextSchoolColors",
+        label = T["Spell School Colors"],
+        tip = T["Color the damage of a spell by its school, for example orange for fire"],
+        detail = T["Physical damage keeps its color"]
     }}
 }, {
     title = T["Targeting"],
@@ -824,15 +831,7 @@ local function UnitXP_SP3_OnEvent()
             end
         end
 
-        local iconData = libData:NewDataObject("UnitXP SP3 icon data", {
-            OnClick = UnitXP_SP3_toggleFrame,
-            OnTooltipShow = function(tooltip)
-                tooltip:SetText(UNITXPSP3TOOLTIP);
-            end,
-            icon = "Interface\\Icons\\INV_Misc_Gem_Pearl_05"
-        });
-
-        libIcon:Register("UnitXP SP3 icon", iconData, UnitXP_SP3_Icon);
+        UnitXP_SP3_CreateMinimapButton(UnitXP_SP3_Icon, UnitXP_SP3_toggleFrame, UNITXPSP3TOOLTIP);
 
         return;
     end

@@ -119,6 +119,10 @@ inline std::vector<uint8_t> dRingModel(float front, float back, Rgba col) {
 struct MV {
     float x, y, z, u, v;
 };
+// 1.2 (an icon in a ground shape): its vertices are in the shape's mesh, told apart by their
+// v (the alpha ramp is the same all along v, so it is free); u is their alpha, as the others'.
+constexpr float ICON_V = -1.0f;
+inline bool iconVertex(const MV &v) { return v.v < -0.5f; }
 struct Mesh {
     std::vector<MV> v;
     std::vector<uint16_t> t;
@@ -128,9 +132,30 @@ struct Mesh {
     uint32_t fillEnd = 0;
     uint32_t fillVerts = 0; // v[0, fillVerts) are the fill's vertices (not shared with the edges)
     float lift = 0.2f; // 1.1: draped: the vertices' height above their ground (DRAPE_LIFT, spec.lift)
+    // 1.2: where the icon's texture lies: s = is[0] x + is[1] y + is[2], t the same with it.
+    // From the position, so the vertices a cut adds need nothing of their own.
+    float is[3] = {0, 0, 0}, it[3] = {0, 0, 0};
 };
 
-inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *texture);
+// 1.2 (worldicon_core.h): a mesh that turns to the camera around (0, 0, pivot), moved up and
+// down by `bob` yards every periodMs. Its mesh stands across the x axis, as the client's
+// billboards do.
+struct Billboard {
+    float pivot = 0, half = 0.5f; // half: half the side of the square
+    float bob = 0;
+    uint32_t periodMs = 2000;
+    int keys = 33;
+};
+// 1.2: the icon of a ground shape: a second submesh (iconVertex) and batch in the same file,
+// with two textures multiplied: the alpha ramp (first coordinates) x the icon (second).
+// As the game's own two-texture batches (Lacerate_Cast_Base_Q.m2: blend 2, coordinates 0, 1).
+struct IconLayer {
+    const char *texture;
+    Vec tint;      // multiplies the icon's colours
+    bool additive; // else alpha blended
+};
+inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *texture, const Billboard *bb = nullptr,
+                                      const IconLayer *icon = nullptr);
 
 // 1.1: can the game draw a model file of this mesh? Its view needs triangles: WoW
 // allocates the per-batch array [CM2Shared + 0x150] only for a view with triangles
@@ -165,12 +190,47 @@ inline std::vector<uint8_t> shapeModel(const std::vector<Strip> &strips, Rgba co
     return meshModel(m, col, TEXTURE_PATH);
 }
 
-inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *texture) {
+// 1.2: the mesh's vertices and triangles with the icon's after the others (a merge cut mixes
+// them). *v, *t: where the icon's start. A shape with nothing but its icon gets one triangle of
+// no area, so that each of the two submeshes has some (fileSafe).
+inline Mesh iconLast(const Mesh &m, uint32_t *v, uint32_t *t) {
+    Mesh r;
+    r.v.reserve(m.v.size() + 1), r.t.reserve(m.t.size() + 3);
+    std::vector<uint16_t> at(m.v.size());
+    for (int icon = 0; icon < 2; icon++) {
+        if (icon) {
+            if (r.t.empty()) r.v.push_back(MV{}), r.t.assign(3, (uint16_t)(r.v.size() - 1));
+            *v = (uint32_t)r.v.size(), *t = (uint32_t)r.t.size();
+        }
+        for (size_t i = 0; i < m.v.size(); i++)
+            if (iconVertex(m.v[i]) == (icon != 0)) at[i] = (uint16_t)r.v.size(), r.v.push_back(m.v[i]);
+        for (size_t i = 0; i + 2 < m.t.size(); i += 3)
+            if (iconVertex(m.v[m.t[i]]) == (icon != 0))
+                for (int k = 0; k < 3; k++) r.t.push_back(at[m.t[i + k]]);
+    }
+    return r;
+}
+
+inline std::vector<uint8_t> meshModel(const Mesh &given, Rgba col, const char *texture, const Billboard *bb,
+                                      const IconLayer *icon) {
+    uint32_t iconV = 0, iconT = 0;
+    Mesh sorted;
+    if (icon) {
+        sorted = iconLast(given, &iconV, &iconT);
+        // Nothing of the icon left (all cut), or no index left for the vertex iconLast adds: the shape alone.
+        if (iconT == sorted.t.size() || sorted.v.size() > 65535) return meshModel(given, col, texture, bb);
+    }
+    const Mesh &mesh = icon ? sorted : given;
     float r = 0.5f, zmin = -1.0f, zmax = 1.0f;
     for (const MV &p : mesh.v) {
         r = fmaxf(r, sqrtf(p.x * p.x + p.y * p.y));
         zmin = fminf(zmin, p.z);
         zmax = fmaxf(zmax, p.z);
+    }
+    if (bb) { // whatever way it is turned, at the top and the bottom of its movement
+        r = fmaxf(0.5f, bb->half * 1.4143f);
+        zmin = bb->pivot - r;
+        zmax = bb->pivot + r + bb->bob;
     }
     // 1.1: never a view without triangles (fileSafe): an empty mesh gets one triangle of
     // no area (nothing drawn). The meshes of shapes without merge always have triangles.
@@ -179,7 +239,7 @@ inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *te
         one.v = mesh.v;
         if (one.v.empty()) one.v.push_back(MV{});
         one.t.assign(3, 0);
-        return meshModel(one, col, texture);
+        return meshModel(one, col, texture, bb);
     }
     const int nv = (int)mesh.v.size(), nt = (int)mesh.t.size();
 
@@ -226,13 +286,36 @@ inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *te
     o = b.reserve(nplay * 4);
     b.arr(0x2C, nplay, o);
 
-    // One static bone at the origin (108 bytes).
+    // One static bone at the origin (108 bytes). A billboard has two: the first moves up and
+    // down on a global sequence, the second, its child, turns to the camera.
+    const int nbones = bb ? 2 : 1;
     b.align(4);
-    uint32_t bone = b.reserve(108);
-    b.put<int32_t>(bone + 0, -1);    // key bone: none
-    b.put<int16_t>(bone + 8, -1);    // parent: none
-    for (int t = 0; t < 3; t++) b.put<int16_t>(bone + 12 + 28 * t + 2, -1);
-    b.arr(0x34, 1, bone);
+    uint32_t bone = b.reserve(108 * nbones);
+    for (int i = 0; i < nbones; i++) {
+        const uint32_t bo = bone + 108 * i;
+        b.put<int32_t>(bo + 0, -1);             // key bone: none
+        b.put<int16_t>(bo + 8, (int16_t)(i - 1)); // parent: none, or the first
+        for (int t = 0; t < 3; t++) b.put<int16_t>(bo + 12 + 28 * t + 2, -1);
+        if (bb) b.put<float>(bo + 104, bb->pivot);
+    }
+    b.arr(0x34, nbones, bone);
+    if (bb) b.put<uint32_t>(bone + 108 + 4, 0x8); // spherical billboard
+    if (bb && bb->bob > 0 && bb->keys >= 3) {
+        b.put<uint32_t>(bone + 4, 0x200); // transformed
+        o = b.add<uint32_t>(bb->periodMs);
+        b.arr(0x14, 1, o); // global sequences
+        const uint32_t track = bone + 12;
+        b.put<uint16_t>(track, 1);    // linear
+        b.put<int16_t>(track + 2, 0); // global sequence 0
+        const uint32_t ts = b.reserve(4 * bb->keys), val = b.reserve(12 * bb->keys);
+        for (int i = 0; i < bb->keys; i++) {
+            const float u = (float)i / (float)(bb->keys - 1);
+            b.put<uint32_t>(ts + 4 * i, (uint32_t)(u * (float)bb->periodMs + 0.5f));
+            b.put<float>(val + 12 * i + 8, bb->bob * 0.5f * (1.0f - cosf(6.28318530718f * u)));
+        }
+        b.arr(track + 12, bb->keys, ts);
+        b.arr(track + 20, bb->keys, val);
+    }
 
     o = b.add<int16_t>(-1);          // key bone lookup
     b.arr(0x3C, 1, o);
@@ -247,9 +330,14 @@ inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *te
         b.put<float>(v + 4, p.y);
         b.put<float>(v + 8, p.z);
         b.put<uint8_t>(v + 12, 255);              // bone weight 0
-        b.put<float>(v + 28, 1.0f);               // normal z
+        if (bb) b.put<uint8_t>(v + 16, 1);        // the second bone
+        b.put<float>(v + (bb ? 20 : 28), 1.0f);   // normal z; x for a billboard
         b.put<float>(v + 32, p.u);
-        b.put<float>(v + 36, p.v);
+        b.put<float>(v + 36, iconVertex(p) ? 0.5f : p.v);
+        if (icon) {
+            b.put<float>(v + 40, given.is[0] * p.x + given.is[1] * p.y + given.is[2]);
+            b.put<float>(v + 44, given.it[0] * p.x + given.it[1] * p.y + given.it[2]);
+        }
     }
     b.arr(0x44, nv, verts);
 
@@ -266,35 +354,71 @@ inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *te
     o = b.reserve(nv * 4);           // bone indices per vertex: all bone 0
     b.arr(view + 16, nv, o);
     b.align(4);
-    uint32_t sub = b.reserve(32);    // one submesh
-    b.put<uint16_t>(sub + 6, (uint16_t)nv);
-    b.put<uint16_t>(sub + 10, (uint16_t)nt);
+    const int nsub = icon ? 2 : 1;
+    uint32_t sub = b.reserve(32 * nsub); // one submesh
+    b.put<uint16_t>(sub + 6, (uint16_t)(icon ? iconV : nv));
+    b.put<uint16_t>(sub + 10, (uint16_t)(icon ? iconT : nt));
+    if (icon) {
+        const uint32_t s2 = sub + 32;
+        b.put<uint16_t>(s2 + 4, (uint16_t)iconV);
+        b.put<uint16_t>(s2 + 6, (uint16_t)(nv - iconV));
+        b.put<uint16_t>(s2 + 8, (uint16_t)iconT);
+        b.put<uint16_t>(s2 + 10, (uint16_t)(nt - iconT));
+        b.put<uint16_t>(s2 + 12, 1);
+        b.put<uint16_t>(s2 + 16, 1);
+    }
     b.put<uint16_t>(sub + 12, 1);    // bone count
     b.put<uint16_t>(sub + 16, 1);    // bone influences
-    b.arr(view + 24, 1, sub);
-    uint32_t batch = b.reserve(24);  // one batch (texture unit)
+    if (bb) {
+        b.put<uint16_t>(sub + 18, 1);          // centre bone
+        b.put<float>(sub + 28, bb->pivot);     // centre (the order of the transparent models)
+    }
+    b.arr(view + 24, nsub, sub);
+    uint32_t batch = b.reserve(24 * nsub); // one batch (texture unit)
     b.put<uint8_t>(batch + 0, 0x10); // static texture
     b.put<uint16_t>(batch + 8, 0);   // color 0
     b.put<uint16_t>(batch + 14, 1);  // texture count
-    b.arr(view + 32, 1, batch);
+    if (icon) {
+        const uint32_t b2 = batch + 24;
+        b.put<uint8_t>(b2 + 0, 0x10);
+        b.put<int8_t>(b2 + 1, 1);     // priority: over the shape
+        b.put<uint16_t>(b2 + 4, 1);   // submesh
+        b.put<uint16_t>(b2 + 6, 1);
+        b.put<uint16_t>(b2 + 8, 1);   // colour 1
+        b.put<uint16_t>(b2 + 10, 1);  // material 1
+        b.put<uint16_t>(b2 + 14, 2);  // two textures: lookups 1 and 2
+        b.put<uint16_t>(b2 + 16, 1);
+        b.put<uint16_t>(b2 + 18, 1);
+    }
+    b.arr(view + 32, nsub, batch);
     // view + 40: bone count max, 0 like the marker models
 
     // Colors: one, static.
     b.align(4);
-    uint32_t colors = b.reserve(56);
-    b.arr(0x54, 1, colors);
+    uint32_t colors = b.reserve(56 * nsub);
+    b.arr(0x54, nsub, colors);
     Vec rgb = {col.r, col.g, col.b};
     staticTrack(b, colors, rgb);
     staticTrack(b, colors + 28, (int16_t)(col.a * 32767.0f));
+    if (icon) {
+        staticTrack(b, colors + 56, icon->tint);
+        staticTrack(b, colors + 56 + 28, (int16_t)0x7FFF);
+    }
 
     // Texture.
     b.align(4);
-    uint32_t tex = b.reserve(16);
+    uint32_t tex = b.reserve(16 * nsub);
     size_t plen = strlen(texture) + 1;
     o = b.reserve((uint32_t)plen);
     memcpy(&b.d[o], texture, plen);
     b.arr(tex + 8, (uint32_t)plen, o);
-    b.arr(0x5C, 1, tex);
+    if (icon) {
+        plen = strlen(icon->texture) + 1;
+        o = b.reserve((uint32_t)plen);
+        memcpy(&b.d[o], icon->texture, plen);
+        b.arr(tex + 16 + 8, (uint32_t)plen, o);
+    }
+    b.arr(0x5C, nsub, tex);
 
     // Transparency: one, opaque.
     b.align(4);
@@ -306,17 +430,23 @@ inline std::vector<uint8_t> meshModel(const Mesh &mesh, Rgba col, const char *te
     b.arr(0x7C, 1, o);
     o = b.add<uint16_t>(0x17);       // material: unlit, unfogged, two-sided, no depth write
     b.add<uint16_t>(2);              //           alpha blend
-    b.arr(0x84, 1, o);
-    o = b.add<int16_t>(0);           // bone lookup
+    if (icon) b.add<uint16_t>(0x17), b.add<uint16_t>(icon->additive ? 4 : 2);
+    b.arr(0x84, nsub, o);
+    o = b.add<int16_t>(bb ? 1 : 0);  // bone lookup
     b.arr(0x8C, 1, o);
+    const int nlk = icon ? 3 : 1;    // the icon's batch: lookups 1 and 2 = textures and coordinates 0 and 1
     o = b.add<int16_t>(0);           // texture lookup
-    b.arr(0x94, 1, o);
+    if (icon) b.add<int16_t>(0), b.add<int16_t>(1);
+    b.arr(0x94, nlk, o);
     o = b.add<int16_t>(0);           // texture unit lookup
-    b.arr(0x9C, 1, o);
+    if (icon) b.add<int16_t>(0), b.add<int16_t>(1);
+    b.arr(0x9C, nlk, o);
     o = b.add<int16_t>(0);           // transparency lookup
-    b.arr(0xA4, 1, o);
+    if (icon) b.add<int16_t>(0), b.add<int16_t>(0);
+    b.arr(0xA4, nlk, o);
     o = b.add<int16_t>(-1);          // UV animation lookup: none
-    b.arr(0xAC, 1, o);
+    if (icon) b.add<int16_t>(-1), b.add<int16_t>(-1);
+    b.arr(0xAC, nlk, o);
 
     for (int i = 0; i < 3; i++) {
         b.put<float>(0xB4 + 4 * i, bmin[i]);
@@ -433,6 +563,19 @@ struct ShapeSpec {
     // cone's or a rect's sides) down to fill fadeIn yards inside (contourDepth). Merged: from
     // its group's outline (shapemerge::fadeFill). 0: off (the fade from the point, as before).
     float fadeIn = 0;
+    // 1.2: a spell icon melted in the shape (addIcon). Not in the file name: shapepath::iconKey.
+    // icon: its texture, a game path ("": none; the other fields are then all 0). It lies in the
+    // largest circle the shape holds (iconCircle), iconSize times as large; its alpha, iconAlpha,
+    // falls to 0 over iconFade yards towards its own round edge and the shape's contour.
+    char icon[128] = {};
+    float iconSize = 0, iconAlpha = 0, iconFade = 0;
+    float iconTurn = 0;                   // degrees from the shape's +x to the icon's top
+    float iconR = 0, iconG = 0, iconB = 0; // multiplies its colours
+    bool iconAdd = false;                 // added to the ground's light, else blended over it
+    // Asked with the spec: the top away from the camera (iconTurn is then found at the spawn or
+    // the update, models.cpp), and turned by this much (degrees).
+    bool iconFace = false;
+    float iconRotation = 0;
 };
 
 // 1.1: CWorld::Intersect (0x672170) flags. The server's aggro line of sight (vmaps: WMO
@@ -1038,15 +1181,115 @@ inline Mesh buildShape(const ShapeSpec &s, float step, bool stripes, const Outli
     return m;
 }
 
+inline bool hasIcon(const ShapeSpec &s) { return s.icon[0] && s.iconAlpha > 0 && s.iconSize > 0; }
+
+// 1.2: the circle an icon goes in, centred on (*cx, 0) before spec.rot: the largest the shape
+// holds (a hole in the middle, or a line of sight cut, only hides part of it).
+inline void iconCircle(const ShapeSpec &s, float *cx, float *r) {
+    *cx = 0, *r = s.a;
+    if (s.kind == RECT) {
+        *cx = (s.a - s.b) / 2, *r = fminf(s.a + s.b, s.c) / 2;
+    } else if (s.kind == CONE) {
+        const float half = fminf(fmaxf(s.b, 1.0f), 360.0f) * 3.14159265359f / 360.0f;
+        if (half < 1.5708f) *r = s.a * sinf(half) / (1 + sinf(half)), *cx = s.a - *r;
+        else *cx = s.a / 2 * (3.14159265f - half) / 1.5708f, *r = s.a - *cx;
+    }
+}
+
+constexpr float ICON_CROP = 0.43f; // of the texture, from its middle: 0.5 would show the icons' dark border
+
+// 1.2: the icon over the finished flat mesh m of s: a round mesh of its own, rings around its
+// centre no further apart than `step` (the ground samples' spacing), three at least in the fade.
+// Its vertices and triangles go at the end of the fill's (draped, cut by the line of sight and by
+// a merge as the fill), the shape's own are not touched. Left out when the indices do not hold both.
+inline void addIcon(Mesh &m, const ShapeSpec &s, float step, const Outline *o) {
+    const float TAU = 6.28318530718f;
+    if (step <= 0) step = 1;
+    float cx, big;
+    iconCircle(s, &cx, &big);
+    const float R = big * s.iconSize, fade = fminf(fmaxf(s.iconFade, 0.05f), R);
+    const int in = clampi((int)ceilf((R - fade) / step - 1e-3f), R - fade > 0.01f ? 1 : 0, 64);
+    const int out = clampi((int)ceilf(fade / step - 1e-3f), 3, 64);
+    const int nr = in + out, na = clampi((int)ceilf(TAU * R / (1.15f * step)), 24, 128);
+    auto radius = [&](int k) {
+        return k <= in && in ? (R - fade) * (float)k / (float)in : R - fade + fade * (float)(k - in) / (float)out;
+    };
+    auto smooth = [](float t) { t = clamp01(t); return t * t * (3 - 2 * t); };
+    // A vertex past the contour is brought back on it, straight towards the icon's centre: nothing
+    // drawn outside, and no ground asked for there. With that centre itself past it (a line of
+    // sight cut): its triangles are left out instead (their visible corners are faint).
+    auto past = [&](float x, float y) {
+        return contourDepth(s.kind, s.a, s.kind == CIRCLE ? 0 : s.b, s.kind == CONE ? 0 : s.c, o, x, y) < EDGE * 0.5f;
+    };
+    const bool lost = past(cx, 0);
+    const float GONE = -1; // the u of a vertex left out
+    auto pull = [&](float &x, float &y) {
+        float lo = 0, hi = 1;
+        for (int i = 0; i < 8; i++) {
+            const float t = (lo + hi) / 2;
+            (past(cx + (x - cx) * t, y * t) ? hi : lo) = t;
+        }
+        x = cx + (x - cx) * lo, y *= lo;
+    };
+    const float none = alphaU(0.5f / 255.0f);
+    std::vector<MV> v; // the centre, then the rings
+    v.reserve((size_t)(1 + nr * na));
+    for (int k = 0; k <= nr; k++)
+        for (int i = 0; i < (k ? na : 1); i++) {
+            const float d = radius(k), a = TAU * (float)i / (float)na;
+            float x = cx + cosf(a) * d, y = sinf(a) * d;
+            const float inside = contourDepth(s.kind, s.a, s.b, s.c, o, x, y) - EDGE * 0.5f;
+            const bool out_of = inside < 0 && past(x, y);
+            if (out_of && !lost) pull(x, y);
+            v.push_back(MV{x, y, 0.0f, alphaU(s.iconAlpha * smooth(fminf(inside, R - d) / fade)), ICON_V});
+            if (out_of && lost) v.back().u = GONE;
+        }
+    std::vector<MV> nv;
+    std::vector<uint16_t> nt;
+    std::vector<int32_t> at(v.size(), -1);
+    const size_t first = m.fillVerts;
+    auto tri = [&](int a, int b, int c) {
+        if (v[a].u < none && v[b].u < none && v[c].u < none) return; // nothing to see
+        if (v[a].u < 0 || v[b].u < 0 || v[c].u < 0) return;          // GONE
+        for (int q : {a, b, c}) {
+            if (at[q] < 0) at[q] = (int32_t)(first + nv.size()), nv.push_back(v[q]);
+            nt.push_back((uint16_t)at[q]);
+        }
+    };
+    auto ring = [&](int k, int i) { return 1 + (k - 1) * na + i % na; };
+    for (int i = 0; i < na; i++) tri(0, ring(1, i), ring(1, i + 1));
+    for (int k = 1; k < nr; k++)
+        for (int i = 0; i < na; i++) {
+            tri(ring(k, i), ring(k + 1, i + 1), ring(k + 1, i));
+            tri(ring(k, i), ring(k, i + 1), ring(k + 1, i + 1));
+        }
+    if (nt.empty() || m.v.size() + nv.size() > 65534) return;
+    const float rot = s.rot * TAU / 360.0f, rc = cosf(rot), rs = sinf(rot);
+    for (MV &p : nv) {
+        const float x = rc * p.x - rs * p.y, y = rs * p.x + rc * p.y;
+        p.x = x, p.y = y, p.z = LIFT;
+    }
+    const uint16_t n = (uint16_t)nv.size();
+    for (uint16_t &q : m.t)
+        if (q >= first) q = (uint16_t)(q + n);
+    m.v.insert(m.v.begin() + (ptrdiff_t)first, nv.begin(), nv.end());
+    m.t.insert(m.t.begin() + (ptrdiff_t)m.fillEnd, nt.begin(), nt.end());
+    m.fillVerts += n, m.fillEnd += (uint32_t)nt.size();
+    // The texture: its top (t = 0) along (ux, uy), its right edge to the right of it.
+    const float turn = rot + s.iconTurn * TAU / 360.0f, ux = cosf(turn), uy = sinf(turn), k = ICON_CROP / R;
+    const float mx = rc * cx, my = rs * cx;
+    m.is[0] = k * uy, m.is[1] = -k * ux, m.is[2] = 0.5f - m.is[0] * mx - m.is[1] * my;
+    m.it[0] = -k * ux, m.it[1] = -k * uy, m.it[2] = 0.5f - m.it[0] * mx - m.it[1] * my;
+}
+
 // The flat mesh (z = 0). step > 0: no sample spacing larger than step (for draping).
 // 0.9.63: stripes that need more than the 65535 vertices a mesh may have are left out
 // (the shape is drawn with a plain fill) rather than failing.
 inline Mesh shapeMesh(const ShapeSpec &s, float step, const Outline *o = nullptr) {
-    if (hasStripes(s)) {
-        Mesh m = buildShape(s, step, true, o);
-        if (!m.full) return m;
-    }
-    return buildShape(s, step, false, o);
+    Mesh m = buildShape(s, step, hasStripes(s), o);
+    if (m.full && hasStripes(s)) m = buildShape(s, step, false, o);
+    if (hasIcon(s)) addIcon(m, s, step, o); // 1.2
+    return m;
 }
 
 inline float liftOf(const ShapeSpec &s) { return s.lift > 0 ? s.lift : DRAPE_LIFT; }
@@ -1148,7 +1391,13 @@ inline GroundGrid sampleGround(const Mesh &m, float step, float wx, float wy, fl
         need[iy * g.nx + ix] = need[iy * g.nx + ix + 1] = 1;
         need[(iy + 1) * g.nx + ix] = need[(iy + 1) * g.nx + ix + 1] = 1;
     };
-    for (const MV &v : m.v) mark(v.x, v.y);
+    // 1.2: the icon's own cells wait for pass 3: the shape's are probed in the same
+    // order as without an icon, so an icon never changes the outline (next to a wall or a
+    // trunk, a cell's height depends on the neighbour it is reached from).
+    bool icon = false;
+    for (const MV &v : m.v)
+        if (iconVertex(v)) icon = true;
+        else mark(v.x, v.y);
     int sx = clampi((int)floorf(-g.x0 / step + 0.5f), 0, g.nx - 1), sy = clampi((int)floorf(-g.y0 / step + 0.5f), 0, g.ny - 1);
     // The line out to the first cell the vertices need, then the shape's point's own cells
     // (DrapeHeights::centre), joined to the line where it starts.
@@ -1166,9 +1415,16 @@ inline GroundGrid sampleGround(const Mesh &m, float step, float wx, float wy, fl
     const int nb[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     // Outward from the probed cells. Pass 1 stays on the needed cells and the line;
     // pass 2 (needed cells not joined to the others, as dashes apart) goes through any
-    // cell, and stops once every needed cell has its height.
-    for (int pass = 0; pass < 2 && left > 0; pass++) {
-        if (pass == 1) {
+    // cell, and stops once every needed cell has its height. Pass 3: the same for the icon.
+    for (int pass = 0; pass < (icon ? 3 : 2); pass++) {
+        if (pass == 2) {
+            for (const MV &v : m.v)
+                if (iconVertex(v)) mark(v.x, v.y);
+            left = 0;
+            for (int i = 0; i < g.nx * g.ny; i++) left += need[i] && !done[i];
+        }
+        if (left <= 0) continue;
+        if (pass >= 1) {
             queue.clear();
             for (int i = 0; i < g.nx * g.ny; i++)
                 if (done[i]) queue.push_back(i);
@@ -1218,6 +1474,10 @@ inline Mesh drapeMeshEdges(Mesh m, float step, float wx, float wy, float wz, flo
         float x = c * v.x - sn * v.y, y = sn * v.x + c * v.y;
         v.x = x, v.y = y;
     }
+    for (float *q : {m.is, m.it}) { // 1.2: the icon's texture turns with the mesh
+        const float a = c * q[0] - sn * q[1], b = sn * q[0] + c * q[1];
+        q[0] = a, q[1] = b;
+    }
     GroundGrid g = sampleGround(m, step, wx, wy, wz, ray);
     const float up = 1.5f + 1.2f * step, jump = 1.0f + 1.0f * step; // as sampleGround
     float lo = 1e30f, hi = -1e30f;
@@ -1257,7 +1517,8 @@ inline Mesh drapeMesh(Mesh m, float step, float wx, float wy, float wz, float fa
 }
 
 inline std::vector<uint8_t> drapedFile(const ShapeSpec &s, const Mesh &draped) {
-    return onTop(meshModel(draped, {s.r, s.g, s.bl, 1.0f}, FILL_TEXTURE_PATH), s.top);
+    const IconLayer icon = {s.icon, {s.iconR, s.iconG, s.iconB}, s.iconAdd}; // 1.2
+    return onTop(meshModel(draped, {s.r, s.g, s.bl, 1.0f}, FILL_TEXTURE_PATH, nullptr, hasIcon(s) ? &icon : nullptr), s.top);
 }
 
 // 0.9.64: the vertex heights of a draped mesh, to 1/20 yard. Two fits of one spec with

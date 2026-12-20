@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, CloudDownload, RefreshCw, ShieldCheck, Square, Terminal } from 'lucide-react';
+import { Copy, ChevronRight, CloudDownload, RefreshCw, ShieldCheck, Square, Terminal } from 'lucide-react';
 import { api, errorText, formatBytes, type ClientPlan, type FileReport } from '../lib/ipc';
 import { useClientLog, useClientProgress } from '../lib/client';
 import { useJobs } from '../lib/jobs';
@@ -99,7 +99,9 @@ const statusLine = (plan: ClientPlan | null | undefined): [string, string] => {
 export const GameUpdatesPage = () => {
 	const { settings } = useSettings();
 	const plan = useQuery({ queryKey: ['clientUpdate'], queryFn: api.clientStatus });
-	const job = useJobs().find(j => CLIENT_JOBS.includes(j.label) && j.status === 'running');
+	const jobs = useJobs();
+	const busy = jobs.some(j => j.status === 'running');
+	const job = jobs.find(j => CLIENT_JOBS.includes(j.label) && j.status === 'running');
 	const progress = useClientProgress();
 	const log = useClientLog();
 	const consoleRef = useRef<HTMLDivElement>(null);
@@ -166,7 +168,7 @@ export const GameUpdatesPage = () => {
 					) : null}
 				</div>
 
-				<div className="mt-5 flex gap-2">
+				<fieldset disabled={busy && !job} className="mt-5 flex gap-2">
 					{job ? (
 						<Button icon={Square} onClick={() => run(api.clientCancel)} className="h-10 px-5">
 							Cancel
@@ -188,7 +190,7 @@ export const GameUpdatesPage = () => {
 							</Button>
 						</>
 					)}
-				</div>
+				</fieldset>
 			</div>
 
 			{p && (
@@ -231,7 +233,12 @@ export const GameUpdatesPage = () => {
 				</Panel>
 			)}
 
-			<Panel icon={Terminal} title="Activity" className={cn('text-left', !p && 'mt-8')}>
+			<Panel icon={Terminal} title="Diagnostics" actions={<Button size="sm" icon={Copy} disabled={!log.length} onClick={async () => {
+				try {
+					await navigator.clipboard.writeText(log.map(l => [l.time, l.level, l.text].join(' ')).join('\n'));
+					toast.success('Diagnostics copied');
+				} catch { toast.error('Clipboard unavailable. Select and copy the log manually.'); }
+			}}>Copy to Clipboard</Button>} className={cn('text-left', !p && 'mt-8')}>
 				<div ref={consoleRef} className="h-44 overflow-y-auto bg-black/30 px-4 py-3 font-mono text-[11px] leading-relaxed select-text">
 					{log.length === 0 ? (
 						<span className="text-subtle">No activity yet.</span>

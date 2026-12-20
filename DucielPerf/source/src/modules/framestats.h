@@ -255,6 +255,9 @@ enum Counter {
     // 1.0: no hook of its own (perf_eventcoalesce.cpp). calls = unit / bag events dropped (coalesce_*),
     // bytes = end-of-frame dispatches, time = those dispatches (the Lua handlers they ran).
     EVENT_COALESCED,
+    // 1.2: no hook of its own (perf_ptrcheck.cpp, np_ptrcheck): nampower's pointer checks.
+    NP_PTR_CHECK,    // nampower's VirtualQuery calls and their time, answered here or not
+    NP_PTR_FAST,     // calls = those answered without VirtualQuery; no time
     COUNTER_COUNT
 };
 
@@ -377,6 +380,9 @@ uint32_t reportCount();
 // sampled every sample_ms from half the threshold, polled every ms. 0 = back to the normal mode.
 void setBench(uint32_t threshold_ms, uint32_t sample_ms);
 void captureMainThread(); // called once on the main thread
+// 1.2: what the main thread is at (a replay's last step, netrec.cpp), quoted in the reports
+// written during a freeze; "" for nothing. Main thread.
+void setNote(const char *text);
 // Module table and address names (also used by guidstats).
 void refreshModuleTable();
 bool isModuleAddress(uint32_t a);
@@ -414,5 +420,8 @@ void uiClassTotals(int64_t ticks[UI_CLASSES], uint32_t calls[UI_CLASSES], int64_
 void logPacketStats(const char *when);
 // The opcodes of g_slow_ops, most time first ("SMSG_X (0x0A9) 12.3 ms/4, ..."); "" when none.
 void formatSlowOps(char *out, size_t n);
+// 1.2: the counters of the frame still running, as they are (no lock; for the reports written
+// during a freeze, from the watchdog's thread: the main thread may be changing one of them).
+void currentFrame(Frame &f, packetstats::FrameOps &ops);
 
 } // namespace fstats

@@ -32,7 +32,7 @@ namespace netrec_list {
 
 constexpr int MAX = 100;               // the newest recordings listed (by name: the date)
 constexpr DWORD RESCAN_MS = 30000;     // a file read less than this ago is not read again
-constexpr uint32_t INDEX_VERSION = 1;  // + 1 when FileInfo or scanFile changes
+constexpr uint32_t INDEX_VERSION = 2;  // + 1 when FileInfo or scanFile changes
 constexpr const char *INDEX_NAME = "list.cache";
 
 enum State : uint8_t {

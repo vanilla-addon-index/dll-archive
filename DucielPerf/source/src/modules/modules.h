@@ -67,6 +67,13 @@ bool hangFixActive();    // text freeze fixes (texthang_core.h)
 bool texGuardActive(); // textures larger than the game's shared decode buffer (texbuf_core.h)
 } // namespace fixes
 
+namespace itemqueue {
+// Guard of the deferred item queue of OctoWoW's WoW.exe (itemqueue_core.h): no setting, inactive
+// on another WoW.exe.
+bool install();
+void remove();
+} // namespace itemqueue
+
 namespace glyphcache {
 // Glyph cache pages 256x1024 instead of 256x256 (byte patches at DLL load,
 // before the game creates any page; see glyphcache_core.h).
@@ -95,7 +102,18 @@ void remove();
 const EmbeddedFile *findGeneratedFile(const char *path); // Spells\DPRing*, else nullptr
 // Target selection circle size: 0 = game's (model size), 1 = combat reach, 2 = bounding radius.
 extern volatile int g_hitbox_circle;
+// 1.2: that circle with a tip where the unit looks (setting circle_facing).
+extern volatile bool g_circle_facing; // set directly at startup
+void setCircleFacing(bool on);        // main thread; makes the texture too
 // 0.9.58: most of the model pool one addon may hold, percent (0 = no cap); setting models_addon_cap.
 void setAddonCap(int pct);
 int addonCap();
 } // namespace models
+
+namespace areacb {
+// 1.3: spell areas told to addons as they come and go (DP_SetAreaCallback). Part of the
+// models module; hooks nothing until an addon subscribes.
+void registerLua();
+void onNewLuaState();  // the subscribers went with the old one
+void onWorldCleanup(); // map change, logout
+} // namespace areacb

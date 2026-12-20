@@ -67,6 +67,26 @@ static void units() {
     check("module+offset", _stricmp(g_buf, "kernel32.dll+1234") == 0);
     Modules wow = {};
     wow.n = 1, wow.m[0] = {0x400000, 0xD2B000, 0, "WoW.exe"};
+    // 1.2: the printf subset of the freeze reports, against the C library's.
+    {
+        char want[256], got[256];
+        bool ok = true;
+#define SAME(...)                                                                                                     \
+    do {                                                                                                              \
+        snprintf(want, sizeof want, __VA_ARGS__);                                                                     \
+        crashsafe::format(got, sizeof got, __VA_ARGS__);                                                              \
+        if (strcmp(want, got) != 0) printf("    want [%s] got [%s]\n", want, got), ok = false;                        \
+    } while (0)
+        SAME("%s+0x%X %d%%", "WoW.exe", 0x1234u, -7);
+        SAME("%.0f ms, %.1f s, %.3f, %.1f", 4000.4, 59.96, 0.0625001, -1.25001);
+        SAME("%5.1f%% %6.2f|%3u|%08X|%02u", 4.25001, 123.456, 7u, 0xBEEFu, 5u);
+        SAME("pid %lu  %s %.5s %c", 15172ul, "Name", "truncated", 'x');
+        SAME("%u %d", 4294967295u, -2147483647);
+        check("format: same text as snprintf", ok);
+        crashsafe::format(got, 8, "%s", "longer than that");
+        check("format: cut to the buffer, terminated", strlen(got) <= 7 && strncmp(got, "longer than that", strlen(got)) == 0);
+#undef SAME
+    }
     t = crashsafe::Text(g_buf, sizeof g_buf);
     putAddr(t, wow, 0x4017C4), t.c('|'), putAddr(t, wow, 0x10);
     check("WoW.exe as a virtual address, no module", strcmp(g_buf, "WoW.exe 004017C4|00000010 (no module)") == 0);

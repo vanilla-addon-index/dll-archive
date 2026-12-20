@@ -70,7 +70,8 @@ static File recording(const char *character, int marks, size_t bytes) {
     File f;
     f.packet(1000000, SMSG_LOGIN_VERIFY_WORLD);
     f.note(1000000, NOTE_CHARACTER, character);
-    f.note(1000000, NOTE_ZONE, "Molten Core");
+    f.note(1000000, NOTE_ZONE, "Blackrock Mountain"); // the zone left, still given after the loading screen
+    f.note(1100000, NOTE_ZONE, "Molten Core");
     uint64_t us = 2000000;
     for (int i = 0; i < marks; i++) {
         f.mark(us, MARK_START, "Lucifron");
@@ -79,6 +80,7 @@ static File recording(const char *character, int marks, size_t bytes) {
         us += 1000000;
     }
     while (f.d.size() < bytes) f.packet(us += 1000, 0x0A9, 200);
+    f.note(us += 60000000, NOTE_ZONE, "Orgrimmar"); // ended outside the raid
     return f;
 }
 
@@ -212,6 +214,19 @@ static void testList() {
     c3->init(dir.c_str());
     c3->list(&items, nullptr);
     check("deleted: gone from the list and the index", n == 6 && !findItem(items, names[0]) && c3->indexEntries() == 6);
+
+    // An index of an earlier version (1: its zones are the last noted): ignored, read again.
+    FILE *ix = fopen((dir + netrec_list::INDEX_NAME).c_str(), "r+b");
+    uint32_t old = 1;
+    check("index opened", ix && fseek(ix, 4, SEEK_SET) == 0 && fwrite(&old, 4, 1, ix) == 1);
+    if (ix) fclose(ix);
+    auto *c5 = new netrec_list::Cache;
+    c5->init(dir.c_str());
+    c5->list(&items, nullptr);
+    check("old index: ignored, all read again", !c5->loadedIndex() && waitIdle(*c5) && c5->reads() == 6);
+    c5->list(&items, nullptr);
+    const Item *z = findItem(items, names[4]);
+    check("a raid recording ended outside: listed in the raid", z && strcmp(z->info.zone, "Molten Core") == 0);
 
     // A damaged index: ignored, the files read again.
     writeFile(dir + netrec_list::INDEX_NAME, std::vector<uint8_t>(40, 7));

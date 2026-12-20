@@ -2,7 +2,7 @@
 // Only loaded in dev when not running inside Tauri; never bundled into the app.
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { AddonEntry, CatalogEntry, ClientPlan, FileReport, MpqEntry, Settings } from './ipc';
+import type { ClientPlan, FileReport, MpqEntry, Settings } from './ipc';
 
 let settings: Settings = {
 	wowDir: 'G:\\Games\\WoW Private Server\\OctoWoW',
@@ -29,34 +29,13 @@ let settings: Settings = {
 		disableDep: false
 	},
 	plugins: {},
-	pluginSources: { 'SuperWoWhook.dll': 'Latest' },
 	customPlugins: { 'MyCustomHook.dll': true },
 	gameModsMeta: {},
-	trackedAddons: [],
-	ignoredAddons: [],
-	githubToken: '',
 	launchCommand: '',
-	pendingApply: false
+	pendingApply: false,
+	resetDxvk: false,
+	updatePlugins: []
 };
-
-const addon = (folder: string, title: string, version: string, author: string, notes: string, extra: Partial<AddonEntry> = {}): AddonEntry => ({
-	folder, title, version, author, notes, url: null, localSha: 'a1', remoteSha: null, updateAvailable: false, managed: false, missing: false, isGit: false, branch: null, ...extra
-});
-
-const gh = (repo: string) => ({ url: `https://github.com/${repo}`, managed: true });
-
-const ADDONS: AddonEntry[] = [
-	addon('AtlasLoot', 'AtlasLoot', '1.12.1', 'shaga', 'Loot browser for every dungeon and raid', { ...gh('shaga/AtlasLoot'), isGit: true }),
-	addon('aux-addon', 'aux', '', 'shirsig', 'Auction House replacement with advanced filtering and search', gh('shirsig/aux-addon-vanilla')),
-	addon('Bagnon', 'Bagnon', '1.0.4', 'Tuller', 'Single-window inventory display'),
-	addon('BigWigs', 'BigWigs', 'r20000', 'BigWigs Team', 'Boss mod with timers and warnings'),
-	addon('pfQuest', 'pfQuest', '7.0.1', 'shagu', 'Quest helper and database browser', { ...gh('shagu/pfQuest'), updateAvailable: true, remoteSha: 'b2' }),
-	addon('pfUI', 'pfUI', '5.4.3', 'shagu', 'A full UI replacement for the 1.12 client', gh('shagu/pfUI')),
-	addon('ShaguTweaks', 'ShaguTweaks', '1.9.0', 'shagu', 'Quality of life improvements without changing the look', { ...gh('shagu/ShaguTweaks'), updateAvailable: true, remoteSha: 'c3' }),
-	addon('SuperAPI', 'SuperAPI', '2.2', 'balake', 'Companion addon for SuperWoW'),
-	addon('WIM', 'WIM (WoW Instant Messenger)', '1.3.2', 'Pazza', 'Instant-messenger style whispers'),
-	addon('Questie', 'Questie', '', '', 'Managed by OctoWoW, but the files are missing from your drive.', { ...gh('AeroScripts/QuestieDev'), missing: true })
-];
 
 const MODS: MpqEntry[] = [
 	{ baseName: 'patch-Y.mpq', fileName: 'patch-Y.mpq', enabled: true, size: 734_003_200, title: 'HD Character Models', description: 'Modern high-resolution player and NPC models.' },
@@ -101,19 +80,6 @@ const LOG: [string, string][] = [
 	['warn', '4 file(s) to download · 3.3 GB']
 ];
 
-const cat = (name: string, owner: string, description: string, stars: number, git = `https://github.com/${owner}/${name}.git`): CatalogEntry => ({
-	name, owner, git, title: name, description, version: '1.0', author: owner, lastUpdated: '2026-09-01T00:00:00Z', stars
-});
-const CATALOG: CatalogEntry[] = [
-	cat('AtlasLoot', 'shaga', 'Loot browser for every dungeon and raid, including the custom OctoWoW instances', 12, 'https://github.com/shaga/AtlasLoot.git'),
-	cat('Bagshui', 'absir', 'Inventory addon with automatic sorting, categories and an item catalog', 48),
-	cat('BigWigs', 'pepopo978', 'Boss mod with timers and warnings for every raid encounter', 31),
-	cat('DoiteAuras', 'Player-Doite', 'Lightweight aura and cooldown tracker', 6),
-	cat('NotGrid', 'gnwl', 'Compact raid frames with healing and range indicators', 22),
-	cat('pfQuest', 'shagu', 'Quest helper and database browser', 210, 'https://github.com/shagu/pfQuest.git'),
-	cat('Questie', 'AeroScripts', 'Shows quests on the map and minimap', 98, 'https://github.com/AeroScripts/QuestieDev.git')
-];
-
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 let nextJob = 1;
 
@@ -144,9 +110,16 @@ mockIPC(
             case 'catalog_mod_toggle':
                 return;
             case 'check_plugin_updates':
-                return { installed: { 'SuperWoWhook.dll': '2.2' }, updates: {} };
+                await sleep(300);
+				return { unknown: [], latest: { 'ClassicAPI.dll': 'v1.9.11', 'nampower.dll': 'v5.1.0', 'SuperWoWhook.dll': '2.2' }, installed: { 'SuperWoWhook.dll': '2.2' }, updates: { 'nampower.dll': 'v5.1.0' } };
+			case 'apply_state':
+				return [null, false];
+			case 'restore_apply':
+				return settings;
+            case 'defender_removals':
+                return [];
             case 'get_plugin_inventory':
-                return { bundled: {}, installed: { 'nampower.dll': 'v5.0.0' } };
+                return { installed: { 'nampower.dll': 'v5.0.0' } };
             case 'get_settings':
 				return settings;
 			case 'save_settings':
@@ -155,16 +128,10 @@ mockIPC(
 			case 'validate_game_dir':
 				return { valid: true, hasWowExe: true, hasSuperwow: true, hasTweakedExe: true, hasDataDir: true, hasAddonsDir: true, message: 'Valid 1.12 client.' };
 			case 'get_plugin_catalog':
-				return (await import('./devCatalog')).CATALOG;
-			case 'get_plugin_latest_versions':
-				await sleep(300);
-				return { 'ClassicAPI.dll': 'v1.9.11', 'nampower.dll': 'v5.0.0', 'SuperWoWhook.dll': '2.2', 'UnitXP_SP3.dll': 'v69', 'VanillaHelpers.dll': 'v1.0.0' };
+				return (await import('./plugins.json')).default;
 			case 'scan_game_mods':
 				await sleep(80);
 				return MODS;
-			case 'scan_addons':
-				await sleep(120);
-				return ADDONS;
 			case 'client_status':
 				return plan;
 			case 'client_check': {
@@ -193,41 +160,28 @@ mockIPC(
 						await emit('job', { id, label: 'Updating game files', status: 'running', done, total, message: 'Downloading' });
 						await sleep(350);
 					}
+					await emit('job', { id, label: 'Updating game files', status: 'finished', done: 1, total: 1, message: 'Done' });
 				})();
 				return id;
 			}
 			case 'client_cancel':
 				return;
 			case 'apply_changes':
-				return fakeJob('Applying changes', ['Copying plugins', 'Writing dlls.txt', 'Patching WoW.exe'], 'Apply pipeline not implemented yet');
+				return fakeJob('Applying changes', ['Copying plugins', 'Writing dlls.txt', 'Patching WoW.exe']);
 			case 'get_platform':
 				return 'windows';
 			case 'mpq_set_enabled':
 			case 'mpq_delete':
 			case 'custom_dll_remove':
-			case 'addon_remove':
 				await sleep(60);
 				return;
 			case 'mpq_install':
 			case 'custom_dll_add':
 				return String((args as { path: string }).path).split(/[\\/]/).pop();
-			case 'addon_install': {
-				await sleep(900);
-				const url = (args as { url: string }).url;
-				return { folders: [url.replace(/\.git$/, '').split('/').pop()], url };
-			}
-			case 'addon_install_zip':
-				await sleep(500);
-				return ['FromZip'];
-			case 'addon_catalog':
-				await sleep(300);
-				return CATALOG;
-			case 'check_addon_updates':
-				return fakeJob('Checking addons for updates', ['Asking repositories for their latest commit']);
 			case 'gpu_info':
 				return { checked: true, device: { name: 'NVIDIA GeForce GTX 750 Ti', vendorId: 0x10de, major: 1, minor: 2 } };
 			case 'check_app_update':
-				return { current: '3.0.0', latest: 'v3.1.0', url: 'https://github.com/zmarotrix/OctoWoW-Manager/releases', newer: true };
+				return { current: '3.0.6', latest: 'v3.1.0', url: 'https://octowow.st/git/OEVG/OctoWoW-Manager/releases', newer: true };
 			case 'launch_game':
 				throw 'Launching is not implemented yet';
 			default:

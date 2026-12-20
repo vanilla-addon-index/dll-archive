@@ -52,6 +52,15 @@ impl JobCtx {
         self.emit(JobStatus::Running, done, total, message.into());
     }
 
+    pub fn transfer(&self, done: u64, total: u64, file: &str) {
+        let size = if total == 0 {
+            String::new()
+        } else {
+            format!(" / {}", crate::core::updater::human(total))
+        };
+        self.progress(done, total, format!("{file} · {}{size}", crate::core::updater::human(done)));
+    }
+
     pub fn app(&self) -> &AppHandle {
         &self.app
     }
@@ -64,7 +73,14 @@ impl JobCtx {
     fn emit(&self, status: JobStatus, done: u64, total: u64, message: String) {
         let _ = self.app.emit(
             JOB_EVENT,
-            JobEvent { id: self.id, label: self.label.clone(), status, done, total, message },
+            JobEvent {
+                id: self.id,
+                label: self.label.clone(),
+                status,
+                done,
+                total,
+                message,
+            },
         );
     }
 }

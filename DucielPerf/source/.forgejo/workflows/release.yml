@@ -1,0 +1,78 @@
+# Makes a release: checks, DLL build, tag vX.Y.Z, notes, ducielperf.dll (docs/release.md).
+# The publication starts copy-release.yml, which copies it to octowow.
+# Only by hand (Actions page or API), never on a push, a tag or a schedule.
+name: Make a release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, as in the source and the CHANGELOG (1.2 or 1.0.1)
+        required: true
+        type: string
+      mode:
+        description: dry-run (builds and checks, creates nothing), draft or publish
+        required: true
+        default: dry-run
+        type: choice
+        options: [dry-run, draft, publish]
+      commit:
+        description: Commit of main to release (empty = its last commit)
+        required: false
+        default: ''
+        type: string
+
+env:
+  VERSION: ${{ inputs.version }}
+  MODE: ${{ inputs.mode }}
+  COMMIT: ${{ inputs.commit }}
+  ZIG_VERSION: 0.16.0 # the version used on Windows (tools/zig): change both together
+  ZIG_SHA256: 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+
+jobs:
+  release:
+    runs-on: releases
+    env:
+      REF: ${{ github.ref }}
+      REF_SHA: ${{ github.sha }}
+      API: ${{ github.api_url }}
+      SERVER_URL: ${{ github.server_url }}
+      REPO: ${{ github.repository }}
+      GIT_DIR_PATH: repo
+      DLL: src/build/ducielperf.dll
+    steps:
+      - name: Get the repository
+        run: |
+          git clone -q --no-checkout "$SERVER_URL/$REPO.git" repo
+          git -C repo checkout -q "$REF_SHA"
+      - name: Check the request
+        id: check
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node repo/.forgejo/scripts/release.mjs check
+      - name: Get Zig
+        run: |
+          name=zig-x86_64-linux-$ZIG_VERSION
+          curl -sSfL --retry 3 -o zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/$name.tar.xz"
+          echo "$ZIG_SHA256  zig.tar.xz" | sha256sum -c
+          tar -xJf zig.tar.xz
+          mv "$name" zig
+      - name: Build ducielperf.dll
+        env:
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          git -C repo worktree add -q --detach "$PWD/src" "$SHA"
+          export PATH="$PWD/zig:$PATH" ZIG_GLOBAL_CACHE_DIR="$PWD/zig-cache"
+          export SOURCE_DATE_EPOCH=$(git -C src log -1 --format=%ct) # the DLL's timestamp: same commit, same file
+          bash src/build.sh > build.log 2>&1 || { tail -n 60 build.log; exit 1; }
+          tail -n 2 build.log
+          sha256sum "$DLL"
+      - name: Run the tests that need no Windows
+        run: |
+          export PATH="$PWD/zig:$PATH" ZIG_GLOBAL_CACHE_DIR="$PWD/zig-cache"
+          bash src/tests/run_tests.sh --native > tests.log 2>&1 || { tail -n 100 tests.log; exit 1; }
+          tail -n 3 tests.log
+      - name: Create the release
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node repo/.forgejo/scripts/release.mjs publish

@@ -6,12 +6,12 @@ a small subset of the stock glue files with three features; everything else in
 
 ## Features
 
-- **Saved-account login.** The login screen shows a scrollable list of
-  previously-used accounts with their last-used timestamp. Clicking a row fills
-  the account name and hides the password field; a login without a typed
-  password logs in using the credential stored in the Windows Credential
-  Manager. A "Change password" button reveals the field on demand when you
-  need to update a saved credential.
+- **Saved-account login.** The login screen shows a paged list of the
+  accounts that you saved on this realmlist, each with the date of its last
+  login. Click a row to fill in the
+  account name: the password field closes, and Login uses the saved
+  credentials. To type a new password for a saved account, click "Change
+  password". "Remove account" deletes the selected account from the list.
 - **Character reordering.** Hold on a character in the select screen for half
   a second to enter drag mode, then move it up or down. Hovering the selected
   character also shows up/down arrows, as in the modern client (art in `Art/`,
@@ -29,19 +29,25 @@ without the DLL:
   pre-filled through the stock `GetSavedAccountName` / `SetSavedAccountName`.
 - **Character select** works as usual, but the order is not saved.
 
-### Saved login — Windows Credential Manager
+### Saved login — C_Login
 
-Passwords never live in Lua or in `WTF/`. They go straight from the password
-field into the OS credential vault, and login submits are dispatched from C so
-the plaintext never crosses back.
+The password does not go into Lua or `WTF/`. The login button gives
+`C_Login.Login` the password edit box itself. ClassicAPI reads the password
+in C and then empties the edit box.
+
+An account is saved when a login with a typed password succeeds and
+"Remember account name" is checked. ClassicAPI saves the hash that the login
+server accepts, not the password, in the Windows Credential Manager. A
+failed login saves nothing.
 
 | Binding | Purpose |
 |---|---|
-| `SaveAccount(name, password)` | Writes a credential-vault entry. Called when the user types a password (either a first-time save or a "Change password" update). |
-| `LoginWithSavedAccount(name)` | C-side dispatch of the login using the vault password for `name`. |
-| `GetSavedAccounts()` | Returns `{ {name=…, lastUsed=epochSeconds}, … }` — `lastUsed` is the Windows `LastWritten` timestamp on the vault entry, auto-refreshed by `LoginWithSavedAccount`. |
-| `DeleteAccount(name)` | Removes a vault entry (backs the "Remove account" button). |
-| `GetSavedAccountName()` / `SetSavedAccountName(name)` | Persists just the *last-used* account name (via `SavedVariables`) so the same row is pre-selected on next launch. No password, no character map — those were dropped alongside the plaintext store. |
+| `C_Login.Login(name, AccountLoginPasswordEdit)` | Logs in with a typed password. |
+| `C_Login.CachedLogin(name)` | Logs in with the saved credentials of `name`. |
+| `C_Login.GetCachedCredentials()` | Returns the saved account names on this realmlist, upper case and sorted. |
+| `C_Login.GetLastLoginTime(name)` | Returns when `name` last logged in (seconds since 1970), or nil. Shown as the "Last logged in" line. |
+| `C_Login.DeleteCachedCredentials(name)` | Deletes the saved credentials of `name` (the "Remove account" button). |
+| `GetSavedAccountName()` / `SetSavedAccountName(name)` | The stock "Remember account name" value. The login screen fills it in at startup, and it decides if a login gets saved. |
 
 ### Character sort order — per-realm WTF persistence
 

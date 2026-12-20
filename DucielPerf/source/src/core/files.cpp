@@ -11,6 +11,8 @@
 // Fake file contexts are tagged: type==0, handle(+0x04)==NULL, data(+0x30)!=0.
 #include "files.h"
 
+#include "addoncase.h"
+
 #include <string.h>
 
 #include "../modules/framestats.h"
@@ -231,6 +233,7 @@ static void hideAddonFromList(const char *name) {
 }
 
 static void __fastcall setupAddonsDetour(uint32_t mgr) {
+    addoncase::scanBegin(); // forget the folder names corrected for the last list
     o_setupAddons(mgr);
     for (size_t i = 0; i < g_embedded_addon_count; i++) {
         const EmbeddedAddon &a = g_embedded_addons[i];

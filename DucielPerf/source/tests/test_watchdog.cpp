@@ -111,6 +111,7 @@ namespace fstats {
 extern volatile bool g_test_in_combat, g_test_in_world;
 extern volatile uint32_t g_test_grace_ms, g_test_load_timeout_ms;
 extern volatile uint32_t g_test_game_L; // the client's lua_State* (0x00CEEF74)
+extern gc::CollectFn g_test_collect;    // the client's luaC_collectgarbage (gcload's final collection)
 const Frame &testLastFrame();
 bool testWrReturn(uintptr_t site, uint32_t models);
 void testMergeBegin(int threshold);
@@ -121,6 +122,15 @@ void testMergeEnd();
 // The watchdog notes its reports in the session info log (0.9.26): not part of this test.
 namespace infolog {
 void event(const char *, ...) {}
+void openDirect() {}
+static char g_direct_text[1024];
+static volatile int g_direct_lines;
+void direct(const char *text) {
+    uint32_t i = 0;
+    for (; text[i] && i < sizeof g_direct_text - 1; i++) g_direct_text[i] = text[i];
+    g_direct_text[i] = 0;
+    g_direct_lines = g_direct_lines + 1;
+}
 const char *characterName() { return "Testchar"; }
 } // namespace infolog
 namespace fstats {
@@ -256,14 +266,14 @@ int main() {
     check("existing counter names unchanged, same order", same);
     static const char *const ui_names[] = {"uiUpdate", "uiOnUpdate",    "uiLayout", "uiResize",
                                            "uiLayoutQueue", "uiRender", "uiBatch"};
-    bool ui = fstats::COUNTER_COUNT == 193;
+    bool ui = fstats::COUNTER_COUNT == 195;
     for (int i = 0; i < 7 && ui; i++) ui &= strcmp(fstats::k_counter_names[9 + i], ui_names[i]) == 0;
     check("UI counters uiUpdate .. uiBatch after gc", ui);
     check("0.9.44 counter diskCheck after gpuFrame", strcmp(fstats::k_counter_names[fstats::DISK_CHECK], "diskCheck") == 0 &&
                                                      strcmp(fstats::k_counter_names[fstats::DISK_CHECK - 1], "gpuFrame") == 0 &&
                                                      strcmp(fstats::k_counter_names[fstats::DISK_CHECK - 2], "rosterCoalesced") == 0);
     check("0.9.64 counters wuModels, groundFit, modelCreate after diskCheck",
-          fstats::MODEL_CREATE == fstats::COUNTER_COUNT - 105 && fstats::DISK_CHECK == fstats::COUNTER_COUNT - 108 &&
+          fstats::MODEL_CREATE == fstats::COUNTER_COUNT - 107 && fstats::DISK_CHECK == fstats::COUNTER_COUNT - 110 &&
               strcmp(fstats::k_counter_names[fstats::WU_MODELS], "wuModels") == 0 &&
               strcmp(fstats::k_counter_names[fstats::GROUND_FIT], "groundFit") == 0 &&
               strcmp(fstats::k_counter_names[fstats::MODEL_CREATE], "modelCreate") == 0);
@@ -284,14 +294,14 @@ int main() {
               strcmp(fstats::k_counter_names[fstats::M2_EFFECTS], "m2Effects") == 0 &&
               strcmp(fstats::k_counter_names[fstats::M2_JOBWAIT], "m2JobWait") == 0);
     static const char *const world_names[] = {"worldRender", "worldUpdate", "chatBubbles", "uiDraw", "present"};
-    bool world = fstats::COUNTER_COUNT == 193;
+    bool world = fstats::COUNTER_COUNT == 195;
     for (int i = 0; i < 5 && world; i++) world &= strcmp(fstats::k_counter_names[16 + i], world_names[i]) == 0;
     check("0.9.6 counters worldRender .. present after uiBatch", world);
     check("enum order matches the names",
           fstats::WORLD_RENDER == 16 && fstats::WORLD_UPDATE == 17 && fstats::CHAT_BUBBLES == 18 &&
               fstats::UI_DRAW == 19 && fstats::PRESENT == 20);
     static const char *const ft_names[] = {"ftPass", "ftUpdate", "ftRender", "ftSpawn", "ftRebuild", "ftLive"};
-    bool ft = fstats::COUNTER_COUNT == 193 && fstats::FT_PASS == 21 && fstats::FT_LIVE == 26;
+    bool ft = fstats::COUNTER_COUNT == 195 && fstats::FT_PASS == 21 && fstats::FT_LIVE == 26;
     for (int i = 0; i < 6 && ft; i++) ft &= strcmp(fstats::k_counter_names[21 + i], ft_names[i]) == 0;
     check("0.9.11 counters ftPass .. ftLive after present", ft);
     static const char *const ft2_names[] = {"ftScale", "ftAlpha", "ftProject", "ftMove", "ftLookup", "ftCapped"};
@@ -316,7 +326,7 @@ int main() {
     static const char *const wm_names[] = {"wmCamera", "wmLight", "wmUpdate", "wmAreas", "wmAreaWait",
                                            "wmChunkCreate", "wmWmoGroups", "wmWmoLoad", "wmPass1", "wmPass2",
                                            "wmPass3", "wmPass4", "wmTail", "wrDoodadsWmo"};
-    bool wm = fstats::WM_CAMERA == 63 && fstats::WR_DOODADS_WMO == 76 && fstats::COUNTER_COUNT == 193;
+    bool wm = fstats::WM_CAMERA == 63 && fstats::WR_DOODADS_WMO == 76 && fstats::COUNTER_COUNT == 195;
     for (int i = 0; i < 14 && wm; i++) wm &= strcmp(fstats::k_counter_names[63 + i], wm_names[i]) == 0;
     check("0.9.19 counters wmCamera .. wrDoodadsWmo after wuOther", wm);
     static const char *const wm2_names[] = {"wmChunks", "wmChunkSort", "wmChunkWmo", "wmChunkLiquid", "wmTailParticles",
@@ -325,7 +335,7 @@ int main() {
     for (int i = 0; i < 6 && wm2; i++) wm2 &= strcmp(fstats::k_counter_names[77 + i], wm2_names[i]) == 0;
     check("0.9.20 counters wmChunks .. wrDoodadShadow after wrDoodadsWmo", wm2);
     check("P26 counters capiWalk .. capiGroups after mwDraw, before eventCoalesced",
-          fstats::CAPI_WALK == fstats::MW_DRAW + 1 && fstats::CAPI_GROUPS == fstats::COUNTER_COUNT - 2 &&
+          fstats::CAPI_WALK == fstats::MW_DRAW + 1 && fstats::CAPI_GROUPS == fstats::COUNTER_COUNT - 4 &&
               strcmp(fstats::k_counter_names[fstats::CAPI_WALK], "capiWalk") == 0 &&
               strcmp(fstats::k_counter_names[fstats::CAPI_HITS], "capiHits") == 0 &&
               strcmp(fstats::k_counter_names[fstats::CAPI_MAP], "capiMap") == 0 &&
@@ -343,9 +353,13 @@ int main() {
           fstats::MW_DRAW == fstats::CAPI_WALK - 1 && fstats::MW_QUERY == fstats::MW_DRAW - 5 &&
               strcmp(fstats::k_counter_names[fstats::MW_QUERY], "mwQuery") == 0 &&
               strcmp(fstats::k_counter_names[fstats::MW_DRAW], "mwDraw") == 0);
-    check("0.9.69 counter eventCoalesced appended last",
-          fstats::EVENT_COALESCED == fstats::COUNTER_COUNT - 1 &&
+    check("0.9.69 counter eventCoalesced after the P26 counters",
+          fstats::EVENT_COALESCED == fstats::COUNTER_COUNT - 3 &&
               strcmp(fstats::k_counter_names[fstats::EVENT_COALESCED], "eventCoalesced") == 0);
+    check("1.2 counters npPtrCheck, npPtrFast appended last",
+          fstats::NP_PTR_FAST == fstats::COUNTER_COUNT - 1 && fstats::NP_PTR_CHECK == fstats::COUNTER_COUNT - 2 &&
+              strcmp(fstats::k_counter_names[fstats::NP_PTR_CHECK], "npPtrCheck") == 0 &&
+              strcmp(fstats::k_counter_names[fstats::NP_PTR_FAST], "npPtrFast") == 0);
     size_t longest = 0;
     for (int i = 0; i < fstats::COUNTER_COUNT; i++)
         if (strlen(fstats::k_counter_names[i]) > longest) longest = strlen(fstats::k_counter_names[i]);
@@ -590,6 +604,74 @@ int main() {
     check("allocstats: earlier reports have no section", !strstr(buf, "alloc total") || strstr(buf, "alloc total") > last);
     check("allocstats off", allocstats::setOn(false) && !allocstats::isOn());
 
+    // 1.2: a frame that does not end is reported while it lasts, with the main thread holding
+    // the heap and the loader lock (a report that took either would wait for the frame's end).
+    printf("A 3 s frame holding the heap and the loader lock:\n");
+    {
+        typedef LONG(NTAPI * LockLoader)(ULONG, ULONG *, ULONG_PTR *);
+        typedef LONG(NTAPI * UnlockLoader)(ULONG, ULONG_PTR);
+        HMODULE nt = GetModuleHandleA("ntdll.dll");
+        LockLoader lock = (LockLoader)(void *)GetProcAddress(nt, "LdrLockLoaderLock");
+        UnlockLoader unlock = (UnlockLoader)(void *)GetProcAddress(nt, "LdrUnlockLoaderLock");
+        HANDLE ev = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+        HANDLE t1 = CreateThread(nullptr, 0, &idleWorker, ev, 0, nullptr);
+        HANDLE t2 = CreateThread(nullptr, 0, &idleWorker, ev, 0, nullptr);
+        for (int i = 0; i < 5; i++) frame(5);
+        fstats::wd::setNote("loading the map");
+        const uint32_t reports = fstats::wd::reportCount();
+        static char hb[256 * 1024];
+        HANDLE hf = CreateFileA(log_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        SetFilePointer(hf, 0, nullptr, FILE_END);
+        DWORD n1 = 0, n2 = 0;
+        ULONG_PTR cookie = 0;
+        const uint32_t t0 = GetTickCount();
+        lock(0, nullptr, &cookie);
+        HeapLock(GetProcessHeap());
+        int during = 0;
+        while (GetTickCount() - t0 < 3000) {
+            Sleep(20);
+            if (!during && infolog::g_direct_lines == 1) {
+                during = 1; // written while this frame runs: what a killed game leaves
+                ReadFile(hf, hb, sizeof hb - 1, &n1, nullptr);
+                hb[n1] = 0;
+            }
+        }
+        HeapUnlock(GetProcessHeap());
+        unlock(0, cookie);
+        check("report on disk while the frame lasts", during == 1 && n1 > 0);
+        char want[64];
+        snprintf(want, sizeof want, "pid %lu  Testchar\n", (unsigned long)GetCurrentProcessId());
+        check("header: still frozen, pid", strstr(hb, "still frozen, report 1 of 3; ") && strstr(hb, want));
+        check("the last replay step", strstr(hb, "last replay step: loading the map\n") != nullptr);
+        check("main thread samples and its stack now", strstr(hb, "main thread at (EIP):\n") &&
+                                                           strstr(hb, "main thread now, newest first") &&
+                                                           strstr(hb, "  eax "));
+        check("the main thread's caller is named", strstr(hb, "main thread now") &&
+                                                       strstr(strstr(hb, "main thread now"), "test_watchdog.exe+"));
+        const char *others = strstr(hb, "all other threads now (");
+        check("every other thread's stack", others && strstr(others, "(started at test_watchdog.exe+"));
+        snprintf(want, sizeof want, "  thread %lu", (unsigned long)GetThreadId(t1));
+        char alt[64];
+        snprintf(alt, sizeof alt, ", %lu", (unsigned long)GetThreadId(t1));
+        check("a waiting thread is in it", others && (strstr(others, want) || strstr(others, alt)));
+        check("not counted as a finished freeze", fstats::wd::reportCount() == reports);
+        fstats::onFrameEnd();
+        idle(300);
+        fstats::wd::setNote("");
+        check("two reports while it lasted (1.5 and 2.5 s), no more", infolog::g_direct_lines == 2);
+        check("session log line", strstr(infolog::g_direct_text, "(report 2 of 3 in ducielperf_freezes.log); last replay step: loading the map"));
+        check("then the usual report", fstats::wd::reportCount() == reports + 1);
+        ReadFile(hf, hb, sizeof hb - 1, &n2, nullptr);
+        hb[n2] = 0;
+        const char *fin = nullptr;
+        for (const char *q = hb; (q = strstr(q, "=== ")) != nullptr; q++) fin = q;
+        check("the usual report has no 'still frozen'", fin && !strstr(fin, "still frozen") && !strstr(fin, "last replay step"));
+        CloseHandle(hf);
+        SetEvent(ev);
+        WaitForSingleObject(t1, 2000);
+        WaitForSingleObject(t2, 2000);
+    }
+
     printf("GC deferral in combat:\n");
     {
         *(uint32_t *)(gcmem + 0x10) = gcL() + 0x80;
@@ -714,10 +796,51 @@ int main() {
         for (int i = 0; i < 3; i++) fstats::onFrameEnd();
         check("frames drawn before entering the world: still loading", gcThreshold() != 0);
         g_test_in_world = true;
+        fstats::g_test_collect = &fakeCollectFast;
         fstats::onFrameEnd();
-        check("first in-world frame: threshold set to 0 (next check collects)", gcThreshold() == 0);
+        check("first in-world frame: the final collection at once (1.2, before it is presented)",
+              g_fast_collects == n + 2 && gcThreshold() != 0); // threshold != 0: none pending for the next check
+
+        // Not the safe point: the next check collects, as before 1.2.
+        // a. A Lua function on the stack (ci above base_ci).
+        g_test_in_world = false;
+        fstats::gcLoadBegin();
+        gcMemory() += 10u << 20;
         fstats::gc::collect(gcL(), &fakeCollectFast);
-        check("loading over: collects once", g_fast_collects == n + 2);
+        *(uint32_t *)(gcmem + 0x14) = 0x18;
+        g_test_in_world = true;
+        fstats::onFrameEnd();
+        *(uint32_t *)(gcmem + 0x14) = 0;
+        check("Lua running at the first world frame: no collection there, threshold 0",
+              g_fast_collects == n + 2 && gcThreshold() == 0);
+        fstats::gc::collect(gcL(), &fakeCollectFast);
+        check("Lua running: the next check collects", g_fast_collects == n + 3);
+        n++;
+        // b. No client function to call (hook not installed).
+        g_test_in_world = false;
+        fstats::gcLoadBegin();
+        gcMemory() += 10u << 20;
+        fstats::gc::collect(gcL(), &fakeCollectFast);
+        fstats::g_test_collect = nullptr;
+        g_test_in_world = true;
+        fstats::onFrameEnd();
+        check("no client collect function: threshold 0", g_fast_collects == n + 2 && gcThreshold() == 0);
+        fstats::gc::collect(gcL(), &fakeCollectFast);
+        n++;
+        fstats::g_test_collect = &fakeCollectFast;
+        // c. GC disabled (L+0x60 = 0): left to the client's checks.
+        g_test_in_world = false;
+        fstats::gcLoadBegin();
+        gcMemory() += 10u << 20;
+        fstats::gc::collect(gcL(), &fakeCollectFast);
+        *(uint32_t *)(gcmem + 0x60) = 0;
+        g_test_in_world = true;
+        fstats::onFrameEnd();
+        *(uint32_t *)(gcmem + 0x60) = 1;
+        check("GC disabled: no collection at the first world frame, threshold 0",
+              g_fast_collects == n + 2 && gcThreshold() == 0);
+        fstats::gc::collect(gcL(), &fakeCollectFast);
+        n++;
         gcMemory() += 10u << 20;
         fstats::gc::collect(gcL(), &fakeCollectFast);
         check("afterwards: collects normally", g_fast_collects == n + 3);

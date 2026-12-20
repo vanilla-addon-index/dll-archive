@@ -9,6 +9,7 @@
 #include "../modules/modules.h"
 #include "../modules/ossched.h"
 #include "../modules/itemcache.h"
+#include "../modules/scanplayers.h"
 #include "../modules/netlog.h"
 #include "../modules/netrec.h"
 #include "../modules/m2animlod.h"
@@ -20,6 +21,7 @@
 #include "game.h"
 #include "lua.h"
 #include "infolog.h"
+#include "addoncase.h"
 #include "nestedaddons.h"
 #include "settings.h"
 #include "shadowcall.h"
@@ -130,8 +132,10 @@ static void __stdcall playerScriptsDetour() {
     perf::eventCoalesceNewState();
     perf::luaGcNewState();
     perf::luaVmNewState();
+    areacb::onNewLuaState();
     shadow::onNewLuaState(); // diff check totals so far
     perf::diskCheckLog("the UI load");
+    perf::ptrCheckLog("the UI load");
     if (g_module_active[MOD_FRAMESTATS]) fstats::logPacketStats("up to the UI load");
     infolog::onNewLuaState(true);
     perf::loadTimeBegin(); // 0.9.49: UI load time by addon, logged when the world shows
@@ -139,6 +143,7 @@ static void __stdcall playerScriptsDetour() {
     if (g_module_active[MOD_WORLDMARKERS]) worldmarkers::registerLua();
     if (g_module_active[MOD_INTERACT]) interact::registerLua();
     if (g_module_active[MOD_MODELS]) models::registerLua();
+    if (g_module_active[MOD_MODELS]) areacb::registerLua(); // 1.3: DP_SetAreaCallback
     if (g_module_active[MOD_PERF]) perf::registerLua();
     if (g_module_active[MOD_PERF]) perf::registerM2AnimLodLua();
     if (g_module_active[MOD_PERF]) perf::registerM2DrawLua();
@@ -148,8 +153,10 @@ static void __stdcall playerScriptsDetour() {
     netrec::registerLua();
     netlog::registerLua(); // 1.0.1: DucielPerf_NetLog (/dperf netlog)
     nested::registerLua();
+    addoncase::registerLua();
     worldboss::registerLua();
     itemcache::registerLua(); // 1.0.1: DP_GetCachedItemIds (aux's item list)
+    scanplayers::registerLua(); // 1.3: DP_ScanPlayers (proximity windows)
     settings_registerLua();
     shadow::registerLua(); // DucielPerf_DiffCheck
     lua::registerFunction("DucielPerf_IsDllLoaded", &luaIsDllLoaded);
@@ -158,7 +165,9 @@ static void __stdcall playerScriptsDetour() {
 
 static void __stdcall glueScriptsDetour() {
     perf::methodCacheNewState();
+    areacb::onNewLuaState();
     perf::diskCheckLog("the login screen");
+    perf::ptrCheckLog("the login screen");
     if (g_module_active[MOD_FRAMESTATS]) fstats::logPacketStats("up to the login screen");
     o_glueScripts();
     registerVersionTable();
@@ -169,6 +178,7 @@ static void __stdcall glueScriptsDetour() {
 // Real logout/disconnect only (not /reload or zone changes).
 static void __stdcall logoutDetour() {
     netlog::onWorldLeft(); // 1.0.1: the network journal to Logs\ducielperf_net.log
+    netrec::onWorldLeft(); // 1.3.1: a replay ends with the connection
     if (g_module_active[MOD_WORLDMARKERS]) worldmarkers::onLogout();
     o_logout();
 }
@@ -192,6 +202,7 @@ static void __fastcall sceneEndDetour(uint32_t device, int edx) {
         perf::luaCallsOnSceneEnd();
         perf::loadTimeOnSceneEnd();
         perf::callProbeOnSceneEnd();
+        perf::ptrCheckOnSceneEnd();
     }
     netrec::onSceneEnd(); // 0.9.64: packet replay feeds here, like the roster events
     o_sceneEnd(device, edx);

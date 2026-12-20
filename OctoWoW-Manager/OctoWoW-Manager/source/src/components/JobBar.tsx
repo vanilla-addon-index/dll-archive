@@ -34,7 +34,7 @@ export const JobBar = () => {
 										</span>
 									)}
 								</div>
-								<div className={cn('truncate text-xs', j.status === 'failed' ? 'text-rose-400' : 'text-subtle')}>{j.message || 'Starting…'}</div>
+								<div title={j.message} className={cn('truncate text-xs', j.status === 'failed' ? 'text-rose-400' : 'text-subtle')}>{j.message || 'Starting…'}</div>
 								<div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.06]">
 									<div
 										className={cn(

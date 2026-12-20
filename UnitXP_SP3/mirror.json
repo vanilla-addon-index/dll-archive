@@ -9,7 +9,7 @@
     "url": "https://github.com/brues-code/UnitXP_SP3",
     "api": "https://api.github.com/repos/brues-code/UnitXP_SP3"
   },
-  "commit": "5fd626f69d5e6daacc6a51a2155dc1ed2367d4b8",
+  "commit": "f5c1bca98232e7578cecbe2da8535723f6a99577",
   "sourceFiles": {
     ".github/workflows/release.yml": {
       "sha256": "c136c6feaf0ce4557bb9b8fa948c7ef041946117e9b63540a3da0d757e4b3bea",
@@ -2448,8 +2448,8 @@
       "bytes": 21826
     },
     "README.md": {
-      "sha256": "f4c0d9cc85b007bacf07de17e34e0439a46590d48ccea54ff50a697332b41331",
-      "bytes": 15019
+      "sha256": "39c6130cf7fedb5d6fff101569ac83c8949d044a5809bd5aabfa4357e46f6883",
+      "bytes": 15552
     },
     "src/coffTimeDateStamp.cpp": {
       "sha256": "eff2b985de82f54c6fac7ae5682626b18fa9457c060feb0e7f6e26268cb66ddf",
@@ -2556,24 +2556,24 @@
       "bytes": 591
     },
     "src/sceneBegin_sceneEnd.cpp": {
-      "sha256": "e3e084d5768ed87e4fa5e81d5c61df8c3763df47d9d5ee06eb9571482e7d51b2",
-      "bytes": 24199
+      "sha256": "4a1b98b877feb67685708840027e7be771e9ea0a7566da0afac7d845dc03211c",
+      "bytes": 25143
     },
     "src/sceneBegin_sceneEnd.h": {
-      "sha256": "20f49d9b857e2aa9df31919a650fa20a550153ddf0e2accdb1c8e11a38170e08",
-      "bytes": 1672
+      "sha256": "e0c03e093851807b376238554c4b3e90136a39d762c63dd69465a547859cc233",
+      "bytes": 1769
     },
     "src/screenshot.cpp": {
-      "sha256": "efc09a8f684799c547ce969b4f35ee5f1ea6d707cacee7ce280078c16cb92b30",
-      "bytes": 4370
+      "sha256": "3ea0e29f4ecaccd8bdeac45841b760c0d86969e25773a01217caebcdf2668cd0",
+      "bytes": 5248
     },
     "src/screenshot.h": {
       "sha256": "d3b0fc9b46fb0f1e8936c5eabb8146c7be50f1c2ed312f2ee42f352e1077500f",
       "bytes": 133
     },
     "src/settings.cpp": {
-      "sha256": "c06c0569e1d80092edd8fd0ddea235ae4708b2bd86abda541f6f40fc321bf49e",
-      "bytes": 11226
+      "sha256": "de522ffe5433f14446927adf6ae2de8cfeb24403d8e8783969410d12c61228a8",
+      "bytes": 11415
     },
     "src/settings.h": {
       "sha256": "165a8dc0fe9519cb4ab0929cedf2b12846dd9187ef6e04ba1c10588e97f1dfca",
@@ -2604,44 +2604,28 @@
       "bytes": 1886
     },
     "src/UnitXP_SP3_Addon/env/translations_ruRU.lua": {
-      "sha256": "aa36e138dfc48aca9530f4ef16f0cbb3ac4fcf6aee512e762edf7ce486f5a980",
-      "bytes": 11592
+      "sha256": "8521c985e27a0ab9ade0dda0100cb940161ffe1a1e6c736be3b802620848d4ad",
+      "bytes": 12195
     },
-    "src/UnitXP_SP3_Addon/libs/AceCore-3.0.lua": {
-      "sha256": "9763f58f27029b3e0f74a9f170a26252c65856bf4c8d364d773a1df2e8fed36a",
-      "bytes": 5937
-    },
-    "src/UnitXP_SP3_Addon/libs/AceHook-3.0.lua": {
-      "sha256": "1ec5bedbef9519a7fd126abd07e49e1e4ef6268fbf7601ea8a4664bf8417b203",
-      "bytes": 20120
-    },
-    "src/UnitXP_SP3_Addon/libs/CallbackHandler-1.0.lua": {
-      "sha256": "75cc380a1b0035a2d3de506ed269fbec951be6219e994d702067ed3bc95dcd64",
-      "bytes": 9742
-    },
-    "src/UnitXP_SP3_Addon/libs/LibDataBroker-1.1.lua": {
-      "sha256": "f3d4758f2060215492c9764b1d7dc2a336826d4cd253cd54ff9ff7c6d78f04e2",
-      "bytes": 3139
-    },
-    "src/UnitXP_SP3_Addon/libs/LibDBIcon-1.0.lua": {
-      "sha256": "bedf722ab33d0d480adb5759a87c8c633a5644564bdd57adf248dd41aacff6f8",
-      "bytes": 13861
-    },
-    "src/UnitXP_SP3_Addon/libs/LibStub.lua": {
-      "sha256": "d024dc95604e228e94a4406c2582a0ae571d829be78cd81658dcd5d44ad0eaef",
-      "bytes": 1462
+    "src/UnitXP_SP3_Addon/env/translations_zhCN.lua": {
+      "sha256": "86dca7caf36d69a709abcbc65ad5cef3e31f6a0cfd7f75b171533f7ba3ab5c3b",
+      "bytes": 8574
     },
     "src/UnitXP_SP3_Addon/Localization.lua": {
       "sha256": "127228dccf9184dd645cf73bba444408e9de76a3e72030cd3ffbf1b4f79ceee3",
       "bytes": 388
     },
+    "src/UnitXP_SP3_Addon/MinimapButton.lua": {
+      "sha256": "7c6076878ee1b9d283ee2eadd593836d4a50b50d1a59803cc6c00b16a3196206",
+      "bytes": 5235
+    },
     "src/UnitXP_SP3_Addon/UnitXP_SP3_Addon.lua": {
-      "sha256": "46a750429f06a9435d69f0a7ee0a720dbc98ace3e25176bc1174f43b72170da3",
-      "bytes": 33807
+      "sha256": "7e4ec95b54fdab46b2d2390d96e70d9a314c6b682b4a8e1671e4bd3a72052c12",
+      "bytes": 33918
     },
     "src/UnitXP_SP3_Addon/UnitXP_SP3_Addon.toc": {
-      "sha256": "8c513934b4149efe48ceae6529ed921a174a0357030fa7790e544dd4fc3edb36",
-      "bytes": 502
+      "sha256": "03f6890eb6a82cd74708413bdf1f9dba9a05de1930831ec1a8c44b0fcbdc8e7b",
+      "bytes": 463
     },
     "src/unitXP.cpp": {
       "sha256": "d883a1640c2e7840f21b44a594a7533a6bda466d71636e6873e4c5865a493c5e",
@@ -2672,50 +2656,58 @@
       "bytes": 131
     },
     "src/worldText.cpp": {
-      "sha256": "020f7363e5525113600437bece15fb58d4c1b760bad96a1e20be8665b557e758",
-      "bytes": 16852
+      "sha256": "58ea4d49c4ebeff491318397821c08bcfb84854e71ee6d8b5019db70fde993ca",
+      "bytes": 17647
     },
     "src/worldText.h": {
-      "sha256": "50f102a9aa5b98db852d5489814ee58aeb3177beaa775f4444cdc83871c86fb1",
-      "bytes": 6209
+      "sha256": "4c3029335789e896e77255ca107514675bda04aad2d0ef8a2d82fdc80c37e459",
+      "bytes": 6777
+    },
+    "src/worldTextSpell.cpp": {
+      "sha256": "b27909f34e04d1d1d892d86b2b25d6e43d8dd90a5ab2363c3df5ba4e61e03603",
+      "bytes": 6265
+    },
+    "src/worldTextSpell.h": {
+      "sha256": "39fd99ff079c6c170960386eda2142dfe1fdffc0e5590838a1e42d1914f1e52f",
+      "bytes": 767
     }
   },
   "symlinks": {},
   "releases": {
-    "478748937": {
-      "tag": "v94",
-      "folder": "v94--478748937",
+    "489487823": {
+      "tag": "v96",
+      "folder": "v96--489487823",
       "assets": {
-        "866934802": {
-          "sha256": "42794204774bc209686c6f0e27d5ffb1d762a7b325e5292905f9e8cc46098e17",
-          "bytes": 9506816,
-          "id": "866934802",
-          "name": "UnitXP_SP3.pdb",
-          "url": "https://github.com/brues-code/UnitXP_SP3/releases/download/v94/UnitXP_SP3.pdb",
-          "path": "releases/v94--478748937/assets/UnitXP_SP3.pdb"
-        },
-        "866934803": {
-          "sha256": "b4a5694a4247828fb984ce8307e3993f6c0c271e570a7ebdebb202c0c4d1f0e5",
-          "bytes": 2443546,
-          "id": "866934803",
-          "name": "UnitXP_SP3-v94.zip",
-          "url": "https://github.com/brues-code/UnitXP_SP3/releases/download/v94/UnitXP_SP3-v94.zip",
-          "path": "releases/v94--478748937/assets/UnitXP_SP3-v94.zip"
-        },
-        "866934804": {
-          "sha256": "8b6d454125f77e4cd77a1d7fb46226b29a6a3cabead25833fddf82b671275f35",
-          "bytes": 482304,
-          "id": "866934804",
+        "907894637": {
+          "sha256": "4590ae6d5d649f9e9fae5b2f13551922e3b9f47f1cf782443602781e9a4b77d2",
+          "bytes": 441856,
+          "id": "907894637",
           "name": "UnitXP_SP3.dll",
-          "url": "https://github.com/brues-code/UnitXP_SP3/releases/download/v94/UnitXP_SP3.dll",
-          "path": "releases/v94--478748937/assets/UnitXP_SP3.dll"
+          "url": "https://github.com/brues-code/UnitXP_SP3/releases/download/v96/UnitXP_SP3.dll",
+          "path": "releases/v96--489487823/assets/UnitXP_SP3.dll"
+        },
+        "907894638": {
+          "sha256": "1e67d4a925977521d6deebf8c2eac93dc54f5cdd74e243971b521c25df79e242",
+          "bytes": 2483381,
+          "id": "907894638",
+          "name": "UnitXP_SP3-v96.zip",
+          "url": "https://github.com/brues-code/UnitXP_SP3/releases/download/v96/UnitXP_SP3-v96.zip",
+          "path": "releases/v96--489487823/assets/UnitXP_SP3-v96.zip"
+        },
+        "907894640": {
+          "sha256": "bbda7bc0798f448752e5e6eea8742443a40ec786b77f65eb1c34f324fdc0f296",
+          "bytes": 9482240,
+          "id": "907894640",
+          "name": "UnitXP_SP3.pdb",
+          "url": "https://github.com/brues-code/UnitXP_SP3/releases/download/v96/UnitXP_SP3.pdb",
+          "path": "releases/v96--489487823/assets/UnitXP_SP3.pdb"
         }
       },
       "source": {
-        "sha256": "fd898dd225b3c060560672944d75990f989ebab6dd86204d5d70b370f4742046",
-        "bytes": 87906,
-        "path": "releases/v94--478748937/upstream-source.tar.gz",
-        "url": "https://api.github.com/repos/brues-code/UnitXP_SP3/tarball/v94"
+        "sha256": "fbf6bc043fb3a452105a163ac894753b6c098d70b799d51026fab8401cd69302",
+        "bytes": 82005,
+        "path": "releases/v96--489487823/upstream-source.tar.gz",
+        "url": "https://api.github.com/repos/brues-code/UnitXP_SP3/tarball/v96"
       }
     }
   }

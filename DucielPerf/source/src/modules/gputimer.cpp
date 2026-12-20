@@ -128,7 +128,8 @@ int collect(Slot &s, double *ms) {
 } // namespace
 
 void beforePresent() {
-    if (g_cur < 0 || !ready()) return;
+    // ready() first: after a restart of the graphics (RestartGx) the device is new and it ends the started slot.
+    if (!ready() || g_cur < 0) return;
     Slot &s = g_slots[g_cur];
     s.t1->Issue(D3DISSUE_END);
     s.freq->Issue(D3DISSUE_END);

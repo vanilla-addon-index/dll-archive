@@ -29,10 +29,6 @@ struct UserSettings {
     bool spamProtectionEnabled = true;
     bool preserveGreaterDemonAutocast = true;
 
-    bool enableUnitEventsPet = true;
-    bool enableUnitEventsParty = true;
-    bool enableUnitEventsRaid = true;
-    bool enableUnitEventsMouseover = true;
     bool enableUnitEventsGuid = true;
     bool enableUnitEventsGuidFiltering = false;
 
@@ -134,8 +130,6 @@ struct CastData {
 
     bool normalSpellQueued;
     bool targetingSpellQueued;
-
-    uint32_t targetingSpellId;
 
     bool castingQueuedSpell;
     uint32_t numRetries;

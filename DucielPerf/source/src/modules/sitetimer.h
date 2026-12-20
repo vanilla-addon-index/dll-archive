@@ -39,4 +39,19 @@ void setTiming(bool on);
 void setDone(DoneFn f);
 int depth();                            // timed calls in progress (0 between frames)
 
+// 1.2: the call site of a slot whose target may be another DLL's redirect
+// (framestats' "timed through" sites): `code` = where its 5 bytes are (the
+// site itself outside tests), `client` = the client's function it calls.
+// When such a DLL takes the call back after us, it saves our thunk as what it
+// calls next, while our target is still its own redirect: the two would call
+// each other forever (ClassicAPI 1.25's TakeAfterUpdate on 0x765799, Dec 2026).
+// The thunk sees it (the site calls our target, not us) and calls the client's
+// function from then on: the chain is site -> that DLL -> us -> client, each
+// once. Checked on every call, timing on or off; one compare when the target
+// is the client's function.
+void setSite(int slot, const uint8_t *code, uintptr_t site, uintptr_t client);
+bool cut(int slot);                     // the cycle above was cut on this slot
+uintptr_t cutFrom(int slot);            // the target it had then (the other DLL's redirect)
+uint32_t cuts();                        // slots cut so far (to log them outside the call)
+
 } // namespace sitetimer

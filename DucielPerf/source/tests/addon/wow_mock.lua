@@ -86,6 +86,7 @@ local S = {
     { "minimap_angle", "Minimap pos", "ui", nil, 225, 225, 225, 0, 359, 1, 1, nil, "", "ui", "hidden", nil, 16 },
     { "report_chat", "Reports in chat", "diag", 1, 0, 0, 0, 0, 1, 1, 1, nil, "help", "diag", "expert", nil, 17 },
     { "ui_expert", "Expert mode", "ui", 1, 0, 0, 0, 0, 1, 1, 1, nil, "help", "ui", "hidden", nil, 18 },
+    { "esc_requests", "Escape keeps resurrections and summons", "features", 1, 1, 1, 1, 0, 1, 1, 1, nil, "help", "features", "basic", nil, 19 },
 }
 function DucielPerf_SettingInfo(i)
     local s = S[i]

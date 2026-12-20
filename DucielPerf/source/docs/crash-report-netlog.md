@@ -59,7 +59,8 @@ No file, no lock. With `replay=0` there is no journal (the log says so).
 
 | Messages | `so:` |
 |---|---|
-| no `SMSG_LOGOUT_COMPLETE` | `left the world without SMSG_LOGOUT_COMPLETE (disconnect?)` |
+| no request, no `SMSG_LOGOUT_COMPLETE`, last message sent `CMSG_CANCEL_TRADE` (0x11C) < 1 s before the end (1.2: the client closing) | `game closed by this client (no logout)` |
+| no `SMSG_LOGOUT_COMPLETE` otherwise | `left the world without SMSG_LOGOUT_COMPLETE (disconnect?)` |
 | 0x04D, no `CMSG_LOGOUT_REQUEST` | `logged out by the server: this client did not ask (...)` |
 | request, `CMSG_LOGOUT_CANCEL` before 0x04D, `SMSG_LOGOUT_CANCEL_ACK` after the cancel, then 0x04D | `logged out by the server: it acknowledged this client's CMSG_LOGOUT_CANCEL, then logged out anyway` |
 | the same without 0x04F | `unclear: this client asked, then cancelled before 0x04D; the server did not acknowledge the cancel` |

@@ -429,6 +429,23 @@ enum Offsets {
     // stores its digest in cache.md5. Does nothing while the section is
     // pending. Disassembled; WriteBindingSets 0x004B65E0 is an engine caller.
     FUN_ACCOUNT_DATA_WRITE = 0x005AFED0,
+    // OpenAccountDataFile — `HANDLE __fastcall(char scope /*cl*/, const char
+    // *name /*edx*/, int write)`, `ret 4`. Scope 1 is WTF\Account\<account>\
+    // <name>, 0 the character's WTF\Account\<account>\<realmName cvar>\
+    // <character>\<name>. A write creates the folder and opens with
+    // CREATE_ALWAYS (truncating the file); a read opens an existing file, and
+    // a character read that fails retries WTF\Account\<account>\<character>\
+    // <name>. -1 when it does not open (benilla-re net/accountdata).
+    FUN_ACCOUNT_DATA_OPEN = 0x005AF6B0,
+    // The two calls that open a section's cache file (record +8, `[reg +
+    // 0x85DCF8]`) for writing, each `push 1` before it: WriteAccountData's,
+    // before the writer runs, and the SMSG_UPDATE_ACCOUNT_DATA (0x20C)
+    // handler's (0x005AFC60), which writes the server's copy. The other write
+    // opens are the section's local file (+4, 0x005AFEF9), cache.md5
+    // (0x005AF9CE) and camera-settings.txt (0x0050C4E7). Found by a binary
+    // scan for `call 0x005AF6B0`.
+    CALL_ACCOUNT_DATA_WRITE_OPEN_CACHE = 0x005AFF0E,
+    CALL_ACCOUNT_DATA_DOWNLOAD_OPEN_CACHE = 0x005AFCD5,
     // " " — the token delimiter LoadBindings splits a `bind` line's key with.
     VAR_STR_SPACE_DELIM = 0x0082EE00,
     // " ,;\t\"\r\n" — the console `set` command's token delimiters, which it
@@ -9792,6 +9809,10 @@ enum Offsets {
     // value a known macro?").
     VAR_MACRO_SLOT_MAP = 0x00BDCC60,
     MACRO_SLOT_MAP_COUNT = 0x24,
+    // Positions per scope: 0..17 account macros, 18..35 character macros
+    // (RebuildMacroOrder 0x4F0D30 fills each scope's run from scope * 18; the
+    // macro file writer walks `VAR_MACRO_SLOT_MAP + scope * 0x12`).
+    MACRO_SLOTS_PER_SCOPE = 0x12,
 
     // Macro slot → `MacroEntry *` resolver — `__fastcall(uint slot0Based)`.
     // Returns the MacroEntry struct pointer for the given 0-based slot,
@@ -9873,6 +9894,10 @@ enum Offsets {
     OFF_MACRO_NAME = 0x24,        // char[0x40] inline
     OFF_MACRO_ICON = 0x64,        // char[0x100] inline bare basename
     OFF_MACRO_LOCAL_FLAG = 0x20,  // uint32 `local` flag (echoed by GetMacroInfo)
+    // uint32 macro id the file writer prints in its `MACRO %d` header (`mov
+    // eax,[esi+0x18]` at 0x4F0B55); the loader stores the id it reads both
+    // here and at OFF_MACRO_ID.
+    OFF_MACRO_RECORD_ID = 0x18,
     // Which spellbook the cached primary spell (`OFF_MACRO_PRIMARY_SPELL`)
     // came from: 0 = player, 1 = pet. Written alongside `+0x564` by the
     // parser's name resolver (FUN_RESOLVE_SPELL_NAME_TO_BOOK_ID's out-param)
@@ -9943,6 +9968,57 @@ enum Offsets {
     // truncates differently from the engine's.
     MACRO_LINE_BUFFER_SIZE = 0x400,
     EVENT_EXECUTE_CHAT_LINE = 0x188,     // fmt "%s", one macro body line
+
+    // Macro files: the 256-byte line buffers of the parser, the loader and
+    // the writer, and the sizes their `push imm32` (68 00 01 00 00 on disk,
+    // identical in stock 1.12.1, Turtle and Octo) hand Storm. SuperWoWhook.dll
+    // (sha256 bd214b32…) writes 0x200 into every one of these size operands
+    // from its DllMain (FUN_100020c0, address list + value list, WriteProcess-
+    // Memory), and into the body cut 0x4F1582, without growing the buffers:
+    // a body line of 256+ bytes then runs over the frame. Proven by the
+    // 2026-12-18 crash at 0x4F0C3D (the writer's `scope` argument and return
+    // address overwritten by one `/run` line). `Macro::LineBuffers` gives
+    // every site a size its buffer holds again (see docs/notes/macro-files.md).
+    //
+    // Parser FUN_MACRO_PARSE_PRIMARY_SPELL: the line into ebp-0x108 (256, the
+    // record pointer at ebp-4 above it), and `SStrPrintf(ebp-0x208, size,
+    // "SLASH_CAST%d")` twice.
+    SITE_MACRO_PARSE_LINE_SIZE = 0x004EFE1F,
+    SITE_MACRO_PARSE_ALIAS_SIZE = 0x004EFE53,
+    SITE_MACRO_PARSE_NEXT_ALIAS_SIZE = 0x004EFEB1,
+    // Loader LoadMacroFiles (0x4F0600, `__fastcall(HANDLE localFile, HANDLE
+    // cacheFile, uint scope)`, 0x61C frame): each file line goes into
+    // ebp-0x21C (256); a header's `MACRO` keyword and its id into ebp-0x11C
+    // (256), the record pointer and both file handles above that. The line
+    // buffer is used at exactly five instructions (whole-function scan for
+    // 0x21C): the tokenize out (`lea ecx`), the empty test (`mov al,[]`), the
+    // header cursor that is also the `END` compare's argument (`lea eax`,
+    // kept in eax to 0x4F09D2), the length (`lea ecx`) and the body append
+    // (`lea edx`); each is 6 bytes. A line appends to the 0x400 body with
+    // `SStrPack(ebp-0x61C, line, 0x400)` plus "\n".
+    SITE_MACRO_LOAD_LINE_SIZE = 0x004F0677,
+    SITE_MACRO_LOAD_KEYWORD_SIZE = 0x004F06AE,
+    SITE_MACRO_LOAD_ID_SIZE = 0x004F0705,
+    SITE_MACRO_LOAD_LINE_OUT = 0x004F067C,    // 8D 8D E4 FD FF FF  lea ecx,[ebp-0x21c]
+    SITE_MACRO_LOAD_LINE_TEST = 0x004F068C,   // 8A 85 E4 FD FF FF  mov al,[ebp-0x21c]
+    SITE_MACRO_LOAD_LINE_CURSOR = 0x004F069C, // 8D 85 E4 FD FF FF  lea eax,[ebp-0x21c]
+    SITE_MACRO_LOAD_LINE_LENGTH = 0x004F09F2, // 8D 8D E4 FD FF FF  lea ecx,[ebp-0x21c]
+    SITE_MACRO_LOAD_LINE_APPEND = 0x004F0A07, // 8D 95 E4 FD FF FF  lea edx,[ebp-0x21c]
+    // Writer SaveMacroFiles — `void __fastcall(HANDLE localFile, HANDLE
+    // cacheFile, uint scope)`, `ret 4`; Storm's tokenizer puts each line into
+    // ebp-0x118 (256) under the file handles at ebp-0x14/-8. Its only
+    // references are the callback operands of SaveMacrosIfDirty (0x4F0C60,
+    // run by CGGameUI::Shutdown 0x490C5A): `mov edx, 0x4F0AA0` (BA imm32)
+    // before WriteAccountData (0x5AFED0) for file kinds 4 (account, arg 0)
+    // and 5 (character, arg 1), which calls it with both files open. Per
+    // macro of the scope in position order: `"MACRO %d \"%s\" %s\r\n"`
+    // (OFF_MACRO_RECORD_ID, name, icon) into a 0x570 block, each non-empty
+    // body line plus "\r\n", then "END\r\n", one FUN_OS_WRITE_FILE to the
+    // local file when OFF_MACRO_LOCAL_FLAG is set, else the cache file; a
+    // file of INVALID_HANDLE_VALUE is skipped.
+    FUN_MACRO_SAVE_FILES = 0x004F0AA0,
+    SLOT_MACRO_SAVE_ACCOUNT_FILES = 0x004F0C6C,
+    SLOT_MACRO_SAVE_CHARACTER_FILES = 0x004F0C87,
 
     // Macro-icon database. One flat array of basenames, built lazily and
     // cached for the process. Each entry is the basename with its extension
@@ -11811,6 +11887,18 @@ enum Offsets {
     // number of results (e.g. `strsplit`) — pushing past the ~20-slot
     // C-call guarantee without growing corrupts the stack.
     LUA_CHECK_STACK = 0x006F2F30,
+    // `luaD_growstack(L, n)` — `void __fastcall(L /*ecx*/, n /*edx*/)`, no
+    // stack args: reallocs the stack to 2*stacksize, or stacksize+n+5 when n
+    // is larger. No limit — luaD_precall, the hook call, luaO_pushvfstring and
+    // luaA_pushobject all grow through it; only lua_checkstack (above) adds the
+    // 2048 cap before calling it at 0x006F2F60. Disassembled 0x006F5F60.
+    FUN_LUAD_GROWSTACK = 0x006F5F60,
+    // lua_State.ci (current CallInfo) and stack_last, and CallInfo.top: what
+    // lua_checkstack reads past its cap — grow when `stack_last - top <=
+    // n*16`, then raise `ci->top` to `top + n*16` (0x006F2F50..0x006F2F75).
+    OFF_LUA_STATE_CI = 0x14,
+    OFF_LUA_STATE_STACK_LAST = 0x18,
+    OFF_LUA_CALLINFO_TOP = 0x04,
     // `lua_concat(L, n)` — `void __fastcall(L /*ecx*/, n /*edx*/)`. Pops the
     // top `n` values and pushes their concatenation: n >= 2 runs
     // `luaV_concat(L, n, top-1)` (the `..` operator, so numbers convert and
@@ -11907,12 +11995,35 @@ enum Offsets {
     VAR_LUA_STATE = 0x00CEEF74,
     // `FrameScript_GetContext` — `mov eax,[VAR_LUA_STATE]; ret`.
     FUN_FRAMESCRIPT_GET_CONTEXT = 0x007040D0,
-    // FUN_FIRE_EVENT's `call FUN_FRAMESCRIPT_GET_CONTEXT` (E8, 5 bytes), right
-    // after its empty-listener early-out — once per signal that has a
-    // listener. ECX/EDX are dead across it (both reloaded after). Profile::
-    // ScriptTime counts signals here rather than MinHooking FUN_FIRE_EVENT,
-    // which nampower and SuperWoWhook also target (a co-hook there crashed).
+    // The two engine event walks, FUN_FIRE_EVENT (0x00703F50, variadic) and
+    // FUN_FIRE_EVENT_NO_ARGS (0x00703E50), each make three E8 calls that
+    // `Event::Dispatch` takes over (disassembled 2026-12-14). Everything between
+    // the first and the last runs only when the event has a listener, and no
+    // path leaves in between. FUN_FIRE_EVENT is not MinHooked: nampower and
+    // SuperWoWhook also target it (a co-hook there crashed).
+    //  - `call FUN_FRAMESCRIPT_GET_CONTEXT`, right after the empty-listener
+    //    early-out: the dispatch begins. EDI = the event's table entry
+    //    (base + id * EVENT_ENTRY_STRIDE); ECX/EDX are dead across it.
+    //  - the per-listener fire, after the walk has read the next node:
+    //    variadic `call FUN_FRAME_RUN_SCRIPT_WITH_CONTEXT(frame, frame + 0xC,
+    //    fmt, va)` (cdecl, caller pops); no-arg `call FUN_FRAME_FIRE_SCRIPT`
+    //    (`__thiscall(frame, frame + 0xC)`, `ret 4`).
+    //  - `call LUA_REF_UNREF` (`__fastcall(L, t, ref)`, `ret 4`), after `_G.event`
+    //    is put back: the dispatch ends.
     CALL_FIRE_EVENT_GET_CONTEXT = 0x00703F78,
+    CALL_FIRE_EVENT_RUN_LISTENER = 0x00704002,
+    CALL_FIRE_EVENT_UNREF = 0x00704047,
+    CALL_FIRE_EVENT_NO_ARGS_GET_CONTEXT = 0x00703E73,
+    CALL_FIRE_EVENT_NO_ARGS_RUN_LISTENER = 0x00703EFB,
+    CALL_FIRE_EVENT_NO_ARGS_UNREF = 0x00703F3D,
+    // FUN_SCRIPT_OBJECT_DESTRUCT's `call FUN_FRAME_UNREGISTER_ALL_EVENTS` (E8,
+    // ECX = the object), right after it resets the vtable to the base one: the
+    // destruction path, which cannot wait for a dispatch to end.
+    CALL_SCRIPT_OBJECT_DESTRUCT_UNREGISTER_ALL = 0x00701B6C,
+    // Script_RegisterAllEvents' (0x00774C20) live `call
+    // FUN_FRAME_REGISTER_ALL_EVENTS` (`mov ecx, edi; E8`). Its three other calls
+    // (0x00774C61/0x00774CA6/0x00774CCD) pass 0 after luaL_error and never run.
+    CALL_SCRIPT_REGISTER_ALL_EVENTS = 0x00774CDA,
 
     // zlib 1.2.2, statically linked into WoW.exe (version string at
     // `0x008745F0`, copyright banners at `0x00815528`/`0x00815608`).
@@ -12048,6 +12159,11 @@ enum Offsets {
     // destructor FUN_00701B40 — so a hook here also sees frame destruction.
     // `Frame::UnitEvent` co-hooks it to drop all of the frame's unit filters.
     FUN_FRAME_UNREGISTER_ALL_EVENTS = 0x007024F0,
+    // `Frame::RegisterAllEvents` — `__fastcall(frame)`. Appends a listener node
+    // to every event chain that does not already hold the frame (a chain that
+    // does is skipped), and the event's index to the frame's list. Sole live
+    // caller: Script_RegisterAllEvents (CALL_SCRIPT_REGISTER_ALL_EVENTS).
+    FUN_FRAME_REGISTER_ALL_EVENTS = 0x007023E0,
 
     // `RebuildEventTable` — the engine's bulk event-table population
     // routine. `__fastcall(const char **names, int count) -> void`
@@ -15839,12 +15955,9 @@ enum Offsets {
     // friendly name but never the same realmlist address.
     FUN_CVAR_REALM_LIST = 0x005AB680,
 
-    // Engine login entry — the C function `Script_DefaultServerLogin`
-    // (the glue Lua binding at `0x0046D160`) tail-calls into here with
-    // the account/password as raw C strings. We invoke it directly from
-    // C++ when dispatching a saved-credential login, bypassing the
-    // round-trip through Lua so the plaintext never crosses the
-    // Lua boundary on the way out.
+    // CGlueMgr::DefaultServerLogin — what `Script_DefaultServerLogin`
+    // (`0x0046D160`) calls with its two Lua strings. `C_Login.Login` and
+    // `C_Login.CachedLogin` call it directly.
     //
     //   __fastcall void(ecx = const char *account, edx = char *password)
     //
@@ -15854,19 +15967,52 @@ enum Offsets {
     //      VAR_GLUE_LOGIN_INPROGRESS (must be zero). All set up by the
     //      normal glue boot flow; a call made while the AccountLogin
     //      screen is showing is safe, an off-screen call silently no-ops.
-    //   2. Copies the account into a 0x40-byte buffer at `0x00B41DB0`
+    //   2. An empty account or password opens OKAY with LOGIN_ENTER_NAME /
+    //      LOGIN_ENTER_PASSWORD and returns.
+    //   3. Copies the account into a 0x40-byte buffer at `0x00B41DB0`
     //      and uppercases it in place.
-    //   3. Fires the "connecting" status event.
-    //   4. Hands the (uppercased account, password) pair to the SRP
-    //      initiator at `FUN_005AB4B0`.
-    //   5. **Zeros the caller's password buffer in place** via an
-    //      unrolled `REP STOSD` loop counting strlen bytes — so the
-    //      decrypted-on-stack buffer we feed in gets scrubbed for free
-    //      after the SRP step consumes it.
-    //   6. Calls into the AddOn-registry init (`FUN_0051C740`) with the
-    //      uppercased account name. Same call documented in CLAUDE.md
-    //      under "AddOn registry & hot-reload".
+    //   4. Hands the (uppercased account, password) pair to
+    //      ClientServices::Logon (`0x005AB4B0`), which keeps an SStrDupA copy
+    //      of the password in the login session (+0x50) for every logon
+    //      challenge of that session (SetAccountAndPassword `0x005B30B0`).
+    //   5. **Zeros the caller's password buffer in place** (strlen bytes).
+    //   6. Calls the AddOn-registry init (`FUN_0051C740`) with the account.
     FUN_GLUE_LOGIN_ATTEMPT = 0x0046AFB0,
+
+    // Srp6SetCredentials — `int __thiscall(srp, const char *account, const
+    // char *password)`, `ret 8`. Stores SHA1(account) at +0x5C and
+    // SHA1(account ":" password) at OFF_SRP6_CREDENTIAL_HASH, and starts the
+    // server-proof hash at +0x84 from nothing; returns -1 for a null string,
+    // else 0. Every later SRP6 step (x = H(salt ‖ +0x70)) reads the hash, never
+    // the password. Its one caller, ClientLink::SendLogonChallenge
+    // (`0x005BB5A5`), passes `this + 0x84` and upper-cased copies of both
+    // strings, and zeroes its password copy after the send. A reconnect
+    // (`0x005BB6D0`) uses the kept session key and does not call it. The
+    // logon link's connect and receive handlers run on Net worker threads
+    // (benilla-re net/threads), so this can too.
+    // Verified in Ghidra (Octo WoW.exe) and benilla-re net/login#srp6-client.
+    FUN_SRP6_SET_CREDENTIALS = 0x005D3590,
+    OFF_SRP6_CREDENTIAL_HASH = 0x70,
+    SRP6_CREDENTIAL_HASH_SIZE = 20,
+
+    // BeginWorldConnect — `void __cdecl()`. Enters glue state 2 and starts
+    // ClientConnection::Connect (`0x005AAB20`) when the glue state is 0. Its
+    // one caller is CGlueMgr::Idle's logon arm (`0x0046BA93`, main thread):
+    // the logon listener's report of LOGIN_STATE_AUTHENTICATED (state 4) sets
+    // the latch 0x00B41E18 from a Net worker thread (ReceiveLogonState
+    // `0x0046B0F0`), and the next Idle clears the glue state and the latch and
+    // calls this. So it runs once per authenticated logon, on the main thread.
+    // benilla-re glue/connect#launch-auto-connect, glue/flow#logon-arm.
+    FUN_GLUE_BEGIN_WORLD_CONNECT = 0x0046B1F0,
+    // s_accountName, char[64]: the upper-cased account of the last login,
+    // written by FUN_GLUE_LOGIN_ATTEMPT (SStrCopy 0x40 + SStrUpper). benilla-re
+    // glue/flow#login-entry.
+    VAR_GLUE_ACCOUNT_NAME = 0x00B41DB0,
+
+    // SStrUpper — `void __stdcall(char *text)`, the C runtime's _strupr in
+    // place. What SendLogonChallenge and CGlueMgr::DefaultServerLogin
+    // upper-case the account with. benilla-re net/login#logon-challenge.
+    FUN_SSTR_UPPER = 0x0064B460,
 
     // Glue-state readiness flags read by `FUN_GLUE_LOGIN_ATTEMPT`'s
     // prologue. Names reflect the gate-condition logic, not anything
@@ -18923,11 +19069,15 @@ enum Offsets {
     // return addresses, the calls 4.3.4 makes with `script` = 1.
     FUN_EDITBOX_REBUILD_CHAR_CLASS = 0x0077BA90,
     CALL_EDITBOX_INSERT_REBUILD_CHAR_CLASS = 0x0077C022,
-    // What the rebuild reads: the text (+0x32C), the class table's size in
-    // dwords (+0x344, zeroed first) and OFF_EDITBOX_CHAR_CLASS. It walks the
-    // text with FUN_TEXT_TOKENIZER and a decoder flag word of 0 (0x0077BAD9).
+    // What the rebuild reads: the text (+0x32C), the capacity (+0x344, the
+    // class table zeroed first over that many dwords) and
+    // OFF_EDITBOX_CHAR_CLASS. It walks the text with FUN_TEXT_TOKENIZER and a
+    // decoder flag word of 0 (0x0077BAD9).
     OFF_EDITBOX_TEXT = 0x32C,
-    OFF_EDITBOX_CHAR_CLASS_SIZE = 0x344,
+    // The capacity of both buffers: OFF_EDITBOX_TEXT holds this many bytes and
+    // OFF_EDITBOX_CHAR_CLASS this many dwords. ReserveText (0x0077BD90) grows
+    // it to length + 1 rounded up to 32 and SMemReAllocs both.
+    OFF_EDITBOX_TEXT_CAPACITY = 0x344,
     // The box's own font string - SetMultiLine (0x0077A5C3) sets flag 0x4000
     // (no |n) in its OFF_FONTSTRING_FLAGS for a single-line box, clears it
     // for a multi-line one.

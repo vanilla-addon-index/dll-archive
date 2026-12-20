@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 namespace diskcheck {
@@ -107,5 +108,74 @@ struct Tally {
         ticks = 0;
     }
 };
+
+// 1.2: the tally as one line for Logs\ducielperf_info.log, which keeps every session (the
+// table in ducielperf.log is overwritten by each process). That log never has the account name
+// nor a path outside the game folder: the wtf\account\<name> folders count as one,
+// "wtf\account\*" (with their number), a folder on another drive as "(outside the game folder)".
+// "<when>: N checks (F found) in T ms, U folders, S skipped (walkskip); <folder> <calls> <ms>, ..."
+// with the `top` folders of most checks; at most `n` bytes, cut at a folder.
+struct InfoItem {
+    const char *label;
+    uint32_t calls, folders;
+    int64_t ticks;
+};
+
+inline void infoLabel(const char *key, const char **label, bool *merged) {
+    *merged = true;
+    if (strchr(key, ':')) *label = "(outside the game folder)";
+    else if (!strncmp(key, "wtf\\account\\", 12)) *label = "wtf\\account\\*";
+    else *label = key, *merged = false;
+}
+
+inline int formatInfoLine(const Tally &t, const char *when, long skipped, double ms_per_tick, int top, char *out,
+                          size_t n) {
+    if (!n) return 0;
+    out[0] = 0;
+    if (top > 16) top = 16;
+    InfoItem best[16], merged[2] = {{"wtf\\account\\*", 0, 0, 0}, {"(outside the game folder)", 0, 0, 0}};
+    int k = 0;
+    auto offer = [&](const InfoItem &x) {
+        if (top <= 0 || !x.calls) return;
+        int j = k < top ? k++ : top;
+        if (j == top && x.calls <= best[top - 1].calls) return;
+        if (j == top) j = top - 1;
+        while (j > 0 && best[j - 1].calls < x.calls) {
+            best[j] = best[j - 1];
+            j--;
+        }
+        best[j] = x;
+    };
+    for (int i = 0; i < SLOTS && t.e; i++) {
+        const Entry &x = t.e[i];
+        if (!x.key[0]) continue;
+        const char *label;
+        bool m;
+        infoLabel(x.key, &label, &m);
+        if (m) {
+            InfoItem &g = merged[label[0] == '(' ? 1 : 0];
+            g.calls += x.calls, g.ticks += x.ticks, g.folders++;
+        } else {
+            offer(InfoItem{label, x.calls, 1, x.ticks});
+        }
+    }
+    offer(merged[0]);
+    offer(merged[1]);
+    int w = snprintf(out, n, "disk checks before %s: %u (%u found) in %.0f ms, %u%s folders, %ld skipped (walkskip)",
+                     when, t.calls, t.found, t.ticks * ms_per_tick, t.used, t.other ? "+" : "", skipped);
+    if (w < 0 || (size_t)w >= n) return (int)strlen(out);
+    for (int i = 0; i < k; i++) {
+        char item[160];
+        int m = best[i].folders > 1
+                    ? snprintf(item, sizeof item, "%s %s (%u) %u %.1f ms", i ? "," : ";", best[i].label,
+                               best[i].folders, best[i].calls, best[i].ticks * ms_per_tick)
+                    : snprintf(item, sizeof item, "%s %s %u %.1f ms", i ? "," : ";", best[i].label, best[i].calls,
+                               best[i].ticks * ms_per_tick);
+        if (m < 0 || (size_t)(w + m) >= n) break;
+        memcpy(out + w, item, (size_t)m + 1);
+        w += m;
+    }
+    return w;
+}
 
 } // namespace diskcheck

@@ -28,6 +28,7 @@
 #define PSAPI_VERSION 2
 #include <psapi.h>
 
+#include "../modules/crashsafe_text.h"
 #include "core.h"
 #include "game.h"
 #include "infolog_core.h"
@@ -46,6 +47,7 @@ char g_dir[MAX_PATH];  // WoW folder with a trailing backslash
 char g_path[MAX_PATH]; // Logs\ducielperf_info.log
 bool g_glue_done, g_world_done;
 DWORD g_pid;
+HANDLE g_direct = INVALID_HANDLE_VALUE; // openDirect
 // Loading screens (main thread).
 bool g_loading;
 DWORD g_load_start;
@@ -440,6 +442,25 @@ void event(const char *fmt, ...) {
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     line("%s", buf);
+}
+
+void openDirect() {
+    if (g_direct == INVALID_HANDLE_VALUE && g_on && g_path[0])
+        g_direct = CreateFileA(g_path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+void direct(const char *text) {
+    if (!g_on || g_direct == INVALID_HANDLE_VALUE) return;
+    char buf[400];
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    crashsafe::Text o(buf, sizeof buf - 1);
+    o.f("%02u:%02u:%02u [%lu] %s", t.wHour, t.wMinute, t.wSecond, (unsigned long)GetCurrentProcessId(), text);
+    buf[o.n++] = '\n';
+    DWORD w;
+    WriteFile(g_direct, buf, o.n, &w, nullptr);
+    FlushFileBuffers(g_direct);
 }
 
 int on() { return g_on; }
