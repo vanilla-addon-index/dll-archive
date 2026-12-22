@@ -1,0 +1,90 @@
+{
+  "upstream": "https://octowow.st/git/paste/ClassicAPI_Login",
+  "source": {
+    "kind": "repository",
+    "host": "octowow.st",
+    "owner": "paste",
+    "repo": "ClassicAPI_Login",
+    "name": "ClassicAPI_Login",
+    "url": "https://octowow.st/git/paste/ClassicAPI_Login",
+    "api": "https://octowow.st/git/api/v1/repos/paste/ClassicAPI_Login"
+  },
+  "commit": "698992e51407784795f3ea5dddcafab7f8e395af",
+  "sourceFiles": {
+    ".gitea/workflows/release.yml": {
+      "sha256": "7b8e76945699574e356db01d461b907b634c79837bb745462f238ed80f2c7443",
+      "bytes": 2494
+    },
+    "AccountLogin.lua": {
+      "sha256": "dd5669307d41190fda9f48a9b7c395e45296a801268c4075b621af1fd0cd5a7f",
+      "bytes": 11574
+    },
+    "AccountLogin.xml": {
+      "sha256": "857b3bbc8beac126652e52c80ba8c4272759e23a965a8c905ebb4301b6ddc3bb",
+      "bytes": 35963
+    },
+    "Art/Glue-Char-Down-Glow.tga": {
+      "sha256": "3005a1acc4eb26487432e6417f82a096e9da990998e589a97d27bc9d21c90d2c",
+      "bytes": 4140
+    },
+    "Art/Glue-Char-Down.tga": {
+      "sha256": "25466b2d13b614aad97c53239286dea329ed0f7e7c9ae645e6fc90092fc1f7d7",
+      "bytes": 4140
+    },
+    "Art/Glue-Char-Up-Glow.tga": {
+      "sha256": "9377a6f144c930fa1a9d224fcdde4b727fd6f4ff9bacc28977c9d26ee8719bbd",
+      "bytes": 4140
+    },
+    "Art/Glue-Char-Up.tga": {
+      "sha256": "39b58b1ac65d3d53843bdb243a2d4ba433474ee830cad8c3589ea75869b57f11",
+      "bytes": 4140
+    },
+    "CharacterSelect.lua": {
+      "sha256": "5a9c1325d7a41f7455be1c98853355369e4903d4a8f44edd52ad14c81204732b",
+      "bytes": 23256
+    },
+    "CharacterSelect.xml": {
+      "sha256": "6a11d76cd8a8b954e48a80a772fc0a1ba60796b967a5dc1dcb418ac6a19a94e6",
+      "bytes": 28657
+    },
+    "GlueConsole.lua": {
+      "sha256": "98fb5bc2f64ff419da6683e8c61cac3a17e7d75f456bb5a7dd2232165b3cacd6",
+      "bytes": 1981
+    },
+    "GlueConsole.xml": {
+      "sha256": "0d945d62cf9c1074351cebf2a5d33b2ea2055a40664bcede7ca6861f8ceea930",
+      "bytes": 3302
+    },
+    "mpq.yaml": {
+      "sha256": "c9d52926441e1e06650b66fabfc356e819257bebea97db48da8f90a3253b1d67",
+      "bytes": 460
+    },
+    "README.md": {
+      "sha256": "862533bce86d0927307b225933e3d84cc1e0a9a1e12ab37bc8b03a1b60e2f47e",
+      "bytes": 3695
+    }
+  },
+  "symlinks": {},
+  "releases": {
+    "1896": {
+      "tag": "v0.0.6",
+      "folder": "v0.0.6--1896",
+      "assets": {
+        "215": {
+          "sha256": "4b2e38ee33fdc52ebbda5282d8a557896d2638e09b10d26b53558c0b67e1255f",
+          "bytes": 31266,
+          "id": "215",
+          "name": "patch-Z.mpq",
+          "url": "https://octowow.st/git/paste/ClassicAPI_Login/releases/download/v0.0.6/patch-Z.mpq",
+          "path": "releases/v0.0.6--1896/assets/patch-Z.mpq"
+        }
+      },
+      "source": {
+        "sha256": "f30337dcba40834e7f21532050377255dd5068703fa910ad67d68d54cbc7b4d6",
+        "bytes": 23084,
+        "path": "releases/v0.0.6--1896/upstream-source.tar.gz",
+        "url": "https://octowow.st/git/api/v1/repos/paste/ClassicAPI_Login/archive/v0.0.6.tar.gz"
+      }
+    }
+  }
+}

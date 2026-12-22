@@ -914,6 +914,33 @@
       "active": true,
       "kind": "DLL",
       "site": "https://vanilla-addon-index.github.io/dll/ducielperf"
+    },
+    {
+      "id": 1167,
+      "name": "ClassicAPI_Login",
+      "folder": "ClassicAPI_Login",
+      "components": [
+        {
+          "originalUrl": "https://octowow.st/git/paste/ClassicAPI_Login",
+          "folder": "",
+          "source": {
+            "kind": "repository",
+            "host": "octowow.st",
+            "owner": "paste",
+            "repo": "ClassicAPI_Login",
+            "name": "ClassicAPI_Login",
+            "url": "https://octowow.st/git/paste/ClassicAPI_Login",
+            "api": "https://octowow.st/git/api/v1/repos/paste/ClassicAPI_Login"
+          },
+          "status": "mirrored",
+          "error": null,
+          "active": true,
+          "license": "Unspecified"
+        }
+      ],
+      "active": true,
+      "kind": "MPQ",
+      "site": "https://vanilla-addon-index.github.io/dll/classicapi-login"
     }
   ]
 }
