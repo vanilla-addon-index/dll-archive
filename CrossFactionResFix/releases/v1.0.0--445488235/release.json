@@ -1,0 +1,9 @@
+{
+  "id": "445488235",
+  "tag": "v1.0.0",
+  "name": "CrossFactionResFix v1.0.0",
+  "body": "Initial release of CrossFactionResFix, an x86 DLL for World of Warcraft 1.12.1 / OctoWoW.\n\nEnables cross-faction resurrection attempts on players who have released spirit by applying a validated one-byte patch in memory. WoW.exe on disk is left untouched. The DLL checks surrounding instructions and emits diagnostics through OutputDebugStringA.\n\n## Installation\n\n1. Download CrossFactionResFix.dll from the assets below.\n2. Copy it alongside WoW.exe.\n3. Add CrossFactionResFix.dll to dlls.txt, keeping existing entries.\n4. Launch through VanillaFixes.\n\n## Validation and limitations\n\n- Tested on OctoWoW with Wine and VanillaFixes: Alliance resurrecting a released Horde player outside the party.\n- Horde resurrecting a released Alliance player outside the party has not been tested.\n- Resurrection without spirit release outside the party was observed as not permitted. Server-side restrictions still apply.\n- The attached DLL is the original locally tested x86 binary. Disassembly matches the source patch logic; exact build provenance has not been reproduced.\n- The documented CMake/MSVC Win32 build and a DLL produced by that build have not yet been validated.\n- Other client builds are not verified; the RVA and signature are build-dependent.\n\n## SHA-256\n\nCrossFactionResFix.dll (2560 bytes):\n\n```text\n56d2f3702eac9fccb4f75c38377934d88d5c6e2d919a7cda0309c4a9b757e94f\n```\n",
+  "published": "2026-11-14T18:04:23Z",
+  "prerelease": false,
+  "url": "https://github.com/thetimel3ss/CrossFactionResFix/releases/tag/v1.0.0"
+}

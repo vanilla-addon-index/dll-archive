@@ -1,0 +1,62 @@
+{
+  "upstream": "https://github.com/thetimel3ss/CrossFactionResFix",
+  "source": {
+    "kind": "repository",
+    "host": "github.com",
+    "owner": "thetimel3ss",
+    "repo": "CrossFactionResFix",
+    "name": "CrossFactionResFix",
+    "url": "https://github.com/thetimel3ss/CrossFactionResFix",
+    "api": "https://api.github.com/repos/thetimel3ss/CrossFactionResFix"
+  },
+  "commit": "eaba87753eac2b8d337e2e030dcc1ca7cfcb6945",
+  "sourceFiles": {
+    ".gitignore.upstream": {
+      "sha256": "c547cf92944c698aad34ee2d8c01d03b3fe3b8ccab728657e5be77127c49e19d",
+      "bytes": 50
+    },
+    "bin/CrossFactionResFix.dll": {
+      "sha256": "56d2f3702eac9fccb4f75c38377934d88d5c6e2d919a7cda0309c4a9b757e94f",
+      "bytes": 2560
+    },
+    "CMakeLists.txt": {
+      "sha256": "ddc5adb2f8f0366e11e28b0b09bf020e9a3a5eff0c35a8d19e50b883c3572b0a",
+      "bytes": 633
+    },
+    "LICENSE": {
+      "sha256": "9403311a7a4c1bd498859cd269d908c05fe64f3b59564a72d784b07a834edaa2",
+      "bytes": 1068
+    },
+    "README.md": {
+      "sha256": "3683fe7269788035e23b97a6dfbe750807fe84da964a65f673f74ae526ebd5c8",
+      "bytes": 3997
+    },
+    "src/CrossFactionResFix.c": {
+      "sha256": "40a53f74ff3f7cee17bf9e6bda404bffcb2b41506412661ba0c37367c36d5fdd",
+      "bytes": 2680
+    }
+  },
+  "symlinks": {},
+  "releases": {
+    "445488235": {
+      "tag": "v1.0.0",
+      "folder": "v1.0.0--445488235",
+      "assets": {
+        "748324407": {
+          "sha256": "56d2f3702eac9fccb4f75c38377934d88d5c6e2d919a7cda0309c4a9b757e94f",
+          "bytes": 2560,
+          "id": "748324407",
+          "name": "CrossFactionResFix.dll",
+          "url": "https://github.com/thetimel3ss/CrossFactionResFix/releases/download/v1.0.0/CrossFactionResFix.dll",
+          "path": "releases/v1.0.0--445488235/assets/CrossFactionResFix.dll"
+        }
+      },
+      "source": {
+        "sha256": "7223609e3f9768ef2d9ec4c79a38b57cb66c2aa2fe96d66035d4dc05ee4dd91d",
+        "bytes": 4618,
+        "path": "releases/v1.0.0--445488235/upstream-source.tar.gz",
+        "url": "https://api.github.com/repos/thetimel3ss/CrossFactionResFix/tarball/v1.0.0"
+      }
+    }
+  }
+}

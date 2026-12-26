@@ -37,5 +37,6 @@ See [OPERATIONS.md](OPERATIONS.md) for backup, schedules and recovery.
 | [OctoWoW-Manager](OctoWoW-Manager/) | DLL | 2 | mirrored |
 | [DucielPerf](DucielPerf/) | DLL | 1 | mirrored |
 | [ClassicAPI_Login](ClassicAPI_Login/) | MPQ | 1 | mirrored |
+| [CrossFactionResFix](CrossFactionResFix/) | DLL | 1 | mirrored |
 
 This repository’s automation is MIT licensed. Mirrored source and release files retain their upstream license notices when provided.

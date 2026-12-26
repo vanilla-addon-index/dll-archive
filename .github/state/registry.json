@@ -941,6 +941,33 @@
       "active": true,
       "kind": "MPQ",
       "site": "https://vanilla-addon-index.github.io/dll/classicapi-login"
+    },
+    {
+      "id": 1205,
+      "name": "CrossFactionResFix",
+      "folder": "CrossFactionResFix",
+      "components": [
+        {
+          "originalUrl": "https://github.com/thetimel3ss/CrossFactionResFix",
+          "folder": "",
+          "source": {
+            "kind": "repository",
+            "host": "github.com",
+            "owner": "thetimel3ss",
+            "repo": "CrossFactionResFix",
+            "name": "CrossFactionResFix",
+            "url": "https://github.com/thetimel3ss/CrossFactionResFix",
+            "api": "https://api.github.com/repos/thetimel3ss/CrossFactionResFix"
+          },
+          "status": "mirrored",
+          "error": null,
+          "active": true,
+          "license": "MIT"
+        }
+      ],
+      "active": true,
+      "kind": "DLL",
+      "site": "https://vanilla-addon-index.github.io/dll/crossfactionresfix"
     }
   ]
 }
